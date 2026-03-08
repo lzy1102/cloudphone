@@ -1,0 +1,131 @@
+# 云手机系统 - 全量部署 (开发/测试环境)
+# 生产环境请使用拆分的 compose 文件
+#
+# 用法:
+#   docker-compose up -d                    # 启动所有服务
+#   docker-compose up -d --profile scale    # 启动多个 Agent
+#   docker-compose up -d --profile monitoring # 启动监控
+#
+# 拆分部署:
+#   docker-compose -f docker-compose.infra.yml up -d  # 仅基础设施
+#   docker-compose -f docker-compose.api.yml up -d    # 仅 API
+#   docker-compose -f docker-compose.agent.yml up -d  # 仅 Agent
+
+version: '3.8'
+
+include:
+  - docker-compose.infra.yml
+
+services:
+  # ==================== 应用服务 ====================
+
+  # API Gateway
+  api-gateway:
+    extends:
+      file: docker-compose.api.yml
+      service: api-gateway
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+
+  # Frontend
+  frontend:
+    extends:
+      file: docker-compose.api.yml
+      service: frontend
+
+  # Agent 节点 1
+  agent-1:
+    extends:
+      file: docker-compose.agent.yml
+      service: agent
+    container_name: cloudphone-agent-1
+    environment:
+      - AGENT_ID=agent-001
+      - AGENT_NAME=Agent Node 1
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8080
+      - API_GATEWAY_URL=http://api-gateway:8080
+      - MONGO_URI=${MONGO_URI:-mongodb://admin:${MONGO_PASSWORD:-cloudphone123}@mongodb:27017/cloudphone?authSource=admin}
+      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
+      - REDIS_URL=${REDIS_URL:-redis://:${REDIS_PASSWORD:-cloudphone123}@redis:6379/0}
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      - STORAGE_TYPE=${STORAGE_TYPE:-minio}
+      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
+      - MINIO_ACCESS_KEY=${MINIO_USER:-minioadmin}
+      - MINIO_SECRET_KEY=${MINIO_PASSWORD:-cloudphone123}
+      - ANDROID_ADB_PATH=/usr/bin/adb
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    # ports:
+    #   - "8081:8080"    # Agent HTTP 端口内部使用，不对外暴露
+    #   - "50051:50051"  # gRPC 端口内部使用，不对外暴露
+
+  # Agent 节点 2 (可选)
+  agent-2:
+    extends:
+      file: docker-compose.agent.yml
+      service: agent
+    container_name: cloudphone-agent-2
+    environment:
+      - AGENT_ID=agent-002
+      - AGENT_NAME=Agent Node 2
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8080
+      - API_GATEWAY_URL=http://api-gateway:8080
+      - MONGO_URI=${MONGO_URI:-mongodb://admin:${MONGO_PASSWORD:-cloudphone123}@mongodb:27017/cloudphone?authSource=admin}
+      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
+      - REDIS_URL=${REDIS_URL:-redis://:${REDIS_PASSWORD:-cloudphone123}@redis:6379/0}
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      - STORAGE_TYPE=${STORAGE_TYPE:-minio}
+      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
+      - MINIO_ACCESS_KEY=${MINIO_USER:-minioadmin}
+      - MINIO_SECRET_KEY=${MINIO_PASSWORD:-cloudphone123}
+      - ANDROID_ADB_PATH=/usr/bin/adb
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    # ports:
+    #   - "8082:8080"    # Agent HTTP 端口内部使用，不对外暴露
+    #   - "50052:50051"  # gRPC 端口内部使用，不对外暴露
+    profiles:
+      - scale
+
+  # ==================== 监控服务 (可选) ====================
+
+  prometheus:
+    extends:
+      file: docker-compose.monitor.yml
+      service: prometheus
+    profiles:
+      - monitoring
+
+  grafana:
+    extends:
+      file: docker-compose.monitor.yml
+      service: grafana
+    profiles:
+      - monitoring
+
+volumes:
+  agent_data:
+    driver: local

@@ -1,0 +1,65 @@
+[project]
+name = "cloudphone-agent"
+version = "1.0.0"
+description = "Cloud Phone Agent - Android device management service"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.109.0",
+    "uvicorn[standard]>=0.27.0",
+    "grpcio>=1.60.0",
+    "grpcio-tools>=1.60.0",
+    "protobuf>=4.25.0",
+    "aio-pika>=9.4.0",
+    "redis>=4.5.0",
+    "motor>=3.3.2",
+    "pymongo>=4.6.0",
+    "minio>=7.2.3",
+    "pydantic>=2.5.0",
+    "pydantic-settings>=2.1.0",
+    "python-multipart>=0.0.6",
+    "websockets>=12.0",
+    "httpx>=0.26.0",
+    "opencv-python-headless>=4.9.0",
+    "numpy>=1.26.0",
+    "Pillow>=10.2.0",
+    "av>=11.0.0",
+    "loguru>=0.7.2",
+    "orjson>=3.9.0",
+    "uvloop>=0.19.0; sys_platform != 'win32'",
+    "docker>=6.0.0",
+    "nats-py>=2.0.0",
+    "aiortc>=1.6.0",  # WebRTC support
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=4.1.0",
+    "black>=24.1.0",
+    "ruff>=0.1.0",
+    "mypy>=1.8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 100
+select = ["E", "F", "W", "I", "N", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

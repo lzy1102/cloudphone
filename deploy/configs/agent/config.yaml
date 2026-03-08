@@ -1,0 +1,39 @@
+# Agent 配置文件
+
+agent:
+  id: ${AGENT_ID}                         # Agent 唯一标识 (必须)
+  name: ${AGENT_NAME:CloudPhone Agent}    # Agent 名称
+
+server:
+  host: ${SERVER_HOST:0.0.0.0}
+  port: ${SERVER_PORT:8080}
+
+# API Gateway 连接
+api_gateway:
+  url: ${API_GATEWAY_URL}                 # API Gateway 地址 (必须)
+  token: ${API_GATEWAY_TOKEN}             # 认证令牌 (可选)
+  timeout: 30s
+
+# 消息队列 (用于实时通信)
+messaging:
+  nats:
+    url: ${NATS_URL}                      # NATS 地址 (必须)
+
+# 存储 (备份、快照等)
+storage:
+  type: ${STORAGE_TYPE:minio}             # minio, cos, oss
+  config_file: /etc/cloudphone/storage.yaml
+
+# Android 容器配置
+android:
+  adb_path: ${ANDROID_ADB_PATH:/usr/bin/adb}
+  container_prefix: cloudphone-
+
+# 资源限制
+resources:
+  max_devices: 10                         # 最大设备数
+  max_concurrent_tasks: 5                 # 最大并发任务
+
+logging:
+  level: ${LOG_LEVEL:info}                # debug, info, warn, error
+  format: json                            # json, text

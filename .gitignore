@@ -1,0 +1,189 @@
+# ==================== Go 编译产物 ====================
+# API Gateway 二进制文件
+api-gateway/cloudphone-server
+api-gateway/api-gateway
+api-gateway/bin/
+api-gateway/*.exe
+
+# Stream Server 二进制文件
+api-gateway/cmd/stream/stream-server
+
+# Go 通用
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+go.work
+go.work.sum
+vendor/
+
+# ==================== Node.js / Frontend ====================
+# 构建输出
+frontend/dist/
+frontend/node_modules/
+
+# 日志
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+pnpm-debug.log*
+
+# 自动生成的类型文件
+frontend/src/auto-imports.d.ts
+frontend/src/components.d.ts
+frontend/src/typed-router.d.ts
+
+# ==================== Python / Agent ====================
+# 字节码
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+
+# 虚拟环境
+.venv/
+venv/
+ENV/
+env/
+.env/
+
+# 构建产物
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Poetry
+poetry.lock
+
+# PDM
+.pdm.toml
+__pypackages__/
+
+# ==================== 部署目录 ====================
+# 部署时的构建产物
+deploy/api-gateway/cloudphone-server
+deploy/api-gateway/bin/
+deploy/stream-server/
+deploy/stream-server/stream-server
+deploy/frontend/dist/
+deploy/agent/__pycache__/
+deploy/agent/*/__pycache__/
+deploy/agent/.venv/
+deploy/agent/*.egg-info/
+
+# ==================== Docker ====================
+# Docker volumes (本地开发)
+docker-volumes/
+
+# ==================== 环境配置（敏感信息）====================
+.env
+.env.local
+.env.*.local
+!.env.example
+*.pem
+*.key
+*.crt
+secrets/
+
+# ==================== IDE / 编辑器 ====================
+# JetBrains
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# Vim
+*.swp
+*.swo
+*~
+
+# Eclipse
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# ==================== 系统文件 ====================
+# macOS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# ==================== 日志文件 ====================
+*.log
+logs/
+log/
+
+# ==================== 临时文件 ====================
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.backup
+*.orig
+*.swp
+
+# ==================== 测试覆盖率 ====================
+coverage/
+*.cover
+*.py,cover
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ==================== 数据库文件 ====================
+*.db
+*.sqlite
+*.sqlite3
+
+# ==================== Claude Code ====================
+.claude/
+*.jsonl

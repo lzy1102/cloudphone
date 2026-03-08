@@ -1,0 +1,56 @@
+# Stream Server - 独立部署配置
+# 用于横向扩展，可部署在多台服务器上
+#
+# 使用方法:
+#   单机多实例:
+#     SERVER_ID=stream-1 SERVER_PORT=8081 docker-compose -f docker-compose.stream.yml up -d
+#     SERVER_ID=stream-2 SERVER_PORT=8082 docker-compose -f docker-compose.stream.yml up -d
+#
+#   多机部署:
+#     服务器1: SERVER_ID=stream-1 docker-compose -f docker-compose.stream.yml up -d
+#     服务器2: SERVER_ID=stream-2 docker-compose -f docker-compose.stream.yml up -d
+#
+# 环境变量:
+#   SERVER_ID      - 服务器唯一标识 (必须不同)
+#   SERVER_PORT    - 服务端口 (默认 8081)
+#   REDIS_URL      - Redis 连接地址
+#   NATS_URL       - NATS 连接地址
+#   JWT_SECRET     - JWT 密钥 (与 API 一致)
+
+version: '3.8'
+
+services:
+  stream-server:
+    build:
+      context: ../api-gateway
+      dockerfile: Dockerfile.stream
+    image: cloudphone/stream-server:latest
+    container_name: cloudphone-stream-${SERVER_ID:-1}
+    restart: unless-stopped
+    environment:
+      - SERVER_ID=${SERVER_ID:-stream-1}
+      - SERVER_PORT=${SERVER_PORT:-8081}
+      - REDIS_URL=${REDIS_URL:-redis://:cloudphone123@192.168.3.240:6379/0}
+      - NATS_URL=${NATS_URL:-nats://192.168.3.240:4222}
+      - JWT_SECRET=${JWT_SECRET:-your-jwt-secret-change-in-production}
+    ports:
+      - "${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:${SERVER_PORT:-8081}/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    networks:
+      - cloudphone-net
+
+networks:
+  cloudphone-net:
+    external: true

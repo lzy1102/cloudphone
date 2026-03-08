@@ -1,0 +1,424 @@
+// Package repository 数据访问层
+package repository
+
+import (
+	"context"
+	"time"
+
+	"github.com/cloudphone/api-gateway/internal/model"
+	"github.com/cloudphone/api-gateway/pkg/database"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+)
+
+// UserRepository 用户仓储
+type UserRepository struct {
+	collection *mongo.Collection
+}
+
+// NewUserRepository 创建用户仓储
+func NewUserRepository(db *database.MongoDB) *UserRepository {
+	return &UserRepository{
+		collection: db.Collection(database.CollectionUsers),
+	}
+}
+
+// Create 创建用户
+func (r *UserRepository) Create(ctx context.Context, user *model.User) error {
+	user.ID = primitive.NewObjectID()
+	user.CreatedAt = time.Now()
+	user.UpdatedAt = time.Now()
+
+	_, err := r.collection.InsertOne(ctx, user)
+	return err
+}
+
+// FindByID 根据 ID 查找用户
+func (r *UserRepository) FindByID(ctx context.Context, id primitive.ObjectID) (*model.User, error) {
+	var user model.User
+	err := r.collection.FindOne(ctx, bson.M{"_id": id}).Decode(&user)
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// FindByEmail 根据邮箱查找用户
+func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*model.User, error) {
+	var user model.User
+	err := r.collection.FindOne(ctx, bson.M{"email": email}).Decode(&user)
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// FindByUsername 根据用户名查找用户
+func (r *UserRepository) FindByUsername(ctx context.Context, username string) (*model.User, error) {
+	var user model.User
+	err := r.collection.FindOne(ctx, bson.M{"username": username}).Decode(&user)
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// Update 更新用户
+func (r *UserRepository) Update(ctx context.Context, user *model.User) error {
+	user.UpdatedAt = time.Now()
+
+	filter := bson.M{"_id": user.ID}
+	update := bson.M{"$set": user}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// Delete 删除用户
+func (r *UserRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
+	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return err
+}
+
+// List 列出用户
+func (r *UserRepository) List(ctx context.Context, filter bson.M, page, pageSize int64) ([]*model.User, int64, error) {
+	// 计算总数
+	total, err := r.collection.CountDocuments(ctx, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	// 分页查询
+	opts := options.Find().
+		SetSkip((page - 1) * pageSize).
+		SetLimit(pageSize).
+		SetSort(bson.D{{Key: "created_at", Value: -1}})
+
+	cursor, err := r.collection.Find(ctx, filter, opts)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer cursor.Close(ctx)
+
+	var users []*model.User
+	if err := cursor.All(ctx, &users); err != nil {
+		return nil, 0, err
+	}
+
+	return users, total, nil
+}
+
+// FindByParentID 查找子用户
+func (r *UserRepository) FindByParentID(ctx context.Context, parentID primitive.ObjectID) ([]*model.User, error) {
+	cursor, err := r.collection.Find(ctx, bson.M{"parent_id": parentID})
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	var users []*model.User
+	if err := cursor.All(ctx, &users); err != nil {
+		return nil, err
+	}
+
+	return users, nil
+}
+
+// UpdateBalance 更新用户余额
+func (r *UserRepository) UpdateBalance(ctx context.Context, id primitive.ObjectID, delta int64) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$inc": bson.M{"balance.minutes": delta},
+		"$set": bson.M{"updated_at": time.Now()},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// UpdatePassword 更新密码
+func (r *UserRepository) UpdatePassword(ctx context.Context, id primitive.ObjectID, hashedPassword string) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"password":   hashedPassword,
+			"updated_at": time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// UpdateEmailVerified 更新邮箱验证状态
+func (r *UserRepository) UpdateEmailVerified(ctx context.Context, id primitive.ObjectID, verified bool) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"email_verified": verified,
+			"updated_at":     time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// AddSession 添加会话
+func (r *UserRepository) AddSession(ctx context.Context, userID primitive.ObjectID, session *model.Session) error {
+	session.ID = primitive.NewObjectID()
+	session.CreatedAt = time.Now()
+
+	filter := bson.M{"_id": userID}
+	update := bson.M{
+		"$push": bson.M{"sessions": session},
+		"$set":  bson.M{"updated_at": time.Now()},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// RemoveSession 移除会话
+func (r *UserRepository) RemoveSession(ctx context.Context, userID, sessionID primitive.ObjectID) error {
+	filter := bson.M{"_id": userID}
+	update := bson.M{
+		"$pull": bson.M{"sessions": bson.M{"_id": sessionID}},
+		"$set":  bson.M{"updated_at": time.Now()},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// RemoveAllSessions 移除所有会话（登出所有设备）
+func (r *UserRepository) RemoveAllSessions(ctx context.Context, userID primitive.ObjectID) error {
+	filter := bson.M{"_id": userID}
+	update := bson.M{
+		"$set": bson.M{
+			"sessions":   []model.Session{},
+			"updated_at": time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// Enable2FA 启用双因素认证
+func (r *UserRepository) Enable2FA(ctx context.Context, userID primitive.ObjectID, secret string) error {
+	filter := bson.M{"_id": userID}
+	update := bson.M{
+		"$set": bson.M{
+			"two_fa_enabled": true,
+			"two_fa_secret":  secret,
+			"updated_at":     time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// Disable2FA 禁用双因素认证
+func (r *UserRepository) Disable2FA(ctx context.Context, userID primitive.ObjectID) error {
+	filter := bson.M{"_id": userID}
+	update := bson.M{
+		"$set": bson.M{
+			"two_fa_enabled": false,
+			"two_fa_secret":  "",
+			"updated_at":     time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// UpdateLastLogin 更新最后登录时间
+func (r *UserRepository) UpdateLastLogin(ctx context.Context, userID primitive.ObjectID, ip string) error {
+	filter := bson.M{"_id": userID}
+	update := bson.M{
+		"$set": bson.M{
+			"last_login_at": time.Now(),
+			"last_login_ip": ip,
+			"updated_at":    time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// Suspend 暂停用户
+func (r *UserRepository) Suspend(ctx context.Context, id primitive.ObjectID, reason string) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"status":         model.UserStatusSuspended,
+			"suspend_reason": reason,
+			"suspended_at":   time.Now(),
+			"updated_at":     time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// Activate 激活用户
+func (r *UserRepository) Activate(ctx context.Context, id primitive.ObjectID) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"status":         model.UserStatusActive,
+			"suspend_reason": "",
+			"updated_at":     time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// UpdateRole 更新用户角色
+func (r *UserRepository) UpdateRole(ctx context.Context, id primitive.ObjectID, role string) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"role":       role,
+			"updated_at": time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// UpdateQuota 更新用户配额
+func (r *UserRepository) UpdateQuota(ctx context.Context, id primitive.ObjectID, quota *model.UserQuota) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"quota":      quota,
+			"updated_at": time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// VerifyEmail 验证邮箱
+func (r *UserRepository) VerifyEmail(ctx context.Context, id primitive.ObjectID) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"email_verified":    true,
+			"email_verify_token": "",
+			"updated_at":        time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// SetEmailVerifyToken 设置邮箱验证 Token
+func (r *UserRepository) SetEmailVerifyToken(ctx context.Context, id primitive.ObjectID, token string) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"email_verify_token": token,
+			"updated_at":         time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// FindByEmailVerifyToken 通过邮箱验证 Token 查找用户
+func (r *UserRepository) FindByEmailVerifyToken(ctx context.Context, token string) (*model.User, error) {
+	var user model.User
+	err := r.collection.FindOne(ctx, bson.M{"email_verify_token": token}).Decode(&user)
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// SetPasswordResetToken 设置密码重置 Token
+func (r *UserRepository) SetPasswordResetToken(ctx context.Context, id primitive.ObjectID, token string, expiry time.Time) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"password_reset_token":  token,
+			"password_reset_expiry": expiry,
+			"updated_at":            time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// FindByPasswordResetToken 通过密码重置 Token 查找用户
+func (r *UserRepository) FindByPasswordResetToken(ctx context.Context, token string) (*model.User, error) {
+	var user model.User
+	err := r.collection.FindOne(ctx, bson.M{"password_reset_token": token}).Decode(&user)
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// ClearPasswordResetToken 清除密码重置 Token
+func (r *UserRepository) ClearPasswordResetToken(ctx context.Context, id primitive.ObjectID) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"password_reset_token":  "",
+			"password_reset_expiry": nil,
+			"updated_at":            time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// Set2FASecret 设置 2FA 密钥（不启用）
+func (r *UserRepository) Set2FASecret(ctx context.Context, id primitive.ObjectID, secret string) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"two_fa_secret": secret,
+			"updated_at":    time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// UpdateNotificationSettings 更新通知设置
+func (r *UserRepository) UpdateNotificationSettings(ctx context.Context, id primitive.ObjectID, settings *model.NotificationSettings) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{
+			"notification_settings": settings,
+			"updated_at":            time.Now(),
+		},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// Collection 返回 MongoDB 集合（用于种子数据初始化）
+func (r *UserRepository) Collection() *mongo.Collection {
+	return r.collection
+}

@@ -1,0 +1,45 @@
+{
+  "annotations": {
+    "list": [
+    {
+      "name": "API Response Time",
+      "type": "graph",
+      "targets": [
+        {
+          "expr": "histogram_quantile(rate(http_requests_duration_seconds[5m])[1m]",
+          "legend": {
+            "avg": false,
+            "calcs": "1m"
+          }
+        },
+        {
+          "expr": "rate(http_requests_total[5m])",
+          "legend": {
+            "avg": true,
+            "calcs": "1m"
+          }
+        }
+      ],
+      "x": 10,
+      "y": 10
+    },
+    {
+      "name": "Service Health",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(up(kube_pod_start_time{status=\"Running\"}[1h]) * 0)",
+          "legend": {
+            "avg": false,
+            "calcs": "1m"
+          }
+        }
+      ],
+      "x": 10,
+      "y": 10
+    }
+  ],
+  "title": "Cloud Phone Services Dashboard",
+  "uid": "cloudphone-overview",
+  "editable": true
+}

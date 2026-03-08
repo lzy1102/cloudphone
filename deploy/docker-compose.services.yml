@@ -1,0 +1,223 @@
+# 微服务扩展配置
+# 包含 Auth Service, Device Service, Session Service, Event Processor, Scheduler
+#
+# 使用方式:
+#   # 先启动基础设施
+#   docker-compose -f docker-compose.infra.yml up -d
+#
+#   # 再启动微服务
+#   docker-compose -f docker-compose.services.yml up -d
+#
+#   # 或使用 --profile monitoring 启动监控
+#   docker-compose -f docker-compose.services.yml --profile monitoring up -d
+
+version: '3.8'
+
+services:
+  # ==================== Auth Service ====================
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+    image: cloudphone/auth-service:latest
+    container_name: cloudphone-auth-service
+    restart: unless-stopped
+    environment:
+      - SERVER_PORT=8085
+      - MONGO_URI=${MONGO_URI:-mongodb://admin:cloudphone123@mongodb:27017/cloudphone?authSource=admin}
+      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      - JWT_SECRET=${JWT_SECRET:-your-super-secret-key-change-in-production}
+      - JWT_EXPIRE_HOURS=24
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--timeout=2", "-O", "/dev/null", "http://localhost:8085/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # ==================== Device Service ====================
+  device-service:
+    build:
+      context: ./device-service
+      dockerfile: Dockerfile
+    image: cloudphone/device-service:latest
+    container_name: cloudphone-device-service
+    restart: unless-stopped
+    environment:
+      - SERVER_PORT=8086
+      - MONGO_URI=${MONGO_URI:-mongodb://admin:cloudphone123@mongodb:27017/cloudphone?authSource=admin}
+      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--timeout=2", "-O", "/dev/null", "http://localhost:8086/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # ==================== Session Service ====================
+  session-service:
+    build:
+      context: ./session-service
+      dockerfile: Dockerfile
+    image: cloudphone/session-service:latest
+    container_name: cloudphone-session-service
+    restart: unless-stopped
+    environment:
+      - SERVER_PORT=8087
+      - MONGO_URI=${MONGO_URI:-mongodb://admin:cloudphone123@mongodb:27017/cloudphone?authSource=admin}
+      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
+      - REDIS_ADDR=${REDIS_ADDR:-redis:6379}
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      - JWT_SECRET=${JWT_SECRET:-your-super-secret-key-change-in-production}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--timeout=2", "-O", "/dev/null", "http://localhost:8087/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # ==================== Event Processor ====================
+  event-processor:
+    build:
+      context: ./event-processor
+      dockerfile: Dockerfile
+    image: cloudphone/event-processor:latest
+    container_name: cloudphone-event-processor
+    restart: unless-stopped
+    environment:
+      - SERVER_PORT=8083
+      - MONGO_URI=${MONGO_URI:-mongodb://admin:cloudphone123@mongodb:27017/cloudphone?authSource=admin}
+      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--timeout=2", "-O", "/dev/null", "http://localhost:8083/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # ==================== Scheduler ====================
+  scheduler:
+    build:
+      context: ./scheduler
+      dockerfile: Dockerfile
+    image: cloudphone/scheduler:latest
+    container_name: cloudphone-scheduler
+    restart: unless-stopped
+    environment:
+      - SERVER_PORT=8084
+      - MONGO_URI=${MONGO_URI:-mongodb://admin:cloudphone123@mongodb:27017/cloudphone?authSource=admin}
+      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - SESSION_TIMEOUT_MINUTES=30
+      - CLEANUP_INTERVAL_MINUTES=60
+      - BILLING_INTERVAL_MINUTES=5
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--timeout=2", "-O", "/dev/null", "http://localhost:8084/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # ==================== Kong API Gateway (可选) ====================
+  kong:
+    image: kong:3.5-alpine
+    container_name: cloudphone-kong
+    restart: unless-stopped
+    environment:
+      - KONG_DATABASE=off
+      - KONG_DECLARATIVE_CONFIG=/etc/kong/kong.yml
+      - KONG_PROXY_LISTEN=0.0.0.0:8000, 0.0.0.0:8443 ssl
+      - KONG_ADMIN_LISTEN=0.0.0.0:8001
+      - KONG_LOG_LEVEL=info
+    volumes:
+      - ./kong/kong.yml:/etc/kong/kong.yml:ro
+    ports:
+      - "8000:8000"   # Proxy HTTP
+      - "8443:8443"   # Proxy HTTPS
+      - "8001:8001"   # Admin API
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8001/status"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    profiles:
+      - gateway
+
+  # ==================== Jaeger (分布式追踪) ====================
+  jaeger:
+    image: jaegertracing/all-in-one:1.53
+    container_name: cloudphone-jaeger
+    restart: unless-stopped
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686"  # UI
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP
+    networks:
+      - cloudphone-network
+    profiles:
+      - tracing
+
+  # ==================== Prometheus (监控) ====================
+  prometheus:
+    image: prom/prometheus:v2.48.1
+    container_name: cloudphone-prometheus
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - cloudphone-network
+    profiles:
+      - monitoring
+
+  # ==================== Grafana (可视化) ====================
+  grafana:
+    image: grafana/grafana:10.2.3
+    container_name: cloudphone-grafana
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=cloudphone123
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - cloudphone-network
+    depends_on:
+      - prometheus
+    profiles:
+      - monitoring
+
+networks:
+  cloudphone-network:
+    external: true
+    name: cloudphone_cloudphone-network
+
+volumes:
+  prometheus_data:
+  grafana_data:

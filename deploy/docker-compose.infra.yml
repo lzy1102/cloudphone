@@ -1,0 +1,110 @@
+# 基础设施服务 - MongoDB、Redis、NATS、MinIO
+# 用法: docker-compose -f docker-compose.infra.yml up -d
+
+version: '3.8'
+
+services:
+  # MongoDB 数据库 (4.4 不需要 AVX 指令集)
+  mongodb:
+    image: mongo:4.4
+    container_name: cloudphone-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-cloudphone123}
+      MONGO_INITDB_DATABASE: cloudphone
+    volumes:
+      - mongodb_data:/data/db
+      - mongodb_config:/data/configdb
+    # ports:
+    #   - "${MONGO_PORT:-27017}:27017"  # 生产环境不对外暴露
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongo localhost:27017/test --quiet
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Redis 缓存
+  redis:
+    image: redis:7.2-alpine
+    container_name: cloudphone-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-cloudphone123}
+    volumes:
+      - redis_data:/data
+    # ports:
+    #   - "${REDIS_PORT:-6379}:6379"  # 生产环境不对外暴露
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-cloudphone123}", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # NATS 消息队列
+  nats:
+    image: nats:2.10-alpine
+    container_name: cloudphone-nats
+    restart: unless-stopped
+    command: >
+      --http_port 8222
+      --cluster_name cloudphone
+      --jetstream
+      --store_dir /data
+    volumes:
+      - nats_data:/data
+    # ports:
+    #   - "${NATS_PORT:-4222}:4222"      # 生产环境不对外暴露
+    #   - "${NATS_HTTP_PORT:-8222}:8222" # 生产环境不对外暴露
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8222/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # MinIO 对象存储 (可选 - 如使用云存储可注释掉)
+  minio:
+    image: minio/minio:latest
+    container_name: cloudphone-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-cloudphone123}
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    ports:
+      # - "${MINIO_API_PORT:-9000}:9000"    # API 端口内部使用，不对外暴露
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"   # 控制台端口（可选暴露）
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+networks:
+  cloudphone-network:
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.28.0.0/16
+
+volumes:
+  mongodb_data:
+    driver: local
+  mongodb_config:
+    driver: local
+  redis_data:
+    driver: local
+  nats_data:
+    driver: local
+  minio_data:
+    driver: local

@@ -1,0 +1,289 @@
+# 云手机系统 (CloudPhone)
+
+一套完整的云手机解决方案，支持通过浏览器实时控制和自动化操作云端 Android 设备。
+
+## 功能特性
+
+- **实时控制**: 网页端实时查看和控制云手机，延迟 < 50ms
+- **文字输入**: 支持英文、中文输入，键盘按键映射
+- **剪贴板同步**: 电脑与云手机之间双向同步剪贴板
+- **代理池管理**: 批量导入代理，按设备分配，状态监控
+- **多版本支持**: Android 10/11/12/13/14 多版本可选
+- **自动化操作**: 支持 Python 脚本自动化（刷视频、自动任务等）
+- **多租户支持**: 支持多用户、多 Agent 扩展
+- **备份恢复**: 容器快照备份与快速恢复
+- **GPU 加速**: 支持 NVIDIA GPU 硬件编解码
+
+## 技术栈
+
+| 组件 | 技术 |
+|-----|------|
+| 前端 | Vue 3 + TypeScript + WebCodecs |
+| 后端 | Golang + Gin + gRPC |
+| Agent | Python 3.11+ + asyncio + Airtest |
+| 数据库 | MongoDB |
+| 存储 | MinIO (S3 兼容) |
+| 消息队列 | NATS |
+| Android 容器 | redroid (Android 12) |
+| 推流 | scrcpy-server + WebSocket |
+| 控制 | minitouch |
+
+## 快速开始
+
+### 环境要求
+
+- Docker 24.0+
+- Docker Compose 2.20+
+- 8+ 核 CPU
+- 32+ GB 内存
+- Linux 内核 5.0+ (推荐 5.10+)
+
+### 支持的 Android 版本
+
+| 版本 | 镜像 | 状态 | 推荐 |
+|-----|------|------|------|
+| Android 10 | `redroid/redroid:10.0.0_64only-latest` | 稳定 | 兼容老旧应用 |
+| Android 11 | `redroid/redroid:11.0.0_64only-latest` | 稳定 | ✅ 推荐 |
+| Android 12 | `redroid/redroid:12.0.0_64only-latest` | 稳定 | ✅ 推荐 |
+| Android 13 | `redroid/redroid:13.0.0_64only-latest` | 稳定 | 新特性 |
+| Android 14 | `redroid/redroid:14.0.0_64only-latest` | 最新 | 测试用 |
+
+### 安装步骤
+
+```bash
+# 克隆项目
+git clone https://github.com/your-org/cloudphone.git
+cd cloudphone
+
+# 配置环境变量
+cp .env.example .env
+vim .env
+
+# 启动服务
+docker-compose up -d
+
+# 访问前端
+open http://localhost:3000
+```
+
+### 创建第一个设备
+
+```bash
+# 注册用户
+curl -X POST http://localhost:8080/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"test","email":"test@example.com","password":"Password123!"}'
+
+# 登录获取 Token
+curl -X POST http://localhost:8080/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"test","password":"Password123!"}'
+
+# 创建设备
+curl -X POST http://localhost:8080/api/v1/devices \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "My Device",
+    "android_version": "12",
+    "config": {"width": 1080, "height": 2340}
+  }'
+```
+
+### Android 版本选择
+
+```bash
+# 创建 Android 11 设备
+curl -X POST http://localhost:8080/api/v1/devices \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Android 11 Device","android_version":"11"}'
+
+# 创建 Android 14 设备（最新）
+curl -X POST http://localhost:8080/api/v1/devices \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Android 14 Device","android_version":"14"}'
+```
+
+## 项目结构
+
+```
+cloudphone/
+├── frontend/           # Vue 3 前端
+├── api-gateway/        # Golang 后端
+├── agent/              # Python Agent
+│   ├── stream/         # scrcpy 推流
+│   ├── control/        # minitouch 控制 + 文字输入
+│   ├── clipboard/      # 剪贴板同步
+│   ├── proxy/          # 代理管理
+│   ├── automation/     # Airtest 自动化
+│   └── backup/         # 备份管理
+├── docs/               # 文档
+│   ├── ARCHITECTURE.md # 架构文档
+│   ├── API.md          # API 文档
+│   └── DEPLOYMENT.md   # 部署文档
+├── docker-compose.yml
+└── android-vm.yaml     # redroid 配置
+```
+
+## 架构图
+
+```
+┌─────────────┐     WebSocket      ┌─────────────┐
+│   Browser   │◄──────────────────►│    Agent    │
+│  (Vue 3)    │   视频 + 控制       │  (Python)   │
+└─────────────┘                    └──────┬──────┘
+                                          │ gRPC
+                                          ▼
+                                   ┌─────────────┐
+                                   │ API Gateway │
+                                   │  (Golang)   │
+                                   └──────┬──────┘
+                                          │
+                    ┌─────────────────────┼─────────────────────┐
+                    ▼                     ▼                     ▼
+             ┌──────────┐          ┌──────────┐          ┌──────────┐
+             │ MongoDB  │          │  MinIO   │          │   NATS   │
+             └──────────┘          └──────────┘          └──────────┘
+```
+
+## 代理配置
+
+支持 SOCKS5/HTTP 代理，使用 Sidecar 模式：
+
+```bash
+# 1. 配置环境变量
+cp .env.example .env
+# 编辑 .env，设置 PROXY_URL=socks5://user:pass@proxy.example.com:1080
+
+# 2. 使用带代理的配置启动
+docker-compose -f android-vm-with-proxy.yaml up -d
+```
+
+或通过 API 创建设备时指定：
+
+```bash
+curl -X POST http://localhost:8080/api/v1/devices \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "My Device",
+    "proxy": {
+      "type": "socks5",
+      "host": "proxy.example.com",
+      "port": 1080
+    }
+  }'
+```
+
+## 自动化脚本示例
+
+```python
+async def main(api):
+    """自动刷视频脚本"""
+    while api.running:
+        # 上滑刷下一个视频
+        await api.swipe_up(distance=800, duration=0.3)
+
+        # 随机观看 5-15 秒
+        await api.sleep(random.randint(5, 15))
+
+        # 如果发现点赞按钮，随机点赞
+        if await api.find_image("like_button.png", threshold=0.8):
+            if random.random() > 0.7:  # 30% 概率点赞
+                await api.tap_image("like_button.png")
+```
+
+## 备份恢复
+
+备份系统采用 **MinIO + MongoDB** 双存储架构，确保数据可靠性和一致性。
+
+```bash
+# CLI 工具使用
+
+# 创建备份（自动上传到 MinIO，记录到 MongoDB）
+python backup_cli.py create -d dev-001 -n "每日备份"
+
+# 列出备份（从数据库查询）
+python backup_cli.py list
+python backup_cli.py list --device dev-001
+
+# 恢复备份（通过 backup_id 从 MinIO 下载）
+python backup_cli.py restore --id backup-xxx -d dev-002
+
+# 恢复备份（使用本地文件）
+python backup_cli.py restore -f ./backups/backup-xxx.tar.zst -d dev-002
+
+# 删除备份（同时删除 MinIO 文件和数据库记录）
+python backup_cli.py delete --id backup-xxx
+
+# 跨机器迁移
+python backup_cli.py download --id backup-xxx
+scp ./backups/backup-xxx.tar.zst server-b:/cloudphone/backups/
+```
+
+备份特点：
+- **单文件**: 一个 .tar.zst 文件包含镜像和数据
+- **云存储**: 自动上传到 MinIO，元数据存入 MongoDB
+- **一一对应**: MinIO 文件与数据库记录一一对应
+- **跨 Agent**: 可在任意 Agent 上恢复
+- **脱机可用**: 下载后无需网络即可恢复
+
+## API 概览
+
+### RESTful API
+
+```
+POST   /api/v1/auth/register     # 用户注册
+POST   /api/v1/auth/login        # 用户登录
+GET    /api/v1/devices           # 获取设备列表
+POST   /api/v1/devices           # 创建设备
+POST   /api/v1/devices/:id/start # 启动设备
+POST   /api/v1/backups           # 创建备份
+```
+
+### WebSocket
+
+```
+WS /ws/device/:device_id   # 设备实时连接
+```
+
+详细 API 文档请参考 [API.md](docs/API.md)
+
+## 文档
+
+- [架构设计](docs/ARCHITECTURE.md) - 系统架构和技术方案
+- [API 文档](docs/API.md) - 完整的 API 接口文档
+- [部署文档](docs/DEPLOYMENT.md) - 部署和运维指南
+- [默认用户账号](docs/DEFAULT_USERS.md) - 内置用户和配额说明
+
+## 默认用户账号
+
+系统初始化时自动创建以下内置用户：
+
+| 用户名 | 密码 | 角色 | 余额(分钟) | 说明 |
+|--------|------|------|------------|------|
+| **admin** | Admin@123 | super_admin | 999,999 | 超级管理员，拥有所有权限 |
+| **operator** | Operator@123 | admin | 10,000 | 运营管理员 |
+| **reseller** | Reseller@123 | reseller | 50,000 | 代理商，可发展子用户 |
+| **enterprise** | Enterprise@123 | enterprise | 20,000 | 企业用户，高配额 |
+| **user** | User@123 | user | 1,000 | 普通用户，标准配额 |
+| **trial** | Trial@123 | trial | 60 | 试用用户，1小时体验 |
+
+> ⚠️ **安全提示**: 生产环境部署后请立即修改默认密码！
+
+详细配额说明请查看 [DEFAULT_USERS.md](docs/DEFAULT_USERS.md)
+
+## 性能指标
+
+| 指标 | 目标值 |
+|-----|-------|
+| 视频延迟 | < 50ms |
+| 控制响应 | < 20ms |
+| 帧率 | 60 FPS |
+| 单 Agent 设备数 | 20+ |
+
+## License
+
+MIT License

@@ -1,0 +1,205 @@
+version: "3"
+
+# ============================================================
+# 云手机 Docker Compose 配置
+# 支持多个 Android 版本 + 可选代理
+#
+# Android 版本选择：
+#   - 8.1:  兼容老旧应用，但功能较少
+#   - 10:   稳定，兼容性好
+#   - 11:   推荐，平衡稳定性和新特性
+#   - 12:   推荐，性能优化好
+#   - 13:   较新，部分应用可能有兼容问题
+#   - 14:   最新，适合测试
+#
+# 镜像说明：
+#   - latest:      包含 32 位和 64 位支持
+#   - 64only:      仅 64 位，性能更好，但部分 32 位应用不兼容
+# ============================================================
+
+# 通用配置模板
+x-proxy-common: &proxy-common
+  image: ghcr.io/xjasonlyu/tun2socks:latest
+  restart: unless-stopped
+  cap_add:
+    - NET_ADMIN
+  devices:
+    - /dev/net/tun:/dev/net/tun
+  environment:
+    - PROXY=${PROXY_URL:-}
+    - DNS=${DNS_SERVER:-8.8.8.8}
+
+x-android-common: &android-common
+  stdin_open: true
+  tty: true
+  privileged: true
+  command:
+    - androidboot.redroid_width=1080
+    - androidboot.redroid_height=2340
+    - androidboot.redroid_dpi=443
+    - androidboot.redroid_fps=60
+    - androidboot.redroid_gpu_mode=guest
+    - ro.adb.secure=0
+    - service.adb.tcp.port=5555
+    - persist.adb.tcp.port=5555
+
+services:
+  # ============================================================
+  # Android 11 - Device 01
+  # ============================================================
+  proxy-11-01:
+    <<: *proxy-common
+    container_name: proxy-android11-01
+    profiles:
+      - proxy
+    ports:
+      - "4551:5555"
+
+  android11-01:
+    <<: *android-common
+    image: redroid/redroid:11.0.0_64only-latest
+    container_name: android11-01
+    volumes:
+      - ./data/android11-01:/data
+    ports:
+      - "4551:5555"
+
+  # ============================================================
+  # Android 11 - Device 02
+  # ============================================================
+  proxy-11-02:
+    <<: *proxy-common
+    container_name: proxy-android11-02
+    profiles:
+      - proxy
+    ports:
+      - "4552:5555"
+
+  android11-02:
+    <<: *android-common
+    image: redroid/redroid:11.0.0_64only-latest
+    container_name: android11-02
+    volumes:
+      - ./data/android11-02:/data
+    ports:
+      - "4552:5555"
+
+  # ============================================================
+  # Android 12 - Device 01 (推荐版本)
+  # ============================================================
+  proxy-12-01:
+    <<: *proxy-common
+    container_name: proxy-android12-01
+    profiles:
+      - proxy
+    ports:
+      - "4553:5555"
+
+  android12-01:
+    <<: *android-common
+    image: redroid/redroid:12.0.0_64only-latest
+    container_name: android12-01
+    volumes:
+      - ./data/android12-01:/data
+    ports:
+      - "4553:5555"
+
+  # ============================================================
+  # Android 12 - Device 02
+  # ============================================================
+  proxy-12-02:
+    <<: *proxy-common
+    container_name: proxy-android12-02
+    profiles:
+      - proxy
+    ports:
+      - "4554:5555"
+
+  android12-02:
+    <<: *android-common
+    image: redroid/redroid:12.0.0_64only-latest
+    container_name: android12-02
+    volumes:
+      - ./data/android12-02:/data
+    ports:
+      - "4554:5555"
+
+  # ============================================================
+  # Android 13 - Device 01
+  # ============================================================
+  proxy-13-01:
+    <<: *proxy-common
+    container_name: proxy-android13-01
+    profiles:
+      - proxy
+    ports:
+      - "4555:5555"
+
+  android13-01:
+    <<: *android-common
+    image: redroid/redroid:13.0.0_64only-latest
+    container_name: android13-01
+    volumes:
+      - ./data/android13-01:/data
+    ports:
+      - "4555:5555"
+
+  # ============================================================
+  # Android 13 - Device 02
+  # ============================================================
+  proxy-13-02:
+    <<: *proxy-common
+    container_name: proxy-android13-02
+    profiles:
+      - proxy
+    ports:
+      - "4556:5555"
+
+  android13-02:
+    <<: *android-common
+    image: redroid/redroid:13.0.0_64only-latest
+    container_name: android13-02
+    volumes:
+      - ./data/android13-02:/data
+    ports:
+      - "4556:5555"
+
+  # ============================================================
+  # Android 14 - Device 01 (最新版本)
+  # ============================================================
+  proxy-14-01:
+    <<: *proxy-common
+    container_name: proxy-android14-01
+    profiles:
+      - proxy
+    ports:
+      - "4557:5555"
+
+  android14-01:
+    <<: *android-common
+    image: redroid/redroid:14.0.0_64only-latest
+    container_name: android14-01
+    volumes:
+      - ./data/android14-01:/data
+    ports:
+      - "4557:5555"
+
+  # ============================================================
+  # Android 10 - Device 01 (兼容性版本)
+  # ============================================================
+  proxy-10-01:
+    <<: *proxy-common
+    container_name: proxy-android10-01
+    profiles:
+      - proxy
+    ports:
+      - "4558:5555"
+
+  android10-01:
+    <<: *android-common
+    image: redroid/redroid:10.0.0_64only-latest
+    container_name: android10-01
+    volumes:
+      - ./data/android10-01:/data
+    ports:
+      - "4558:5555"

@@ -1,0 +1,50 @@
+# 监控服务 - Prometheus + Grafana
+# 用法: docker-compose -f docker-compose.monitor.yml up -d
+
+version: '3.8'
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: cloudphone-prometheus
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./configs/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - cloudphone-network
+
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: cloudphone-grafana
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin123}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./configs/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000"
+    networks:
+      - cloudphone-network
+    depends_on:
+      - prometheus
+
+networks:
+  cloudphone-network:
+    external: true
+    name: cloudphone-network
+
+volumes:
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local

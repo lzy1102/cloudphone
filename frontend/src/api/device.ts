@@ -1,0 +1,192 @@
+import { request, ApiResponse, PageResponse } from './request'
+
+// 类型定义
+export interface Device {
+  id: string
+  device_id: string
+  name: string
+  status: DeviceStatus
+  config: DeviceConfig
+  group_id?: string
+  tags: string[]
+  agent_id: string
+  last_active_at?: string
+  created_at: string
+}
+
+export type DeviceStatus = 'creating' | 'pending' | 'starting' | 'running' | 'stopping' | 'stopped' | 'error'
+
+export interface DeviceConfig {
+  cpu: number
+  memory: number
+  storage: number
+  width: number
+  height: number
+  dpi: number
+  fps: number
+  android_version: string
+}
+
+export interface DeviceGroup {
+  id: string
+  name: string
+  parent_id?: string
+  created_at: string
+}
+
+export interface DeviceMetrics {
+  cpu_usage: number
+  memory_usage: number
+  network_in: number
+  network_out: number
+}
+
+export interface CreateDeviceRequest {
+  name: string
+  group_id?: string
+  template_id?: string
+  config?: Partial<DeviceConfig>
+  tags?: string[]
+}
+
+export interface ListDevicesParams {
+  page?: number
+  page_size?: number
+  status?: DeviceStatus
+  group_id?: string
+  tag?: string
+  search?: string
+}
+
+// API 方法
+export const deviceApi = {
+  // 列出设备
+  list(params: ListDevicesParams): Promise<ApiResponse<PageResponse<Device>>> {
+    return request.get('/devices', { params })
+  },
+
+  // 获取设备详情
+  get(deviceId: string): Promise<ApiResponse<Device>> {
+    return request.get(`/devices/${deviceId}`)
+  },
+
+  // 创建设备
+  create(data: CreateDeviceRequest): Promise<ApiResponse<Device>> {
+    return request.post('/devices', data)
+  },
+
+  // 更新设备
+  update(deviceId: string, data: Partial<Device>): Promise<ApiResponse<null>> {
+    return request.put(`/devices/${deviceId}`, data)
+  },
+
+  // 删除设备
+  delete(deviceId: string): Promise<ApiResponse<null>> {
+    return request.delete(`/devices/${deviceId}`)
+  },
+
+  // 启动设备
+  start(deviceId: string): Promise<ApiResponse<null>> {
+    return request.post(`/devices/${deviceId}/start`)
+  },
+
+  // 停止设备
+  stop(deviceId: string): Promise<ApiResponse<null>> {
+    return request.post(`/devices/${deviceId}/stop`)
+  },
+
+  // 重启设备
+  restart(deviceId: string): Promise<ApiResponse<null>> {
+    return request.post(`/devices/${deviceId}/restart`)
+  },
+
+  // 克隆设备
+  clone(deviceId: string, name: string): Promise<ApiResponse<Device>> {
+    return request.post(`/devices/${deviceId}/clone`, { name })
+  },
+
+  // 批量启动
+  batchStart(ids: string[]): Promise<ApiResponse<null>> {
+    return request.post('/devices/batch/start', { ids })
+  },
+
+  // 批量停止
+  batchStop(ids: string[]): Promise<ApiResponse<null>> {
+    return request.post('/devices/batch/stop', { ids })
+  },
+
+  // 批量删除
+  batchDelete(ids: string[]): Promise<ApiResponse<null>> {
+    return request.post('/devices/batch/delete', { ids })
+  },
+
+  // 获取设备指标
+  getMetrics(deviceId: string): Promise<ApiResponse<DeviceMetrics>> {
+    return request.get(`/devices/${deviceId}/metrics`)
+  },
+
+  // 获取截图
+  getScreenshotUrl(deviceId: string): string {
+    return `/api/v1/devices/${deviceId}/screenshot?t=${Date.now()}`
+  },
+
+  // 开始录制
+  startRecording(deviceId: string): Promise<ApiResponse<null>> {
+    return request.post(`/devices/${deviceId}/recording/start`)
+  },
+
+  // 停止录制
+  stopRecording(deviceId: string): Promise<ApiResponse<{ url: string }>> {
+    return request.post(`/devices/${deviceId}/recording/stop`)
+  },
+
+  // 获取录制列表
+  getRecordings(deviceId: string): Promise<ApiResponse<any[]>> {
+    return request.get(`/devices/${deviceId}/recordings`)
+  },
+
+  // 列出文件
+  listFiles(deviceId: string, dir: string): Promise<ApiResponse<any[]>> {
+    return request.get(`/devices/${deviceId}/files`, { params: { dir } })
+  },
+
+  // 删除文件
+  deleteFile(deviceId: string, path: string): Promise<ApiResponse<null>> {
+    return request.delete(`/devices/${deviceId}/files`, { params: { path } })
+  },
+}
+
+// 设备分组 API
+export const deviceGroupApi = {
+  // 列出分组
+  list(): Promise<ApiResponse<DeviceGroup[]>> {
+    return request.get('/device-groups')
+  },
+
+  // 获取分组树
+  getTree(): Promise<ApiResponse<any[]>> {
+    return request.get('/device-groups/tree')
+  },
+
+  // 创建分组
+  create(name: string, parentId?: string): Promise<ApiResponse<DeviceGroup>> {
+    return request.post('/device-groups', { name, parent_id: parentId })
+  },
+
+  // 更新分组
+  update(groupId: string, name: string): Promise<ApiResponse<null>> {
+    return request.put(`/device-groups/${groupId}`, { name })
+  },
+
+  // 删除分组
+  delete(groupId: string): Promise<ApiResponse<null>> {
+    return request.delete(`/device-groups/${groupId}`)
+  },
+
+  // 获取分组设备
+  getDevices(groupId: string): Promise<ApiResponse<Device[]>> {
+    return request.get(`/device-groups/${groupId}/devices`)
+  },
+}
+
+export default deviceApi

@@ -1,0 +1,98 @@
+# Prometheus 配置
+# 云手机系统监控配置
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+rule_files: []
+
+scrape_configs:
+  # Prometheus 自身监控
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # API Gateway
+  - job_name: 'api-gateway'
+    static_configs:
+      - targets: ['api-gateway:8080']
+    metrics_path: /metrics
+
+  # Stream Server
+  - job_name: 'stream-server'
+    static_configs:
+      - targets: ['stream-server:8081']
+    metrics_path: /metrics
+
+  # Auth Service
+  - job_name: 'auth-service'
+    static_configs:
+      - targets: ['auth-service:8085']
+    metrics_path: /metrics
+
+  # Device Service
+  - job_name: 'device-service'
+    static_configs:
+      - targets: ['device-service:8086']
+    metrics_path: /metrics
+
+  # Event Processor
+  - job_name: 'event-processor'
+    static_configs:
+      - targets: ['event-processor:8083']
+    metrics_path: /metrics
+
+  # Scheduler
+  - job_name: 'scheduler'
+    static_configs:
+      - targets: ['scheduler:8084']
+    metrics_path: /metrics
+
+  # Agent (动态发现)
+  - job_name: 'agents'
+    dns_sd_configs:
+      - names:
+          - 'agent-1'
+          - 'agent-2'
+        type: 'A'
+        port: 8080
+        refresh_interval: 30s
+
+  # NATS
+  - job_name: 'nats'
+    static_configs:
+      - targets: ['nats:8222']
+
+  # MongoDB Exporter
+  - job_name: 'mongodb'
+    static_configs:
+      - targets: ['mongodb-exporter:9216']
+    metrics_path: /metrics
+
+  # Redis Exporter
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis-exporter:9121']
+    metrics_path: /metrics
+
+  # MinIO
+  - job_name: 'minio'
+    static_configs:
+      - targets: ['minio:9000']
+    metrics_path: /minio/v2/metrics/cluster
+    scheme: http
+    basic_auth:
+      username: minioadmin
+      password: cloudphone123
+
+  # Kong
+  - job_name: 'kong'
+    static_configs:
+      - targets: ['kong:8001']
+    metrics_path: /metrics

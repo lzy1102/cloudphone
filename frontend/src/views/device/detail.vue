@@ -1,0 +1,486 @@
+<template>
+  <div class="device-detail" v-loading="loading">
+    <el-page-header @back="goBack" :title="device?.name || '设备详情'">
+      <template #content>
+        <span class="title">{{ device?.name || '加载中...' }}</span>
+        <el-tag :type="getStatusType(device?.status)" class="ml-2">
+          {{ getStatusText(device?.status) }}
+        </el-tag>
+      </template>
+      <template #extra>
+        <el-button-group>
+          <el-button
+            :type="device?.status === 'running' ? 'warning' : 'success'"
+            @click="toggleDevice"
+          >
+            <el-icon>
+              <VideoPlay v-if="device?.status !== 'running'" />
+              <VideoPause v-else />
+            </el-icon>
+            {{ device?.status === 'running' ? '停止' : '启动' }}
+          </el-button>
+          <el-button type="primary" @click="restartDevice" :disabled="device?.status !== 'running'">
+            <el-icon><RefreshRight /></el-icon>
+            重启
+          </el-button>
+          <el-button type="info" @click="showBackupDialog">
+            <el-icon><Folder /></el-icon>
+            备份
+          </el-button>
+        </el-button-group>
+      </template>
+    </el-page-header>
+
+    <el-row :gutter="20" class="content">
+      <!-- 左侧：视频流 -->
+      <el-col :span="16">
+        <el-card class="stream-card">
+          <template #header>
+            <div class="card-header">
+              <span>实时画面</span>
+              <div class="stream-actions">
+                <el-button size="small" @click="takeScreenshot" :disabled="!connected">
+                  <el-icon><Camera /></el-icon>
+                  截图
+                </el-button>
+                <el-button size="small" @click="toggleFullscreen">
+                  <el-icon><FullScreen /></el-icon>
+                  全屏
+                </el-button>
+              </div>
+            </div>
+          </template>
+          <DeviceStreamPlayer
+            v-if="device && device.status === 'running'"
+            ref="streamPlayerRef"
+            :device-id="deviceId"
+            :width="480"
+            :height="854"
+            :show-stats="true"
+            @connect="handleStreamConnect"
+            @disconnect="handleStreamDisconnect"
+            @error="handleStreamError"
+            @screenshot="handleScreenshot"
+          />
+          <div v-else class="stream-placeholder">
+            <el-icon :size="64" color="#909399"><VideoCamera /></el-icon>
+            <p>设备未运行</p>
+            <el-button type="primary" @click="toggleDevice">启动设备</el-button>
+          </div>
+        </el-card>
+
+        <!-- 控制面板 -->
+        <el-card class="control-card">
+          <template #header>
+            <span>快捷控制</span>
+          </template>
+          <div class="control-buttons">
+            <el-button @click="sendKey(3)" :disabled="!connected">
+              <el-icon><HomeFilled /></el-icon>
+              主页
+            </el-button>
+            <el-button @click="sendKey(4)" :disabled="!connected">
+              <el-icon><ArrowLeft /></el-icon>
+              返回
+            </el-button>
+            <el-button @click="sendKey(187)" :disabled="!connected">
+              <el-icon><Menu /></el-icon>
+              多任务
+            </el-button>
+            <el-button @click="sendKey(26)" :disabled="!connected">
+              <el-icon><SwitchButton /></el-icon>
+              电源
+            </el-button>
+            <el-button @click="sendKey(24)" :disabled="!connected">
+              <el-icon><Plus /></el-icon>
+              音量+
+            </el-button>
+            <el-button @click="sendKey(25)" :disabled="!connected">
+              <el-icon><Minus /></el-icon>
+              音量-
+            </el-button>
+          </div>
+        </el-card>
+      </el-col>
+
+      <!-- 右侧：设备信息 -->
+      <el-col :span="8">
+        <el-card class="info-card">
+          <template #header>
+            <span>设备信息</span>
+          </template>
+          <el-descriptions :column="1" border>
+            <el-descriptions-item label="设备ID">{{ device?.device_id }}</el-descriptions-item>
+            <el-descriptions-item label="状态">
+              <el-tag :type="getStatusType(device?.status)" size="small">
+                {{ getStatusText(device?.status) }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="内存">{{ device?.config?.memory || 2048 }} MB</el-descriptions-item>
+            <el-descriptions-item label="存储">{{ device?.config?.storage || 16 }} GB</el-descriptions-item>
+            <el-descriptions-item label="Android">{{ device?.config?.android_version || '12' }}</el-descriptions-item>
+            <el-descriptions-item label="节点">{{ device?.agent_id || '未分配' }}</el-descriptions-item>
+            <el-descriptions-item label="创建时间">{{ formatDate(device?.created_at) }}</el-descriptions-item>
+          </el-descriptions>
+        </el-card>
+
+        <!-- 备份信息 -->
+        <el-card class="backup-card">
+          <template #header>
+            <div class="card-header">
+              <span>备份信息</span>
+              <el-button size="small" type="primary" link @click="goToBackups">
+                查看全部
+              </el-button>
+            </div>
+          </template>
+          <div v-if="backups.length === 0" class="empty-backup">
+            <el-empty description="暂无备份" :image-size="60" />
+          </div>
+          <div v-else class="backup-list">
+            <div v-for="backup in backups" :key="backup.id" class="backup-item">
+              <div class="backup-info">
+                <el-tag :type="backup.type === 'latest' ? 'success' : 'info'" size="small">
+                  {{ backup.type === 'latest' ? '最新' : '备用' }}
+                </el-tag>
+                <span class="backup-size">{{ formatSize(backup.size) }}</span>
+              </div>
+              <div class="backup-time">{{ formatDate(backup.created_at) }}</div>
+            </div>
+          </div>
+        </el-card>
+
+        <!-- 使用统计 -->
+        <el-card class="stats-card">
+          <template #header>
+            <span>使用统计</span>
+          </template>
+          <el-statistic title="本月使用时长" :value="stats.usageTime" suffix="小时" />
+          <el-divider />
+          <el-statistic title="本月费用" :value="stats.cost" prefix="¥" :precision="2" />
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- 备份对话框 -->
+    <el-dialog v-model="backupDialogVisible" title="创建备份" width="400px">
+      <el-form :model="backupForm" label-width="80px">
+        <el-form-item label="备份类型">
+          <el-radio-group v-model="backupForm.type">
+            <el-radio label="manual">手动备份</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="backupForm.description" type="textarea" placeholder="备份备注（可选）" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="backupDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="createBackup" :loading="backingUp">创建备份</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, onMounted, computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import {
+  VideoPlay, VideoPause, RefreshRight, Folder, Camera, FullScreen,
+  HomeFilled, ArrowLeft, Menu, SwitchButton, Plus, Minus, VideoCamera
+} from '@element-plus/icons-vue'
+import { deviceApi, type Device } from '@/api/device'
+import { backupApi, type Backup } from '@/api/backup'
+import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
+
+const route = useRoute()
+const router = useRouter()
+
+const deviceId = computed(() => route.params.id as string)
+const device = ref<Device | null>(null)
+const loading = ref(true)
+const connected = ref(false)
+
+// 备份
+const backups = ref<Backup[]>([])
+const backupDialogVisible = ref(false)
+const backupForm = reactive({
+  type: 'manual',
+  description: '',
+})
+const backingUp = ref(false)
+
+// 统计
+const stats = reactive({
+  usageTime: 0,
+  cost: 0,
+})
+
+// 流播放器引用
+const streamPlayerRef = ref<InstanceType<typeof DeviceStreamPlayer>>()
+
+// 获取设备详情
+async function fetchDevice() {
+  loading.value = true
+  try {
+    const res = await deviceApi.get(deviceId.value)
+    device.value = res.data
+  } catch (error) {
+    ElMessage.error('获取设备信息失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+// 获取备份列表
+async function fetchBackups() {
+  try {
+    const res = await backupApi.getDeviceBackups(deviceId.value)
+    backups.value = res.data || []
+  } catch (error) {
+    console.error('获取备份失败', error)
+  }
+}
+
+// 启动/停止设备
+async function toggleDevice() {
+  if (!device.value) return
+
+  try {
+    if (device.value.status === 'running') {
+      await deviceApi.stop(device.value.id)
+      ElMessage.success('设备已停止')
+    } else {
+      await deviceApi.start(device.value.id)
+      ElMessage.success('设备已启动')
+    }
+    fetchDevice()
+  } catch (error) {
+    ElMessage.error('操作失败')
+  }
+}
+
+// 重启设备
+async function restartDevice() {
+  if (!device.value) return
+
+  try {
+    await deviceApi.restart(device.value.id)
+    ElMessage.success('设备重启中')
+    fetchDevice()
+  } catch (error) {
+    ElMessage.error('重启失败')
+  }
+}
+
+// 发送按键
+function sendKey(keycode: number) {
+  streamPlayerRef.value?.sendKeyEvent?.({ keycode, action: 'press' })
+}
+
+// 截图
+function takeScreenshot() {
+  streamPlayerRef.value?.takeScreenshot()
+}
+
+// 全屏
+function toggleFullscreen() {
+  streamPlayerRef.value?.toggleFullscreen?.()
+}
+
+// 显示备份对话框
+function showBackupDialog() {
+  backupForm.description = ''
+  backupDialogVisible.value = true
+}
+
+// 创建备份
+async function createBackup() {
+  backingUp.value = true
+  try {
+    await backupApi.create({
+      device_id: deviceId.value,
+      type: backupForm.type,
+      description: backupForm.description,
+    })
+    ElMessage.success('备份任务已创建')
+    backupDialogVisible.value = false
+    fetchBackups()
+  } catch (error) {
+    ElMessage.error('创建备份失败')
+  } finally {
+    backingUp.value = false
+  }
+}
+
+// 流连接回调
+function handleStreamConnect() {
+  connected.value = true
+}
+
+function handleStreamDisconnect() {
+  connected.value = false
+}
+
+function handleStreamError(error: Error) {
+  ElMessage.error(`连接失败: ${error.message}`)
+}
+
+function handleScreenshot(_dataUrl: string) {
+  ElMessage.success('截图已保存')
+}
+
+// 返回
+function goBack() {
+  router.push('/devices')
+}
+
+// 跳转备份页
+function goToBackups() {
+  router.push('/backups')
+}
+
+// 状态样式
+function getStatusType(status?: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
+  const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger' | 'primary'> = {
+    running: 'success',
+    stopped: 'info',
+    creating: 'warning',
+    error: 'danger',
+  }
+  return map[status || ''] || 'info'
+}
+
+function getStatusText(status?: string) {
+  const map: Record<string, string> = {
+    running: '运行中',
+    stopped: '已停止',
+    creating: '创建中',
+    error: '错误',
+  }
+  return map[status || ''] || status || '-'
+}
+
+// 日期格式化
+function formatDate(date?: string) {
+  if (!date) return '-'
+  return new Date(date).toLocaleString('zh-CN')
+}
+
+// 大小格式化
+function formatSize(size?: number) {
+  if (!size) return '-'
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  if (size < 1024 * 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`
+  return `${(size / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+
+onMounted(() => {
+  fetchDevice()
+  fetchBackups()
+})
+</script>
+
+<style scoped>
+.device-detail {
+  padding: 20px;
+}
+
+.title {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.ml-2 {
+  margin-left: 8px;
+}
+
+.content {
+  margin-top: 20px;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.stream-card {
+  margin-bottom: 20px;
+}
+
+.stream-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.stream-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 400px;
+  background: #f5f7fa;
+  border-radius: 4px;
+}
+
+.stream-placeholder p {
+  margin: 16px 0;
+  color: #909399;
+}
+
+.control-card {
+  margin-bottom: 20px;
+}
+
+.control-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.info-card,
+.backup-card,
+.stats-card {
+  margin-bottom: 20px;
+}
+
+.backup-list {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.backup-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.backup-item:last-child {
+  border-bottom: none;
+}
+
+.backup-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.backup-size {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.backup-time {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.empty-backup {
+  padding: 20px 0;
+}
+</style>

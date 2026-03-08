@@ -1,0 +1,54 @@
+# Agent 服务 - 分布式部署在设备上
+# 用法: docker-compose -f docker-compose.agent.yml up -d
+# 每个设备需要配置唯一的 AGENT_ID
+
+version: '3.8'
+
+services:
+  agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    image: cloudphone-agent:latest
+    container_name: cloudphone-agent
+    restart: unless-stopped
+    environment:
+      # Agent 标识 (每个设备必须唯一)
+      - AGENT_ID=${AGENT_ID:-agent-001}
+      - AGENT_NAME=${AGENT_NAME:-CloudPhone Agent}
+      # 服务配置
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8080
+      # API Gateway 地址 (远程服务器)
+      - API_GATEWAY_URL=${API_GATEWAY_URL:-http://api-gateway:8080}
+      - API_GATEWAY_TOKEN=${API_GATEWAY_TOKEN:-}
+      # NATS (消息队列)
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      # 存储配置
+      - STORAGE_TYPE=${STORAGE_TYPE:-minio}
+      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
+      - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-admin}
+      - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-cloudphone123}
+      - MINIO_BUCKET=${MINIO_BUCKET:-cloudphone}
+      - MINIO_USE_SSL=${MINIO_USE_SSL:-false}
+      # 日志
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - agent_data:/data
+    networks:
+      - cloudphone-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+networks:
+  cloudphone-network:
+    external: true
+    name: cloudphone_cloudphone-network
+
+volumes:
+  agent_data:
+    driver: local
