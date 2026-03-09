@@ -5,7 +5,7 @@
 services:
   # API Gateway
   api-gateway:
-    image: alpine:3.19
+    image: alpine:latest
     container_name: cloudphone-api-gateway
     restart: unless-stopped
     working_dir: /app
@@ -44,7 +44,7 @@ services:
 
   # Stream Server - 流中转服务
   stream-server:
-    image: alpine:3.19
+    image: alpine:latest
     container_name: cloudphone-stream-server
     restart: unless-stopped
     working_dir: /app
