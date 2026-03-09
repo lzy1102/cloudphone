@@ -2,12 +2,10 @@
 # 用法: docker-compose -f docker-compose.api.yml up -d
 # 需要先启动基础设施服务或配置云服务连接
 
-version: '3.8'
-
 services:
   # API Gateway
   api-gateway:
-    image: golang:1.21-alpine
+    image: alpine:3.19
     container_name: cloudphone-api-gateway
     restart: unless-stopped
     working_dir: /app
@@ -46,7 +44,7 @@ services:
 
   # Stream Server - 流中转服务
   stream-server:
-    image: golang:1.21-alpine
+    image: alpine:3.19
     container_name: cloudphone-stream-server
     restart: unless-stopped
     working_dir: /app
