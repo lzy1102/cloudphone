@@ -177,6 +177,9 @@ const bytesReceived = ref(0)
 // 统一客户端
 let client: UnifiedDeviceClient | null = null
 
+// 当前会话 ID (用于释放锁)
+let currentSessionId: string | null = null
+
 // 帧解码器 (用于 WebSocket)
 let frameDecoder: FrameDecoder | null = null
 
@@ -265,6 +268,8 @@ async function connect() {
   try {
     const res = await deviceApi.getStreamSession(props.deviceId)
     session = res.data
+    // 保存 session_id 用于释放锁
+    currentSessionId = session.session_id
   } catch (error: any) {
     loading.value = false
     const msg = error?.response?.data?.message || error?.message || '获取会话失败'
@@ -303,7 +308,7 @@ async function connect() {
 /**
  * 断开连接
  */
-function disconnect() {
+async function disconnect() {
   if (client) {
     client.disconnect()
     client = null
@@ -314,6 +319,17 @@ function disconnect() {
   if (frameDecoder) {
     frameDecoder.destroy()
     frameDecoder = null
+  }
+
+  // 释放设备锁
+  if (currentSessionId) {
+    try {
+      await deviceApi.releaseSession(props.deviceId, currentSessionId)
+      console.log('[DeviceStreamPlayer] Session released:', currentSessionId)
+    } catch (error) {
+      console.warn('[DeviceStreamPlayer] Failed to release session:', error)
+    }
+    currentSessionId = null
   }
 }
 

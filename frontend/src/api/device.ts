@@ -160,6 +160,11 @@ export const deviceApi = {
     return request.get(`/devices/${deviceId}/stream-session`)
   },
 
+  // 释放设备会话（释放设备锁）
+  releaseSession(deviceId: string, sessionId: string): Promise<ApiResponse<null>> {
+    return request.post(`/devices/${deviceId}/release-session`, { session_id: sessionId })
+  },
+
   // 列出文件
   listFiles(deviceId: string, dir: string): Promise<ApiResponse<any[]>> {
     return request.get(`/devices/${deviceId}/files`, { params: { dir } })

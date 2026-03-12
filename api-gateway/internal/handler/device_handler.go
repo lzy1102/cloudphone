@@ -454,6 +454,43 @@ func (h *DeviceHandler) GetStreamSession(c *gin.Context) {
 	})
 }
 
+// ReleaseSession 释放设备会话（解锁设备）
+// 当用户离开设备页面时调用，释放设备锁
+func (h *DeviceHandler) ReleaseSession(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	// 获取设备信息
+	device, err := h.deviceService.GetDevice(c.Request.Context(), id, userID)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	// 从请求中获取 session_id
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.SessionID == "" {
+		response.BadRequest(c, "缺少 session_id")
+		return
+	}
+
+	// 释放设备锁
+	if err := h.streamClient.ReleaseDeviceLock(c.Request.Context(), device.DeviceID, req.SessionID); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{
+		"message": "Session released",
+	})
+}
+
 // StartRecording 开始录制
 func (h *DeviceHandler) StartRecording(c *gin.Context) {
 	userID := middleware.GetUserID(c)

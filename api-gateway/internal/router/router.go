@@ -103,6 +103,7 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 
 				// 流会话 (JWT session token)
 				devices.GET("/:id/stream-session", handlers.Device.GetStreamSession)
+				devices.POST("/:id/release-session", handlers.Device.ReleaseSession)
 
 				// 设备定时任务
 				devices.POST("/:id/schedule", handlers.Device.CreateSchedule)
