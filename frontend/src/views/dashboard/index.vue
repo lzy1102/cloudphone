@@ -243,9 +243,9 @@ async function fetchData() {
   try {
     // 获取设备列表
     const res = await deviceApi.list({ page: 1, page_size: 5 })
-    recentDevices.value = res.data.list
+    recentDevices.value = res.data.items || []
     stats.totalDevices = res.data.total
-    stats.runningDevices = res.data.list.filter((d: any) => d.status === 'running').length
+    stats.runningDevices = (res.data.items || []).filter((d: any) => d.status === 'running').length
 
     // TODO: 获取备份数量
     stats.totalBackups = 5 // 模拟数据

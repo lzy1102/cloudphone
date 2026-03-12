@@ -108,23 +108,23 @@ class DeviceManager:
             port_mapping = {}
 
             for container in containers:
-                # 从容器名称提取 device_id
-                name = container.get("name", "")
+                # container 是 ContainerInfo dataclass，不是 dict
+                name = container.name
                 if name.startswith("cloudphone-D"):
                     device_id = name.replace("cloudphone-", "")
 
                     # 获取端口绑定
-                    ports = container.get("ports", {})
+                    ports = container.ports
                     device_ports = {}
 
                     # 解析端口映射
-                    for container_port, host_ports in ports.items():
+                    for container_port, host_port in ports.items():
                         if "5555/tcp" in container_port:
-                            device_ports["adb"] = host_ports[0].get("HostPort", 0)
+                            device_ports["adb"] = host_port
                         elif "6080/tcp" in container_port:
-                            device_ports["vnc"] = host_ports[0].get("HostPort", 0)
+                            device_ports["vnc"] = host_port
                         elif "5900/tcp" in container_port:
-                            device_ports["stream"] = host_ports[0].get("HostPort", 0)
+                            device_ports["stream"] = host_port
 
                     if device_ports:
                         port_mapping[device_id] = device_ports
@@ -267,11 +267,17 @@ class DeviceManager:
             image = device.config.android_image or AndroidContainerManager.DEFAULT_IMAGE
 
             # 构建 Android 设备配置
+            # 如果 memory < 100，假设用户输入的是 GB，转换为 MB
+            memory_mb = device.config.memory
+            if memory_mb > 0 and memory_mb < 100:
+                memory_mb = memory_mb * 1024
+                logger.info(f"Converting memory from GB to MB: {device.config.memory}GB -> {memory_mb}MB")
+
             android_config = AndroidDeviceConfig(
                 name=device.name,
                 image=image,
                 cpu_cores=device.config.cpu,
-                memory_mb=device.config.memory,
+                memory_mb=memory_mb,
                 storage_gb=device.config.storage // 1024,
                 resolution=f"{device.config.width}x{device.config.height}",
                 dpi=device.config.dpi,

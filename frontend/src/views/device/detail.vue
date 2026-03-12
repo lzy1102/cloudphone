@@ -75,30 +75,42 @@
             <span>快捷控制</span>
           </template>
           <div class="control-buttons">
-            <el-button @click="sendKey(3)" :disabled="!connected">
-              <el-icon><HomeFilled /></el-icon>
-              主页
-            </el-button>
-            <el-button @click="sendKey(4)" :disabled="!connected">
-              <el-icon><ArrowLeft /></el-icon>
-              返回
-            </el-button>
-            <el-button @click="sendKey(187)" :disabled="!connected">
-              <el-icon><Menu /></el-icon>
-              多任务
-            </el-button>
-            <el-button @click="sendKey(26)" :disabled="!connected">
-              <el-icon><SwitchButton /></el-icon>
-              电源
-            </el-button>
-            <el-button @click="sendKey(24)" :disabled="!connected">
-              <el-icon><Plus /></el-icon>
-              音量+
-            </el-button>
-            <el-button @click="sendKey(25)" :disabled="!connected">
-              <el-icon><Minus /></el-icon>
-              音量-
-            </el-button>
+            <el-tooltip content="返回主页 (HOME)" placement="top">
+              <el-button @click="sendKey(3)" :disabled="!connected">
+                <el-icon><HomeFilled /></el-icon>
+                主页
+              </el-button>
+            </el-tooltip>
+            <el-tooltip content="返回键 (BACK)" placement="top">
+              <el-button @click="sendKey(4)" :disabled="!connected">
+                <el-icon><ArrowLeft /></el-icon>
+                返回
+              </el-button>
+            </el-tooltip>
+            <el-tooltip content="多任务键 (APP_SWITCH)" placement="top">
+              <el-button @click="sendKey(187)" :disabled="!connected">
+                <el-icon><Menu /></el-icon>
+                多任务
+              </el-button>
+            </el-tooltip>
+            <el-tooltip content="电源键 (POWER)" placement="top">
+              <el-button @click="sendKey(26)" :disabled="!connected">
+                <el-icon><SwitchButton /></el-icon>
+                电源
+              </el-button>
+            </el-tooltip>
+            <el-tooltip content="音量+ (VOLUME_UP)" placement="top">
+              <el-button @click="sendKey(24)" :disabled="!connected">
+                <el-icon><Plus /></el-icon>
+                音量+
+              </el-button>
+            </el-tooltip>
+            <el-tooltip content="音量- (VOLUME_DOWN)" placement="top">
+              <el-button @click="sendKey(25)" :disabled="!connected">
+                <el-icon><Minus /></el-icon>
+                音量-
+              </el-button>
+            </el-tooltip>
           </div>
         </el-card>
       </el-col>

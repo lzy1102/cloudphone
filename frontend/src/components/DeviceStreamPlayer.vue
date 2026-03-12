@@ -116,6 +116,7 @@ import {
 import { FrameDecoder } from '@/utils/frameDecoder'
 import { VideoFrame } from '@/utils/websocket'
 import { useUserStore } from '@/stores/user'
+import { deviceApi, StreamSession } from '@/api/device'
 
 // Props
 interface Props {
@@ -251,7 +252,7 @@ watch(() => props.deviceId, () => {
 async function connect() {
   loading.value = true
   connected.value = false
-  loadingText.value = '尝试 WebRTC 连接...'
+  loadingText.value = '获取会话信息...'
 
   const token = userStore.token
   if (!token) {
@@ -259,10 +260,25 @@ async function connect() {
     return
   }
 
-  // 创建统一客户端
+  // 先获取流会话 token
+  let session: StreamSession
+  try {
+    const res = await deviceApi.getStreamSession(props.deviceId)
+    session = res.data
+  } catch (error: any) {
+    loading.value = false
+    const msg = error?.response?.data?.message || error?.message || '获取会话失败'
+    emit('error', new Error(msg))
+    return
+  }
+
+  loadingText.value = '尝试 WebRTC 连接...'
+
+  // 创建统一客户端，使用会话 token
   client = createUnifiedDeviceClient({
     deviceId: props.deviceId,
-    token: token,
+    token: session.user_token,
+    websocketUrl: `${session.user_ws_url}?session_key=${session.user_token}`,
     protocol: props.protocol,
     webrtcTimeout: props.webrtcTimeout,
     preferWebRTC: props.protocol === 'auto' || props.protocol === 'webrtc',

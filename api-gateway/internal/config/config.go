@@ -63,11 +63,12 @@ type StorageConfig struct {
 
 // MinIOConfig MinIO 配置
 type MinIOConfig struct {
-	Endpoint  string
-	AccessKey string
-	SecretKey string
-	Bucket    string
-	Secure    bool
+	Endpoint        string // 内部端点 (用于 API Gateway 连接 MinIO)
+	ExternalEndpoint string // 外部端点 (用于生成预签名 URL，Agent 需要访问)
+	AccessKey       string
+	SecretKey       string
+	Bucket          string
+	Secure          bool
 }
 
 // COSConfig 腾讯云 COS 配置
@@ -132,11 +133,12 @@ func Load() *Config {
 		Storage: StorageConfig{
 			Type: storageType,
 			MinIO: MinIOConfig{
-				Endpoint:  getEnv("MINIO_ENDPOINT", "localhost:9000"),
-				AccessKey: getEnv("MINIO_ACCESS_KEY", "minioadmin"),
-				SecretKey: getEnv("MINIO_SECRET_KEY", "minioadmin"),
-				Bucket:    getEnv("MINIO_BUCKET", "cloudphone-backups"),
-				Secure:    getEnvBool("MINIO_USE_SSL", false),
+				Endpoint:         getEnv("MINIO_ENDPOINT", "localhost:9000"),
+				ExternalEndpoint: getEnv("MINIO_EXTERNAL_ENDPOINT", ""), // 外部访问端点，用于预签名 URL
+				AccessKey:        getEnv("MINIO_ACCESS_KEY", "minioadmin"),
+				SecretKey:        getEnv("MINIO_SECRET_KEY", "minioadmin"),
+				Bucket:           getEnv("MINIO_BUCKET", "cloudphone-backups"),
+				Secure:           getEnvBool("MINIO_USE_SSL", false),
 			},
 			COS: COSConfig{
 				SecretID:  getEnv("COS_SECRET_ID", ""),

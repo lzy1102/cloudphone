@@ -73,14 +73,14 @@
             │  └─────────┘  │               │  └─────────┘  │               │  └─────────┘  │
             └───────┬───────┘               └───────┬───────┘               └───────┬───────┘
                     │                               │                               │
-                    │         gRPC 双向流           │                               │
+                    │         NATS 消息队列         │                               │
                     │      (控制平面通信)           │                               │
                     └───────────────────────────────┼───────────────────────────────┘
                                                     │
                                                     ▼
                                     ┌───────────────────────────────┐
                                     │         API Gateway           │
-                                    │    (Golang + Gin + gRPC)      │
+                                    │    (Golang + Gin + NATS)      │
                                     │                               │
                                     │  ┌─────────────────────────┐  │
                                     │  │   用户认证 / 设备管理    │  │
@@ -101,10 +101,11 @@
 
 系统采用低耦合架构，核心设计原则：
 
-1. **用户直连 Agent**: 视频流和控制指令直接通过 WebSocket 在用户浏览器和 Agent 之间传输，不经过 API Gateway
-2. **控制平面与数据平面分离**: gRPC 用于控制信令，WebSocket 用于实时数据传输
+1. **用户直连 Stream Server**: 视频流和控制指令通过 WebSocket 在用户浏览器和 Stream Server 之间传输，不直接连接 Agent
+2. **控制平面与数据平面分离**: NATS 用于控制信令和事件，WebSocket 用于实时数据传输
 3. **API 独立更新**: API Gateway 可以独立部署和更新，不影响正在使用云手机的用户
-4. **Agent 无状态**: Agent 只负责运行时，状态存储在 MongoDB
+4. **Agent NATS-Only**: Agent 只连接 NATS，不直接访问 MongoDB/Redis/MinIO，所有存储操作通过预签名 URL
+5. **Stream Server 无状态**: 使用 JWT session_key 验证，无需共享状态，可横向扩展
 
 ---
 
@@ -187,30 +188,65 @@
 
 #### 3.2.1 技术方案
 
+使用 **scrcpy 控制协议** 替代传统的 minitouch/ADB input，实现更低延迟和更多功能：
+
 ```
-┌──────────────┐                      ┌──────────────┐    minitouch     ┌──────────────┐
-│   Browser    │ ─────────────────▶  │    Agent     │ ─────────────▶  │   Android    │
-│              │   TouchEvent (WS)    │              │    socket       │              │
-└──────────────┘                      └──────────────┘                 └──────────────┘
+┌──────────────┐                      ┌──────────────┐    scrcpy control   ┌──────────────┐
+│   Browser    │ ─────────────────▶  │    Agent     │ ─────────────────▶  │   Android    │
+│              │   TouchEvent (WS)    │              │    socket           │              │
+└──────────────┘                      └──────────────┘                     └──────────────┘
 ```
 
-#### 3.2.2 minitouch 协议
+#### 3.2.2 scrcpy 控制协议
+
+**优势:**
+- 低延迟 (~5ms vs ADB input ~50ms)
+- 支持多点触控 (pointer_id)
+- 支持独立的 touch down/up 事件
+- 原生滚动和捏合缩放支持
+- 使用隐藏 API `InputManager.injectInputEvent()`
+
+**消息类型:**
+
+| 类型 | 说明 | 格式 |
+|------|------|------|
+| KEYCODE | 按键事件 | `[type:1][action:1][keycode:4][metastate:4]` |
+| TEXT | 文本输入 | `[type:1][length:4][text:length]` |
+| TOUCH | 触摸事件 | `[type:1][action:1][pointer_id:8][position:8][pressure:4]...` |
+| SCROLL | 滚动事件 | `[type:1][position:8][delta:8]` |
+
+**Python 实现 (agent/stream/scrcpy_control.py):**
 
 ```python
-# minitouch 命令格式
-# <command> <contact_id> <x> <y> <pressure>
+class ScrcpyControlProtocol:
+    """scrcpy 控制协议实现"""
 
-# 按下
-"d 0 540 1170 50\n"
+    async def send_touch(self, x: int, y: int, action: int, pointer_id: int = 0):
+        """发送触摸事件"""
+        message = TouchMessage(
+            action=action,  # DOWN=0, UP=1, MOVE=2
+            pointer_id=pointer_id,
+            position=Position(x=x, y=y),
+            pressure=1.0 if action != TouchAction.UP else 0.0
+        )
+        await self.send_message(message)
 
-# 移动
-"m 0 540 1500 50\n"
+    async def send_tap(self, x: int, y: int):
+        """发送点击事件"""
+        await self.send_touch(x, y, TouchAction.DOWN)
+        await asyncio.sleep(0.01)
+        await self.send_touch(x, y, TouchAction.UP)
 
-# 抬起
-"u 0\n"
-
-# 提交
-"c\n"
+    async def send_swipe(self, x1: int, y1: int, x2: int, y2: int, duration: float = 0.3):
+        """发送滑动事件"""
+        await self.send_touch(x1, y1, TouchAction.DOWN)
+        steps = int(duration * 60)
+        for i in range(1, steps + 1):
+            x = x1 + (x2 - x1) * i // steps
+            y = y1 + (y2 - y1) * i // steps
+            await self.send_touch(x, y, TouchAction.MOVE)
+            await asyncio.sleep(duration / steps)
+        await self.send_touch(x2, y2, TouchAction.UP)
 ```
 
 #### 3.2.3 前端触摸事件处理
@@ -226,18 +262,21 @@ canvas.addEventListener('touchstart', (e) => {
         type: 'touch',
         action: 'down',
         x: Math.round(x),
-        y: Math.round(y)
+        y: Math.round(y),
+        pointer_id: 0  // 支持多点触控
     }));
 });
 ```
 
 #### 3.2.4 性能指标
 
-| 指标 | 目标值 |
-|-----|-------|
-| 触摸注入延迟 | < 5ms |
-| 网络传输延迟 | < 10ms |
-| 端到端响应 | < 20ms |
+| 指标 | scrcpy Control | ADB Input (旧) |
+|-----|----------------|----------------|
+| 触摸注入延迟 | < 5ms | ~50ms |
+| 网络传输延迟 | < 10ms | < 10ms |
+| 端到端响应 | < 20ms | ~70ms |
+| 多点触控 | ✅ 支持 | ❌ 不支持 |
+| 捏合缩放 | ✅ 支持 | ❌ 不支持 |
 
 ### 3.3 文字输入模块
 

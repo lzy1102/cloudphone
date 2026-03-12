@@ -23,6 +23,7 @@ import (
 	"github.com/cloudphone/api-gateway/pkg/jwt"
 	"github.com/cloudphone/api-gateway/pkg/loadbalancer"
 	"github.com/cloudphone/api-gateway/pkg/logger"
+	"github.com/cloudphone/api-gateway/pkg/redis"
 	"github.com/cloudphone/api-gateway/pkg/registry"
 	"github.com/cloudphone/api-gateway/pkg/storage"
 	"github.com/gin-gonic/gin"
@@ -157,6 +158,19 @@ func main() {
 	recycleService := service.NewRecycleService(recycleRepo, deviceRepo, backupRepo, nil)
 	billingService := service.NewBillingService(transactionRepo, userRepo)
 
+	// 初始化 Redis 客户端 (用于分布式锁)
+	var redisClient *redis.Client
+	redisClient, err = redis.NewClient(redis.Config{URL: cfg.Redis.URL}, log)
+	if err != nil {
+		log.Warn("Failed to connect to Redis, device lock will use fallback mode",
+			zap.Error(err),
+			zap.String("url", cfg.Redis.URL),
+		)
+	} else {
+		defer redisClient.Close()
+		log.Info("Connected to Redis for distributed lock")
+	}
+
 	// 初始化服务注册表和 Stream Server 负载均衡器
 	reg := registry.NewRegistry(cfg.NATS.URL, log)
 	defer reg.Close()
@@ -168,7 +182,14 @@ func main() {
 	streamLB := loadbalancer.NewStreamLoadBalancer(adapter, loadbalancer.RoundRobin)
 
 	// 初始化 Stream Client (用于生成 JWT session token)
-	streamClient := service.NewStreamClient(streamLB, cfg.JWT.Secret, log)
+	var streamClient *service.StreamClient
+	if redisClient != nil {
+		streamClient = service.NewStreamClientWithRedis(streamLB, cfg.JWT.Secret, redisClient.GetClient(), log)
+		log.Info("StreamClient initialized with Redis distributed lock")
+	} else {
+		streamClient = service.NewStreamClient(streamLB, cfg.JWT.Secret, log)
+		log.Info("StreamClient initialized without Redis (fallback mode)")
+	}
 	deviceService.SetStreamClient(streamClient) // 注入 StreamClient
 	deviceService.SetDefaultAndroidImage(cfg.Agent.DefaultAndroidImage) // 设置默认镜像
 

@@ -85,12 +85,12 @@ class UnifiedStreamManager:
         if WEBRTC_AVAILABLE:
             from stream.webrtc_handler import WebRTCConfig
             webrtc_config = WebRTCConfig(
-                width=config.width,
-                height=config.height,
-                fps=config.fps,
-                bitrate=config.bitrate,
-                codec=config.codec,
-                ice_servers=config.ice_servers,
+                width=self.config.width,
+                height=self.config.height,
+                fps=self.config.fps,
+                bitrate=self.config.bitrate,
+                codec=self.config.codec,
+                ice_servers=self.config.ice_servers,
             )
             self.webrtc_manager = WebRTCStreamManager(webrtc_config)
             self.webrtc_manager.set_input_handler(self._input_handler)

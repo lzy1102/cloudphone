@@ -37,7 +37,7 @@ class PortManager:
         PortType.VNC: (5900, 5999),      # VNC 端口
         PortType.WEBRTC: (10000, 10999), # WebRTC 端口
         PortType.API: (8000, 8999),      # API 端口
-        PortType.STREAM: (9002, 9999),   # 流媒体端口 (避开 MinIO 9000-9001)
+        PortType.STREAM: (9002, 9999),   # 流媒体端口 (避开常用端口 9000-9001)
     }
 
     def __init__(

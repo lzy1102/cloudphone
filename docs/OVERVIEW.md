@@ -1,0 +1,501 @@
+# Cloud Phone 系统概览
+
+> 本文档是项目的核心上下文总结，用于快速理解系统架构和部署方式。
+
+## 1. 系统简介
+
+云手机系统是一套完整的 Android 云端运行解决方案，用户可以通过浏览器远程控制云端的 Android 设备。
+
+### 核心功能
+- 云设备管理（创建、启动、停止、销毁）
+- 实时视频推流与控制（基于 scrcpy）
+- 备份恢复（容器快照）
+- 自动化操作（脚本执行）
+- 多租户支持
+
+---
+
+## 2. 架构设计
+
+### 2.1 三层平面架构
+
+```
+┌─────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                 │
+│     ┌───────────────────────────────────────────────────────────────────┐      │
+│     │                      控制平面 (Control Plane)                       │      │
+│     │                      中央机房 - 192.168.3.240                        │      │
+│     │                                                                       │      │
+│     │   ┌─────────┐   ┌─────────┐   ┌─────────┐   ┌─────────┐            │      │
+│     │   │  NATS   │   │ MongoDB │   │  Redis  │   │  MinIO  │            │      │
+│     │   │  :4222  │   │  :27017 │   │  :6379  │   │  :9000  │            │      │
+│     │   └────┬────┘   └─────────┘   └─────────┘   └─────────┘            │      │
+│     │        │                                                             │      │
+│     │        │        ┌─────────┐   ┌─────────┐   ┌─────────┐            │      │
+│     │        └───────▶│  API    │   │ Event   │   │Frontend │            │      │
+│     │                 │ Gateway │   │Processor│   │  :80    │            │      │
+│     │                 │  :8080  │   │  :8083  │   └─────────┘            │      │
+│     │                 └─────────┘   └─────────┘                          │      │
+│     └───────────────────────────────────────────────────────────────────┘      │
+│                                    │                                            │
+│                                    │ NATS (4222 对外暴露)                        │
+│                                    │                                            │
+│     ┌──────────────────────────────┼──────────────────────────────┐            │
+│     │                              │                              │            │
+│     ▼                              ▼                              ▼            │
+│     ┌───────────────────────────────────────────────────────────────────┐     │
+│     │                    数据平面 (Data Plane) - 可分布式部署             │     │
+│     │                    Agent 只需连接 NATS                             │     │
+│     │                                                                     │     │
+│     │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐     │     │
+│     │  │    Agent        │  │    Agent        │  │    Agent        │     │     │
+│     │  │   北京 1.100     │  │   上海 2.100     │  │   广州 3.100     │     │     │
+│     │  │   :8082         │  │   :8082         │  │   :8082         │     │     │
+│     │  │                 │  │                 │  │                 │     │     │
+│     │  │  ~50 Android    │  │  ~50 Android    │  │  ~50 Android    │     │     │
+│     │  │  容器           │  │  容器           │  │  容器           │     │     │
+│     │  └─────────────────┘  └─────────────────┘  └─────────────────┘     │     │
+│     └───────────────────────────────────────────────────────────────────┘     │
+│                                                                              │
+│     ┌───────────────────────────────────────────────────────────────────┐     │
+│     │                   流媒体平面 (Stream Plane) - 可分布式部署          │     │
+│     │                   Stream Server 无状态，只需 NATS + JWT            │     │
+│     │                                                                     │     │
+│     │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐     │     │
+│     │  │  Stream Server  │  │  Stream Server  │  │  Stream Server  │     │     │
+│     │  │   北京 1.200     │  │   上海 2.200     │  │   广州 3.200     │     │     │
+│     │  │     :8081       │  │     :8081       │  │     :8081       │     │     │
+│     │  │                 │  │                 │  │                 │     │     │
+│     │  │  WebSocket 中转 │  │  WebSocket 中转 │  │  WebSocket 中转 │     │     │
+│     │  │  用户就近接入    │  │  用户就近接入    │  │  用户就近接入    │     │     │
+│     │  └─────────────────┘  └─────────────────┘  └─────────────────┘     │     │
+│     └───────────────────────────────────────────────────────────────────┘     │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 2.2 三层平面说明
+
+| 平面 | 组件 | 部署方式 | 连接 |
+|------|------|----------|------|
+| **控制平面** | NATS, MongoDB, Redis, MinIO, API Gateway, Event Processor, Frontend | 集中部署 | 内部互通 |
+| **数据平面** | Agent | 分布式部署 | 只连 NATS |
+| **流媒体平面** | Stream Server | 分布式部署 | 只连 NATS |
+
+### 2.3 关键设计原则
+
+| 原则 | 说明 |
+|------|------|
+| **Agent NATS-Only** | Agent 只连接 NATS，不直接访问 MongoDB/Redis/MinIO |
+| **Stream Server 无状态** | 使用 JWT session_key，无需共享状态，可横向扩展 |
+| **Redis 分布式锁** | 跨服务器设备占用检查，使用 SET NX EX + Lua 脚本 |
+| **预签名 URL** | 存储操作通过命令传递预签名 URL，Agent 无需配置 MinIO |
+| **事件驱动** | 所有状态变更通过 NATS 事件发布 |
+
+### 2.3 服务端口
+
+| 服务 | 端口 | 说明 |
+|------|------|------|
+| MongoDB | 27017 | 数据库 (内部) |
+| Redis | 6379 | 缓存 (内部) |
+| NATS | 4222 | 消息队列 (**对外** - Agent 连接) |
+| MinIO | 9000/9001 | 对象存储 |
+| API Gateway | 8080 | HTTP API |
+| Stream Server | 8081 | WebSocket |
+| Event Processor | 8083 | 事件处理 |
+| Scheduler | 8084 | 定时任务 |
+| Auth Service | 8085 | 认证服务 |
+| Device Service | 8086 | 设备服务 |
+| Session Service | 8087 | 会话服务 |
+| Frontend | 80 | Nginx |
+
+---
+
+## 3. 通信架构
+
+### 3.1 Agent 通信方式
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                      Agent 通信方式                                  │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  1. 命令接收 (NATS 订阅)                                             │
+│     subject: command.{agent_id}.{category}.{action}                 │
+│     ┌─────────────────────────────────────────────────────────┐    │
+│     │ 命令数据包含所有需要的信息:                              │    │
+│     │ {                                                       │    │
+│     │   "command_id": "xxx",                                  │    │
+│     │   "device_id": "xxx",                                   │    │
+│     │   "upload_url": "https://minio/bucket/obj?signature",   │    │
+│     │   "stream_url": "ws://stream-server/ws/agent/{id}",     │    │
+│     │ }                                                       │    │
+│     └─────────────────────────────────────────────────────────┘    │
+│                                                                     │
+│  2. 存储 (通过预签名 URL)                                           │
+│     - API Gateway 生成预签名 URL                                    │
+│     - 通过命令发送给 Agent                                          │
+│     - Agent 直接上传/下载 (不需要知道 MinIO 地址)                   │
+│                                                                     │
+│  3. 推流 (通过命令中的 stream_url)                                  │
+│     - API Gateway 选择 Stream Server                               │
+│     - 通过命令发送 WebSocket URL 给 Agent                          │
+│     - Agent 连接到指定的 Stream Server                             │
+│                                                                     │
+│  4. 事件发布 (NATS 发布)                                            │
+│     subject: event.{event_type}                                     │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.2 NATS Subject 设计
+
+```
+# Agent 管理
+agent.register          # Agent 注册
+agent.unregister        # Agent 注销
+agent.heartbeat         # Agent 心跳
+
+# 设备命令
+command.{agent_id}.device.create/start/stop/delete/restart
+
+# 输入控制
+command.{agent_id}.input.tap/swipe/key/text
+
+# 流控制
+command.{agent_id}.stream.start/stop/config
+
+# 截图录像
+command.{agent_id}.screenshot.capture     # 截图 (通过预签名 URL 上传)
+command.{agent_id}.recording.start/stop   # 录像
+
+# 备份恢复
+command.{agent_id}.backup.create/restore
+
+# 事件
+event.device.*          # 设备事件
+event.agent.*           # Agent 事件
+event.stream.*          # 流事件
+```
+
+### 3.3 用户连接流程
+
+```
+┌─────────────┐                      ┌─────────────┐
+│    User     │                      │    User     │
+│  (北京用户)  │                      │  (上海用户)  │
+└──────┬──────┘                      └──────┬──────┘
+       │                                    │
+       │ 1. HTTP 请求                       │ 1. HTTP 请求
+       ▼                                    ▼
+┌──────────────────────────────────────────────────┐
+│              API Gateway (中央)                   │
+│  - 用户认证                                       │
+│  - 设备管理                                       │
+│  - 选择最近的 Stream Server                       │
+│  - 发送命令给 Agent                               │
+└──────────────────────────────────────────────────┘
+       │                                    │
+       │ 2. NATS 命令                       │ 2. NATS 命令
+       ▼                                    ▼
+┌─────────────┐                      ┌─────────────┐
+│   Agent     │                      │   Agent     │
+│  (北京)     │                      │  (上海)     │
+│             │                      │             │
+│ 连接到命令中指定的 Stream URL         │             │
+└──────┬──────┘                      └──────┬──────┘
+       │                                    │
+       │ 3. WebSocket 推流                  │ 3. WebSocket 推流
+       ▼                                    ▼
+┌─────────────┐                      ┌─────────────┐
+│   Stream    │                      │   Stream    │
+│  (北京)     │                      │  (上海)     │
+│   :8081     │                      │   :8081     │
+└─────────────┘                      └─────────────┘
+       ▲                                    ▲
+       │ 4. 用户就近接入                     │ 4. 用户就近接入
+       │    (低延迟)                          │    (低延迟)
+┌──────┴──────┐                      ┌──────┴──────┐
+│    User     │                      │    User     │
+│  (北京用户)  │                      │  (上海用户)  │
+└─────────────┘                      └─────────────┘
+```
+
+---
+
+## 4. 部署配置
+
+### 4.1 部署文件
+
+| 文件 | 用途 |
+|------|------|
+| `docker-compose.infra.yml` | 基础设施 (NATS, MinIO, MongoDB, Redis) |
+| `docker-compose.api.yml` | API 服务 (Gateway, Frontend, Event Processor) |
+| `docker-compose.services.yml` | 微服务 (Auth, Device, Session, Event, Scheduler) |
+| `docker-compose.stream.yml` | **Stream Server (分布式部署)** |
+| `docker-compose.agent.yml` | Agent 集群模式 (同一 Docker 网络) |
+| `docker-compose.agent.standalone.yml` | **Agent 独立模式 (分布式部署)** |
+
+### 4.2 Agent 分布式部署
+
+**必需配置 (仅 3 项):**
+
+| 变量 | 说明 | 示例 |
+|------|------|------|
+| `AGENT_ID` | Agent 唯一标识 | `agent-beijing-01` |
+| `AGENT_HOST` | Agent 外部地址 (可选) | `192.168.1.100` |
+| `NATS_URL` | NATS 服务器地址 | `nats://192.168.3.240:4222` |
+
+**不需要的配置:**
+
+| 变量 | 原因 |
+|------|------|
+| ~~`MINIO_ENDPOINT`~~ | 存储使用预签名 URL，通过命令传递 |
+| ~~`STREAM_SERVER_URL`~~ | 推流地址通过命令传递 |
+| ~~`API_GATEWAY_URL`~~ | 所有通信通过 NATS |
+
+**部署命令:**
+
+```bash
+# 北京机房
+docker run -d \
+  --name cloudphone-agent \
+  --privileged \
+  --add-host host.docker.internal:host-gateway \
+  -e AGENT_ID=agent-beijing-01 \
+  -e AGENT_HOST=192.168.1.100 \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -p 8082:8080 \
+  cloudphone-agent:latest
+
+# 上海机房
+docker run -d \
+  --name cloudphone-agent \
+  --privileged \
+  --add-host host.docker.internal:host-gateway \
+  -e AGENT_ID=agent-shanghai-01 \
+  -e AGENT_HOST=192.168.2.100 \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -p 8082:8080 \
+  cloudphone-agent:latest
+```
+
+### 4.3 Stream Server 分布式部署
+
+Stream Server 是**完全无状态**的推流服务，可横向扩展：
+
+**依赖:** 只需要 NATS（用于服务注册）和 JWT_SECRET（验证 token）
+
+**不需要:** MongoDB、Redis、MinIO
+
+**部署命令:**
+
+```bash
+# 北京机房 - Stream Server
+docker run -d --name cloudphone-stream \
+  -e SERVER_ID=stream-beijing-01 \
+  -e ADVERTISE_HOST=192.168.1.200 \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -e JWT_SECRET=your-jwt-secret \
+  -p 8081:8081 \
+  cloudphone-stream:latest
+
+# 上海机房 - Stream Server
+docker run -d --name cloudphone-stream \
+  -e SERVER_ID=stream-shanghai-01 \
+  -e ADVERTISE_HOST=192.168.2.200 \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -e JWT_SECRET=your-jwt-secret \
+  -p 8081:8081 \
+  cloudphone-stream:latest
+
+# 或使用 docker-compose
+SERVER_ID=stream-1 \
+ADVERTISE_HOST=192.168.3.241 \
+NATS_URL=nats://192.168.3.240:4222 \
+JWT_SECRET=your-jwt-secret \
+docker-compose -f docker-compose.stream.yml up -d
+```
+
+### 4.4 Redis 分布式设备锁
+
+当部署多个 Stream Server 时，需要确保设备占用检查是全局一致的。
+
+**实现方式:**
+- 锁 Key: `device:lock:{deviceID}`
+- 锁 Value: `sessionID` (锁持有者标识)
+- 使用 `SET NX EX` 原子操作获取锁
+- 使用 Lua 脚本安全释放锁 (只有持有者可释放)
+- TTL 与 session TTL 一致，自动过期防止死锁
+
+**降级策略:**
+- 如果 Redis 不可用，自动降级为单服务器检查模式
+- 记录警告日志，服务继续运行
+
+**关键代码:**
+```go
+// 获取设备锁
+err := c.deviceLock.LockDevice(ctx, deviceID, sessionID, ttl)
+if err == redispkg.ErrLockNotAcquired {
+    return nil, fmt.Errorf("device is occupied")
+}
+
+// 释放设备锁
+c.deviceLock.UnlockDevice(ctx, deviceID, sessionID)
+```
+
+---
+
+## 5. 构建命令
+
+使用 Makefile 进行构建：
+
+```bash
+# 构建所有组件
+make build
+
+# 仅构建核心组件
+make build-core    # api/stream/frontend/agent
+
+# 仅构建微服务
+make build-services  # auth/device/session/event-processor/scheduler
+
+# 部署
+make deploy DEPLOY_HOST=root@192.168.3.240
+make deploy-infra DEPLOY_HOST=root@192.168.3.240
+make deploy-api DEPLOY_HOST=root@192.168.3.240
+```
+
+**重要**: Go 服务使用静态链接，兼容 Alpine:
+```
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s -extldflags '-static'"
+```
+
+---
+
+## 6. 服务器信息
+
+| 项目 | 值 |
+|------|-----|
+| 服务器 | 192.168.3.240 |
+| SSH | root / Shenlan@123 |
+| 部署目录 | /opt/cloudphone |
+| 前端访问 | http://192.168.3.240/ |
+| API 访问 | http://192.168.3.240:8080/ |
+
+---
+
+## 7. 关键文件路径
+
+### API Gateway (Go)
+- `api-gateway/cmd/server/main.go` - 主入口
+- `api-gateway/internal/service/stream_client.go` - Stream Server 客户端 + Redis 设备锁
+- `api-gateway/pkg/jwt/session.go` - JWT session 管理
+- `api-gateway/pkg/redis/client.go` - Redis 客户端封装
+- `api-gateway/pkg/redis/lock.go` - 分布式锁实现 (DeviceLock)
+- `api-gateway/pkg/events/` - 事件发布
+
+### Agent (Python)
+- `agent/main.py` - 主入口
+- `agent/core/command_handler.py` - NATS 命令处理
+- `agent/stream/unified_stream.py` - 统一推流
+- `agent/stream/scrcpy.py` - scrcpy 客户端
+
+### 部署
+- `deploy/docker-compose.infra.yml` - 基础设施
+- `deploy/docker-compose.agent.standalone.yml` - 分布式 Agent
+- `deploy/docs/distributed-deployment.md` - 分布式部署指南
+
+---
+
+## 8. 优化进度
+
+### P0-P1 (已完成)
+- [x] Agent 只连接 NATS
+- [x] Stream Server 无状态 (JWT session_key)
+- [x] 统一事件格式
+- [x] Event Processor 服务
+- [x] Scheduler 服务
+- [x] Redis 分布式设备锁 (2026-03-11)
+- [x] Agent 完全解耦 (2026-03-11)
+  - 移除 MongoDB/Redis/MinIO 直接连接
+  - 存储使用预签名 URL
+  - 清理无用依赖 (motor, pymongo, redis, minio, grpc)
+
+### P2-P3 (已完成)
+- [x] Auth/Device/Session 服务拆分
+- [x] 服务发现 (NATS)
+- [x] 健康检查与监控
+
+### scrcpy 控制协议 (已完成 2026-03-11)
+
+使用 scrcpy 控制通道替代 ADB shell input 命令，实现更低延迟和更多功能。
+
+| 特性 | ADB Input (旧) | scrcpy Control (已实现) |
+|------|----------------|------------------------|
+| 延迟 | 高 (~50ms) | 低 (~5ms) |
+| 多点触控 | ❌ | ✅ 支持 (pointer_id) |
+| 独立 down/up | ❌ | ✅ 支持 |
+| 滚动 | ❌ (模拟 swipe) | ✅ 原生支持 |
+| 捏合缩放 | ❌ | ✅ 支持 |
+
+**实现文件:**
+- `agent/stream/scrcpy_control.py` - 控制协议实现 (628行)
+- `agent/stream/scrcpy.py` - 启用控制通道
+- `agent/control/input.py` - 优先使用 scrcpy 控制消息，回退 ADB
+
+**控制消息类型:**
+- `KEYCODE` - 按键事件
+- `TEXT` - 文本输入
+- `TOUCH` - 触摸事件 (支持多点触控)
+- `SCROLL` - 滚动事件
+- `MOUSE` - 鼠标事件
+
+---
+
+## 9. 待测试验证
+
+### scrcpy 控制协议实际设备测试
+
+代码已完成实现，需要实际设备验证：
+- [ ] 多点触控功能测试
+- [ ] 捏合缩放功能测试
+- [ ] 延迟对比测试
+
+---
+
+## 10. 快速参考
+
+### 检查服务状态
+```bash
+# 基础设施
+docker-compose -f docker-compose.infra.yml ps
+
+# API 服务
+docker-compose -f docker-compose.api.yml ps
+
+# Agent 日志
+docker logs cloudphone-agent-agent-beijing-01 -f
+```
+
+### 健康检查
+```bash
+# API Gateway
+curl http://192.168.3.240:8080/health
+
+# Stream Server
+curl http://192.168.3.240:8081/health
+
+# Agent
+curl http://192.168.1.100:8082/health
+```
+
+### 查看 Agent 注册
+```bash
+# MongoDB
+mongosh -u admin -p cloudphone123 --authenticationDatabase admin
+use cloudphone
+db.agents.find()
+```

@@ -3,63 +3,49 @@
 ## 架构概览
 
 ```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                              云手机系统架构                                    │
-├──────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  ┌─────────────┐                    ┌─────────────────────────────────────┐ │
-│  │   前端      │                    │         Stream Server 集群           │ │
-│  │  (Vue 3)    │                    │  ┌─────────┐ ┌─────────┐ ┌────────┐ │ │
-│  │             │                    │  │Stream-1 │ │Stream-2 │ │Stream-N│ │ │
-│  └──────┬──────┘                    │  │ :8081   │ │ :8082   │ │ :808N  │ │ │
-│         │                           │  │服务器A  │ │服务器B  │ │服务器C │ │ │
-│         │                           │  └────┬────┘ └────┬────┘ └───┬────┘ │ │
-│         │                           └───────┼───────────┼───────────┼──────┘ │
-│         │                                   │           │           │        │
-│         │                                   └───────────┼───────────┘        │
-│         │                                               │                    │
-│         │  HTTP                                         │ WebSocket          │
-│         ▼                                               ▼                    │
-│  ┌─────────────────────────────────────────────────────────────────────────┐│
-│  │                         云端服务器 (192.168.3.240)                       ││
-│  │                                                                         ││
-│  │  ┌───────────────────────────────────────────────────────────────────┐ ││
-│  │  │                      Nginx :80 (入口)                              │ ││
-│  │  │  - 前端静态文件                                                    │ ││
-│  │  │  - API 代理 → API Gateway                                         │ ││
-│  │  └───────────────────────────────┬───────────────────────────────────┘ ││
-│  │                                  │                                      ││
-│  │                                  ▼                                      ││
-│  │  ┌───────────────────────────────────────────────────────────────────┐ ││
-│  │  │                     API Gateway :8080 (内部)                       │ ││
-│  │  │  - 分配 Stream Server (负载均衡)                                   │ ││
-│  │  │  - 调用 Auth/Device/Session 服务                                   │ ││
-│  │  └───────┬───────────────┬───────────────┬───────────────────────────┘ ││
-│  │          │               │               │                              ││
-│  │          ▼               ▼               ▼                              ││
-│  │  ┌────────────┐  ┌────────────┐  ┌────────────┐                        ││
-│  │  │Auth Service│  │Device Svc  │  │Session Svc │  ← 全部内部访问         ││
-│  │  │   :8085    │  │   :8086    │  │   :8087    │                        ││
-│  │  └────────────┘  └────────────┘  └────────────┘                        ││
-│  │                                                                         ││
-│  │  ┌───────────────────────────────────────────────────────────────────┐ ││
-│  │  │  MongoDB :27017    Redis :6379    NATS :4222    MinIO :9000      │ ││
-│  │  │  (内部)            (内部)         (对外)        (对外)             │ ││
-│  │  └───────────────────────────────────────────────────────────────────┘ ││
-│  └─────────────────────────────────────────────────────────────────────────┘│
-│                                                                              │
-│  ┌─────────────────────────────────────────────────────────────────────────┐│
-│  │                          Agent 节点集群                                  ││
-│  │  ┌─────────┐  ┌─────────┐  ┌─────────┐                                 ││
-│  │  │ Agent-1 │  │ Agent-2 │  │ Agent-N │                                 ││
-│  │  │         │  │         │  │         │                                 ││
-│  │  │ 连接:   │  │ 连接:   │  │ 连接:   │                                 ││
-│  │  │ - NATS  │  │ - NATS  │  │ - NATS  │  ← 只连接 NATS                  ││
-│  │  │ - Stream│  │ - Stream│  │ - Stream│  ← 直接连接分配的 Stream Server ││
-│  │  └─────────┘  └─────────┘  └─────────┘                                 ││
-│  └─────────────────────────────────────────────────────────────────────────┘│
-└──────────────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────┐
+│                    中央服务集群 (192.168.3.240)                      │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                 │
+│  │   NATS      │  │   MinIO     │  │  MongoDB    │                 │
+│  │  (消息队列)  │  │   (存储)    │  │   (数据库)   │                 │
+│  │  :4222      │  │  :9000/9001 │  │  :27017     │                 │
+│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘                 │
+│         │                │                │                        │
+│         └────────────────┼────────────────┘                        │
+│                          │                                         │
+│  ┌───────────────────────┴───────────────────────┐                 │
+│  │              API Gateway + Frontend            │                 │
+│  │              :80 (Nginx) / :8080 (API)         │                 │
+│  └───────────────────────┬───────────────────────┘                 │
+│                          │                                         │
+│  ┌───────────────────────┴───────────────────────┐                 │
+│  │              Stream Server (无状态)            │                 │
+│  │              :8081 (WebSocket)                 │                 │
+│  └───────────────────────────────────────────────┘                 │
+│                                                                     │
+│  ┌───────────────────────────────────────────────┐                 │
+│  │  微服务 (内部访问)                             │                 │
+│  │  Auth:8085 / Device:8086 / Session:8087       │                 │
+│  │  Event Processor:8083 / Scheduler:8084        │                 │
+│  └───────────────────────────────────────────────┘                 │
+└─────────────────────────────────────────────────────────────────────┘
+                           │
+         ┌─────────────────┼─────────────────┐
+         │                 │                 │
+         ▼                 ▼                 ▼
+┌─────────────────┐ ┌─────────────────┐ ┌─────────────────┐
+│    Agent-1      │ │    Agent-2      │ │    Agent-3      │
+│  (北京机房)      │ │  (上海机房)      │ │  (广州机房)      │
+│ 192.168.1.100   │ │ 192.168.2.100   │ │ 192.168.3.100   │
+│                 │ │                 │ │                 │
+│ 只需 NATS_URL   │ │ 只需 NATS_URL   │ │ 只需 NATS_URL   │
+└─────────────────┘ └─────────────────┘ └─────────────────┘
 ```
+
+**关键设计:**
+- **Agent NATS-Only**: Agent 只连接 NATS，不直接访问其他服务
+- **Stream Server 无状态**: 使用 JWT session_key，可横向扩展
+- **预签名 URL**: 存储操作通过命令传递预签名 URL
 
 ## 连接流程
 
@@ -95,85 +81,110 @@
 
 ## 部署方式
 
-### 1. 云端服务器部署
+### 1. 中央服务器部署 (192.168.3.240)
 
 ```bash
-cd /opt/cloudphone/deploy
+# 构建所有组件 (在开发机上)
+make build
 
-# 启动所有服务
-docker-compose -f docker-compose.simple.yml up -d --build
+# 部署基础设施
+make deploy-infra DEPLOY_HOST=root@192.168.3.240
 
-# 查看状态
-docker-compose -f docker-compose.simple.yml ps
+# 部署 API 服务
+make deploy-api DEPLOY_HOST=root@192.168.3.240
+
+# 在服务器上启动
+cd /opt/cloudphone
+docker-compose -f docker-compose.infra.yml up -d
+docker-compose -f docker-compose.api.yml up -d
 ```
 
-### 2. Stream Server 横向扩展
+### 2. Agent 分布式部署 (不同机房)
 
-**方式一：单机多实例**
+**Agent 只需要 3 个配置项:**
 
+| 变量 | 说明 | 示例 |
+|------|------|------|
+| `AGENT_ID` | Agent 唯一标识 | `agent-beijing-01` |
+| `AGENT_HOST` | Agent 外部地址 (可选) | `192.168.1.100` |
+| `NATS_URL` | NATS 服务器地址 | `nats://192.168.3.240:4222` |
+
+**北京机房 (192.168.1.100):**
 ```bash
-# 实例 1
-SERVER_ID=stream-1 SERVER_PORT=8081 \
-  docker-compose -f docker-compose.stream.yml up -d
-
-# 实例 2
-SERVER_ID=stream-2 SERVER_PORT=8082 \
-  docker-compose -f docker-compose.stream.yml up -d
+docker run -d \
+  --name cloudphone-agent \
+  --privileged \
+  --add-host host.docker.internal:host-gateway \
+  -e AGENT_ID=agent-beijing-01 \
+  -e AGENT_HOST=192.168.1.100 \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -p 8082:8080 \
+  cloudphone-agent:latest
 ```
 
-**方式二：多机部署**
+**上海机房 (192.168.2.100):**
+```bash
+docker run -d \
+  --name cloudphone-agent \
+  --privileged \
+  --add-host host.docker.internal:host-gateway \
+  -e AGENT_ID=agent-shanghai-01 \
+  -e AGENT_HOST=192.168.2.100 \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -p 8082:8080 \
+  cloudphone-agent:latest
+```
 
-服务器 A (192.168.3.241):
+### 3. Stream Server 横向扩展
+
+Stream Server 使用 JWT session_key，无状态设计，可横向扩展：
+
+**服务器 A (192.168.3.241):**
 ```bash
 export SERVER_ID=stream-1
+export ADVERTISE_HOST=192.168.3.241
 export SERVER_PORT=8081
-export REDIS_URL=redis://:cloudphone123@192.168.3.240:6379/0
 export NATS_URL=nats://192.168.3.240:4222
 export JWT_SECRET=your-jwt-secret
 
 docker-compose -f docker-compose.stream.yml up -d
 ```
 
-服务器 B (192.168.3.242):
+**服务器 B (192.168.3.242):**
 ```bash
 export SERVER_ID=stream-2
+export ADVERTISE_HOST=192.168.3.242
 export SERVER_PORT=8081
-export REDIS_URL=redis://:cloudphone123@192.168.3.240:6379/0
 export NATS_URL=nats://192.168.3.240:4222
 export JWT_SECRET=your-jwt-secret
 
 docker-compose -f docker-compose.stream.yml up -d
-```
-
-### 3. Agent 节点部署
-
-```bash
-# 设置环境变量
-export AGENT_ID=agent-001
-export AGENT_NAME="Agent Node 1"
-export NATS_URL=nats://192.168.3.240:4222
-
-# 启动 Agent
-docker-compose -f docker-compose.agent.yml up -d
 ```
 
 ## 访问地址
 
+| 服务 | 地址 | 说明 |
+|------|------|------|
+| 前端 | http://192.168.3.240/ | Nginx |
+| API | http://192.168.3.240:8080/ | API Gateway |
+| Stream | ws://192.168.3.240:8081/ | WebSocket |
+| NATS | 192.168.3.240:4222 | Agent 连接 |
+
+## 健康检查
+
 ```bash
-# 前端
-http://192.168.3.240/
+# 基础设施
+curl http://192.168.3.240:8222/healthz  # NATS
+curl http://192.168.3.240:9000/minio/health/live  # MinIO
 
-# API
-http://192.168.3.240/api/v1/
+# API 服务
+curl http://192.168.3.240:8080/health
+curl http://192.168.3.240:8081/health  # Stream Server
 
-# Stream Server (直接连接)
-ws://192.168.3.240:8081/
-ws://192.168.3.241:8081/  # 扩展服务器
-ws://192.168.3.242:8081/  # 扩展服务器
-
-# 健康检查
-http://192.168.3.240/health
-http://192.168.3.240:8081/health
+# Agent (远程)
+curl http://192.168.1.100:8082/health  # 北京 Agent
 ```
 
 ## 必须配置

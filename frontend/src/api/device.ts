@@ -41,6 +41,16 @@ export interface DeviceMetrics {
   network_out: number
 }
 
+export interface StreamSession {
+  session_id: string
+  user_token: string
+  agent_token: string
+  stream_url: string
+  user_ws_url: string
+  agent_ws_url: string
+  expires_at: number
+}
+
 export interface CreateDeviceRequest {
   name: string
   group_id?: string
@@ -143,6 +153,11 @@ export const deviceApi = {
   // 获取录制列表
   getRecordings(deviceId: string): Promise<ApiResponse<any[]>> {
     return request.get(`/devices/${deviceId}/recordings`)
+  },
+
+  // 获取流会话 token
+  getStreamSession(deviceId: string): Promise<ApiResponse<StreamSession>> {
+    return request.get(`/devices/${deviceId}/stream-session`)
   },
 
   // 列出文件

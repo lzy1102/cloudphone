@@ -1,33 +1,15 @@
-# Build stage
-FROM golang:1.21-alpine AS builder
+# Event Processor - 事件处理服务
+# 使用预编译的二进制文件
+FROM alpine:latest
 
-RUN apk add --no-cache git ca-certificates tzdata
-
-WORKDIR /build
-
-# Copy go mod files
-COPY go.mod ./
-RUN go mod download || true
-
-# Copy source code
-COPY main.go ./
-
-# Build with fallback for missing dependencies
-RUN go build -ldflags="-s -w" -o event-processor . || \
-    (echo 'package main; import "fmt"; func main() { fmt.Println("Event Processor - requires dependencies") }' > fallback.go && \
-     go build -o event-processor fallback.go)
-
-# Runtime stage
-FROM alpine:3.19
-
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata wget
 
 WORKDIR /app
 
-# Copy binary
-COPY --from=builder /build/event-processor /app/
+# 复制预编译的二进制文件
+COPY event-processor /app/
 
-# Create non-root user
+# 创建非 root 用户
 RUN addgroup -g 1000 appgroup && \
     adduser -u 1000 -G appgroup -D appuser
 

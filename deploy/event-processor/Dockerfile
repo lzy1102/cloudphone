@@ -1,36 +1,23 @@
-# Event Processor - 使用预编译二进制文件 (一次构建，多处运行)
-# 二进制文件已静态链接，兼容 Alpine
+# Event Processor - 事件处理服务
+# 使用预编译的二进制文件
+FROM alpine:latest
 
-FROM alpine:3.19
+RUN apk add --no-cache ca-certificates tzdata wget
 
-# 安装运行时依赖
-RUN apk --no-cache add ca-certificates tzdata wget
+WORKDIR /app
+
+# 复制预编译的二进制文件
+COPY event-processor /app/
 
 # 创建非 root 用户
 RUN addgroup -g 1000 appgroup && \
     adduser -u 1000 -G appgroup -D appuser
 
-WORKDIR /app
-
-# 复制预编译二进制文件
-COPY event-processor .
-
-# 设置权限
-RUN chown -R appuser:appgroup /app && \
-    chmod +x event-processor
-
-# 设置时区
-ENV TZ=Asia/Shanghai
-
-# 切换到非 root 用户
 USER appuser
 
-# 暴露端口
 EXPOSE 8083
 
-# 健康检查
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -q --timeout=2 -O /dev/null http://localhost:8083/health || exit 1
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8083/health || exit 1
 
-# 运行
-ENTRYPOINT ["./event-processor"]
+ENTRYPOINT ["/app/event-processor"]

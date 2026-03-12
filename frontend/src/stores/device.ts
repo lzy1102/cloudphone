@@ -37,7 +37,8 @@ export const useDeviceStore = defineStore('device', () => {
         group_id: filters.value.group_id || undefined,
         search: filters.value.search || undefined,
       })
-      devices.value = res.data.list
+      // 兼容 items 和 list 两种格式
+      devices.value = res.data.items || res.data.list || []
       total.value = res.data.total
     } finally {
       loading.value = false

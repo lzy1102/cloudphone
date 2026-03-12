@@ -54,11 +54,13 @@ services:
       --cluster_name cloudphone
       --jetstream
       --store_dir /data
+      --user admin
+      --pass cloudphone123
     volumes:
       - nats_data:/data
-    # ports:
-    #   - "${NATS_PORT:-4222}:4222"      # 生产环境不对外暴露
-    #   - "${NATS_HTTP_PORT:-8222}:8222" # 生产环境不对外暴露
+    ports:
+      - "${NATS_PORT:-4222}:4222"      # 暴露给分布式 Agent 连接
+      # - "${NATS_HTTP_PORT:-8222}:8222" # 监控端口 (可选)
     networks:
       - cloudphone-network
     healthcheck:
@@ -79,7 +81,7 @@ services:
     volumes:
       - minio_data:/data
     ports:
-      # - "${MINIO_API_PORT:-9000}:9000"    # API 端口内部使用，不对外暴露
+      - "${MINIO_API_PORT:-9000}:9000"       # API 端口 - 分布式 Agent 需要访问预签名 URL
       - "${MINIO_CONSOLE_PORT:-9001}:9001"   # 控制台端口（可选暴露）
     networks:
       - cloudphone-network

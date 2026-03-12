@@ -198,7 +198,7 @@ func (h *DeviceHandler) Clone(c *gin.Context) {
 	}
 
 	var req struct {
-		Name string `json:"name" binding:"required"`
+		Name string `json:"name" binding:"required,min=2,max=50"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "参数错误: "+err.Error())
@@ -697,7 +697,7 @@ func (h *DeviceHandler) CreateGroup(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 
 	var req struct {
-		Name     string `json:"name" binding:"required"`
+		Name     string `json:"name" binding:"required,min=2,max=50"`
 		ParentID string `json:"parent_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -750,7 +750,7 @@ func (h *DeviceHandler) UpdateGroup(c *gin.Context) {
 	}
 
 	var req struct {
-		Name string `json:"name" binding:"required"`
+		Name string `json:"name" binding:"required,min=2,max=50"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "参数错误: "+err.Error())

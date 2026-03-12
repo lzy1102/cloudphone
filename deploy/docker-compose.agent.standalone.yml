@@ -1,0 +1,71 @@
+# Agent 独立部署配置 - 分布式部署在不同机器上
+#
+# 架构说明:
+#   Agent 只通过 NATS 通信，不需要预配置 MinIO、Stream Server 地址
+#   - 存储: 通过命令中的 upload_url/download_url (预签名 URL)
+#   - 推流: 通过命令中的 stream_url
+#   - 命令: 通过 NATS subject command.{agent_id}.> 接收
+#
+# 使用方法:
+#   1. 复制此文件到目标机器
+#   2. 修改环境变量 (AGENT_ID, NATS_URL, AGENT_HOST)
+#   3. 运行: docker-compose -f docker-compose.agent.standalone.yml up -d
+#
+# 必需环境变量:
+#   AGENT_ID    - Agent 唯一标识 (必须全局唯一)
+#   NATS_URL    - NATS 服务器地址 (中央节点)
+#   AGENT_HOST  - Agent 外部访问地址 (可选，用于其他服务连接)
+#
+# 示例:
+#   AGENT_ID=agent-beijing-01 \
+#   AGENT_HOST=192.168.1.100 \
+#   NATS_URL=nats://192.168.3.240:4222 \
+#   docker-compose -f docker-compose.agent.standalone.yml up -d
+
+services:
+  agent:
+    image: cloudphone-agent:latest
+    container_name: cloudphone-agent-${AGENT_ID:-standalone}
+    restart: unless-stopped
+    privileged: true
+    environment:
+      # Agent 标识 (每个部署必须唯一)
+      - AGENT_ID=${AGENT_ID:-agent-standalone}
+      - AGENT_NAME=${AGENT_NAME:-CloudPhone Agent}
+      - AGENT_HOST=${AGENT_HOST:-}
+      # 服务配置
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8080
+      # NATS (唯一需要的外部配置) - 中央消息队列
+      - NATS_URL=${NATS_URL:-nats://192.168.3.240:4222}
+      # 日志
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      # Android 容器配置 (可选)
+      - ANDROID_MAX_DEVICES=${ANDROID_MAX_DEVICES:-50}
+      - ANDROID_DEFAULT_CPU=${ANDROID_DEFAULT_CPU:-2}
+      - ANDROID_DEFAULT_MEMORY=${ANDROID_DEFAULT_MEMORY:-2048}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - agent_data:/data
+    ports:
+      - "${AGENT_PORT:-8082}:8080"
+    extra_hosts:
+      # 允许容器访问宿主机网络
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 1G
+
+volumes:
+  agent_data:
+    driver: local

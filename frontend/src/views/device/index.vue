@@ -260,7 +260,10 @@ const createForm = reactive({
   proxy_id: '',
 })
 const createRules: FormRules = {
-  name: [{ required: true, message: '请输入设备名称', trigger: 'blur' }],
+  name: [
+    { required: true, message: '请输入设备名称', trigger: 'blur' },
+    { min: 2, max: 50, message: '设备名称长度应为 2-50 个字符', trigger: 'blur' },
+  ],
 }
 const creating = ref(false)
 
@@ -288,7 +291,7 @@ async function fetchDevices() {
       status: searchForm.status || undefined,
       tags: searchForm.tags || undefined,
     })
-    devices.value = res.data.list || []
+    devices.value = res.data.items || []
     pagination.total = res.data.total || 0
   } catch (error) {
     ElMessage.error('获取设备列表失败')

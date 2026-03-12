@@ -1,5 +1,6 @@
 // Package service Stream Server 会话管理
 // 无状态设计：本地生成 JWT session token，无需调用 Stream Server 创建会话
+// 使用 Redis 分布式锁实现跨服务器的设备占用检查
 package service
 
 import (
@@ -11,6 +12,8 @@ import (
 
 	"github.com/cloudphone/api-gateway/pkg/jwt"
 	"github.com/cloudphone/api-gateway/pkg/loadbalancer"
+	redispkg "github.com/cloudphone/api-gateway/pkg/redis"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
 
@@ -20,6 +23,7 @@ type StreamClient struct {
 	client     *http.Client
 	logger     *zap.Logger
 	sessionMgr *jwt.SessionManager
+	deviceLock *redispkg.DeviceLock
 }
 
 // NewStreamClient 创建 Stream 客户端
@@ -31,6 +35,27 @@ func NewStreamClient(lb *loadbalancer.StreamLoadBalancer, jwtSecret string, logg
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
+	}
+}
+
+// NewStreamClientWithRedis 创建带 Redis 分布式锁的 Stream 客户端
+func NewStreamClientWithRedis(
+	lb *loadbalancer.StreamLoadBalancer,
+	jwtSecret string,
+	redisClient *redis.Client,
+	logger *zap.Logger,
+) *StreamClient {
+	lockManager := redispkg.NewLockManager(redisClient, logger)
+	deviceLock := redispkg.NewDeviceLock(lockManager)
+
+	return &StreamClient{
+		lb:         lb,
+		logger:     logger,
+		sessionMgr: jwt.NewSessionManager(jwtSecret, "cloudphone-stream", 5*time.Minute),
+		client: &http.Client{
+			Timeout: 10 * time.Second,
+		},
+		deviceLock: deviceLock,
 	}
 }
 
@@ -65,6 +90,7 @@ func (c *StreamClient) SelectServer() (string, error) {
 
 // GenerateSessionTokens 生成会话 token
 // 无状态设计：本地生成 JWT，无需调用 Stream Server
+// 使用 Redis 分布式锁确保跨服务器的设备占用检查
 func (c *StreamClient) GenerateSessionTokens(
 	ctx context.Context,
 	deviceID string,
@@ -72,23 +98,58 @@ func (c *StreamClient) GenerateSessionTokens(
 	agentID string,
 	ttl time.Duration,
 ) (*SessionTokens, error) {
+	// 生成会话 ID（用于锁持有者标识）
+	sessionID := jwt.GenerateSessionID()
+
+	// 使用 Redis 分布式锁检查并锁定设备
+	if c.deviceLock != nil {
+		// 尝试获取设备锁（带重试，最多等待 3 秒）
+		lockCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+
+		err := c.deviceLock.LockDevice(lockCtx, deviceID, sessionID, ttl)
+		if err != nil {
+			if err == redispkg.ErrLockNotAcquired {
+				c.logger.Warn("Device is locked by another session",
+					zap.String("device_id", deviceID),
+				)
+				return nil, fmt.Errorf("device is occupied")
+			}
+			c.logger.Error("Failed to acquire device lock",
+				zap.String("device_id", deviceID),
+				zap.Error(err),
+			)
+			return nil, fmt.Errorf("failed to acquire device lock: %w", err)
+		}
+
+		c.logger.Info("Device lock acquired",
+			zap.String("device_id", deviceID),
+			zap.String("session_id", sessionID),
+		)
+	} else {
+		// 降级：如果没有 Redis，使用旧的检查方式（仅检查单个服务器）
+		server, err := c.SelectServer()
+		if err != nil {
+			return nil, err
+		}
+
+		occupied, err := c.IsDeviceOccupied(ctx, server, deviceID)
+		if err != nil {
+			c.logger.Warn("Failed to check device occupation (fallback mode)", zap.Error(err))
+		} else if occupied {
+			return nil, fmt.Errorf("device is occupied")
+		}
+	}
+
 	// 选择 Stream Server
 	server, err := c.SelectServer()
 	if err != nil {
+		// 如果选择服务器失败，释放设备锁
+		if c.deviceLock != nil {
+			_ = c.deviceLock.UnlockDevice(ctx, deviceID, sessionID)
+		}
 		return nil, err
 	}
-
-	// 检查设备是否被占用
-	occupied, err := c.IsDeviceOccupied(ctx, server, deviceID)
-	if err != nil {
-		c.logger.Warn("Failed to check device occupation", zap.Error(err))
-		// 继续处理，让 Stream Server 拒绝连接
-	} else if occupied {
-		return nil, fmt.Errorf("device is occupied")
-	}
-
-	// 生成会话 ID
-	sessionID := jwt.GenerateSessionID()
 
 	// 生成 WebSocket URL
 	streamURL := fmt.Sprintf("ws://%s", server)
@@ -104,6 +165,9 @@ func (c *StreamClient) GenerateSessionTokens(
 		ttl,
 	)
 	if err != nil {
+		if c.deviceLock != nil {
+			_ = c.deviceLock.UnlockDevice(ctx, deviceID, sessionID)
+		}
 		return nil, fmt.Errorf("failed to generate user token: %w", err)
 	}
 
@@ -116,6 +180,9 @@ func (c *StreamClient) GenerateSessionTokens(
 		ttl,
 	)
 	if err != nil {
+		if c.deviceLock != nil {
+			_ = c.deviceLock.UnlockDevice(ctx, deviceID, sessionID)
+		}
 		return nil, fmt.Errorf("failed to generate agent token: %w", err)
 	}
 
@@ -136,6 +203,63 @@ func (c *StreamClient) GenerateSessionTokens(
 		AgentWSURL: agentWSURL,
 		ExpiresAt:  time.Now().Add(ttl).Unix(),
 	}, nil
+}
+
+// ReleaseDeviceLock 释放设备锁
+// 当会话结束或出错时调用
+func (c *StreamClient) ReleaseDeviceLock(ctx context.Context, deviceID, sessionID string) error {
+	if c.deviceLock == nil {
+		return nil
+	}
+
+	err := c.deviceLock.UnlockDevice(ctx, deviceID, sessionID)
+	if err != nil {
+		c.logger.Warn("Failed to release device lock",
+			zap.String("device_id", deviceID),
+			zap.String("session_id", sessionID),
+			zap.Error(err),
+		)
+		return err
+	}
+
+	c.logger.Info("Device lock released",
+		zap.String("device_id", deviceID),
+		zap.String("session_id", sessionID),
+	)
+	return nil
+}
+
+// RefreshDeviceLock 刷新设备锁（延长过期时间）
+// 用于长时间会话的保活
+func (c *StreamClient) RefreshDeviceLock(ctx context.Context, deviceID, sessionID string, ttl time.Duration) error {
+	if c.deviceLock == nil {
+		return nil
+	}
+
+	err := c.deviceLock.RefreshDeviceLock(ctx, deviceID, sessionID, ttl)
+	if err != nil {
+		c.logger.Warn("Failed to refresh device lock",
+			zap.String("device_id", deviceID),
+			zap.String("session_id", sessionID),
+			zap.Error(err),
+		)
+		return err
+	}
+
+	c.logger.Debug("Device lock refreshed",
+		zap.String("device_id", deviceID),
+		zap.String("session_id", sessionID),
+	)
+	return nil
+}
+
+// IsDeviceLocked 检查设备是否被锁定
+// 返回锁定状态和持有锁的 session ID
+func (c *StreamClient) IsDeviceLocked(ctx context.Context, deviceID string) (bool, string, error) {
+	if c.deviceLock == nil {
+		return false, "", nil
+	}
+	return c.deviceLock.IsDeviceLocked(ctx, deviceID)
 }
 
 // GetSession 获取会话状态
@@ -187,9 +311,16 @@ func (c *StreamClient) CloseSession(ctx context.Context, server, sessionID strin
 	return nil
 }
 
-// IsDeviceOccupied 检查设备是否被占用
+// IsDeviceOccupied 检查设备是否被占用（单个服务器）
+// ⚠️ 此方法仅检查单个 Stream Server，不适用于分布式环境
+// 推荐使用 IsDeviceLocked 进行全局检查
 func (c *StreamClient) IsDeviceOccupied(ctx context.Context, server, deviceID string) (bool, error) {
 	url := fmt.Sprintf("http://%s/internal/device/%s/occupied", server, deviceID)
+
+	c.logger.Debug("Checking device occupation (single server)",
+		zap.String("server", server),
+		zap.String("device_id", deviceID),
+	)
 
 	httpReq, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -198,6 +329,10 @@ func (c *StreamClient) IsDeviceOccupied(ctx context.Context, server, deviceID st
 
 	resp, err := c.client.Do(httpReq)
 	if err != nil {
+		c.logger.Warn("Failed to check device occupation",
+			zap.String("server", server),
+			zap.Error(err),
+		)
 		return false, err
 	}
 	defer resp.Body.Close()
@@ -208,6 +343,11 @@ func (c *StreamClient) IsDeviceOccupied(ctx context.Context, server, deviceID st
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return false, err
 	}
+
+	c.logger.Debug("Device occupation checked",
+		zap.String("device_id", deviceID),
+		zap.Bool("occupied", result.Occupied),
+	)
 
 	return result.Occupied, nil
 }

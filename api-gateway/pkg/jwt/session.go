@@ -171,8 +171,11 @@ func encodeBase62(b []byte) string {
 	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	result := make([]byte, len(b)*2)
 	for i, v := range b {
-		result[i*2] = alphabet[v>>2]
-		result[i*2+1] = alphabet[(v&0x03)<<4|(v>>4)&0x0f]
+		// 确保索引在有效范围内
+		idx1 := (v >> 2) % 62
+		idx2 := ((v & 0x03) << 4 | (v >> 4) & 0x0f) % 62
+		result[i*2] = alphabet[idx1]
+		result[i*2+1] = alphabet[idx2]
 	}
 	return string(result)
 }

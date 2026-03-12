@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, RouteRecordRaw } from 'vue-router'
 import NProgress from 'nprogress'
 import Cookie from 'js-cookie'
+import { useUserStore } from '@/stores/user'
 
 // 路由配置
 export const constantRoutes: RouteRecordRaw[] = [
@@ -181,15 +182,28 @@ router.beforeEach(async (to, _from, next) => {
     return
   }
 
+  // 确保用户状态已加载
+  const userStore = useUserStore()
+  if (!userStore.token) {
+    // token 存在于 cookie 但 store 中没有，需要加载
+    userStore.token = token
+    try {
+      await userStore.fetchUser()
+    } catch (error) {
+      // 获取用户信息失败，清除 token
+      userStore.logout()
+      next(`/login?redirect=${to.path}`)
+      return
+    }
+  }
+
   // 检查权限
   const roles = to.meta.roles as string[] | undefined
   if (roles && roles.length > 0) {
-    // TODO: 获取用户角色并验证
-    // const userStore = useUserStore()
-    // if (!roles.includes(userStore.role)) {
-    //   next('/404')
-    //   return
-    // }
+    if (!roles.includes(userStore.role)) {
+      next('/404')
+      return
+    }
   }
 
   next()

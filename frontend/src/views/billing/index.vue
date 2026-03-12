@@ -265,7 +265,7 @@ async function fetchTransactions() {
       params.end_date = dateRange.value[1].toISOString()
     }
     const res = await billingApi.getTransactions(params)
-    transactions.value = res.data.list || []
+    transactions.value = res.data.items || []
     pagination.total = res.data.total || 0
   } catch (error) {
     console.error('获取交易记录失败', error)
@@ -279,7 +279,7 @@ async function fetchSessions() {
   sessionsLoading.value = true
   try {
     const res = await billingApi.getSessions({ page: 1, page_size: 10 })
-    sessions.value = res.data.list || []
+    sessions.value = res.data.items || []
   } catch (error) {
     console.error('获取会话记录失败', error)
   } finally {

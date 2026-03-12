@@ -100,7 +100,16 @@ export class DeviceWebSocketClient {
     this.isConnecting = true
     this.isIntentionallyClosed = false
 
-    const url = `${this.options.url}?token=${this.options.token}`
+    // 如果 URL 已经包含 session_key 参数，直接使用；否则添加 token 参数
+    let url = this.options.url
+    if (url.includes('session_key=')) {
+      // URL 已包含认证参数，直接使用
+      console.log('[WebSocket] Using URL with session_key')
+    } else if (url.includes('?')) {
+      url = `${url}&token=${this.options.token}`
+    } else {
+      url = `${url}?token=${this.options.token}`
+    }
 
     try {
       this.ws = new WebSocket(url)

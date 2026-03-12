@@ -238,6 +238,8 @@ export class UnifiedDeviceClient {
         },
       })
 
+      console.log('[UnifiedClient] Connecting to WebSocket:', wsUrl.split('?')[0])
+
       this.wsClient.connect()
     })
   }

@@ -30,19 +30,6 @@ class NATSConfig(BaseSettings):
     client_id: str = Field(default="agent", description="客户端 ID")
 
 
-class MinIOConfig(BaseSettings):
-    """MinIO 配置 - 用于备份存储"""
-
-    model_config = SettingsConfigDict(env_prefix="MINIO_")
-
-    endpoint: str = Field(default="localhost:9000", description="MinIO 端点")
-    access_key: str = Field(default="minioadmin", description="访问密钥")
-    secret_key: str = Field(default="minioadmin", description="秘密密钥")
-    secure: bool = Field(default=False, description="使用 HTTPS")
-    region: str = Field(default="us-east-1", description="区域")
-    bucket: str = Field(default="cloudphone-backups", description="存储桶")
-
-
 class AndroidConfig(BaseSettings):
     """Android 容器配置"""
 
@@ -129,10 +116,9 @@ class Settings(BaseSettings):
     # 版本
     version: str = Field(default="1.0.0", description="Agent 版本")
 
-    # 子配置 - 只保留必要的配置
+    # 子配置 - Agent 只通过 NATS 通信，存储使用预签名 URL
     server: ServerConfig = Field(default_factory=ServerConfig)
     nats: NATSConfig = Field(default_factory=NATSConfig)
-    minio: MinIOConfig = Field(default_factory=MinIOConfig)
     android: AndroidConfig = Field(default_factory=AndroidConfig)
     stream: StreamConfig = Field(default_factory=StreamConfig)
     control: ControlConfig = Field(default_factory=ControlConfig)

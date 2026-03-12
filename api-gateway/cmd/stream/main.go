@@ -81,12 +81,17 @@ func main() {
 		serverID = fmt.Sprintf("stream-%d", time.Now().UnixNano())
 	}
 
-	serverHost := os.Getenv("SERVER_HOST")
-	if serverHost == "" {
-		serverHost = getLocalIP()
+	// ADVERTISE_HOST: 外部访问地址 (用于注册到 NATS)
+	// SERVER_HOST: 内部监听地址 (默认 0.0.0.0)
+	advertiseHost := os.Getenv("ADVERTISE_HOST")
+	if advertiseHost == "" {
+		advertiseHost = os.Getenv("SERVER_HOST")
+	}
+	if advertiseHost == "" {
+		advertiseHost = getLocalIP()
 	}
 	serverPort := cfg.Server.Port
-	publicAddr := fmt.Sprintf("%s:%d", serverHost, serverPort)
+	publicAddr := fmt.Sprintf("%s:%d", advertiseHost, serverPort)
 
 	// 注册到服务发现
 	reg := registry.NewRegistry(cfg.NATS.URL, log)

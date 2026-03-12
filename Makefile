@@ -304,7 +304,7 @@ deploy-services: build-services
 	@echo "在服务器上执行: cd /opt/cloudphone && docker-compose -f docker-compose.services.yml up -d"
 
 deploy-agent: agent
-	@echo "$(GREEN)[INFO]$(NC) 部署 Agent..."
+	@echo "$(GREEN)[INFO]$(NC) 部署 Agent (集群模式)..."
 	@if [ -z "$(DEPLOY_HOST)" ]; then \
 		echo "$(RED)[ERROR]$(NC) 请设置 DEPLOY_HOST 环境变量"; \
 		exit 1; \
@@ -321,6 +321,34 @@ deploy-agent: agent
 		$(DEPLOY_DIR)/ $(DEPLOY_HOST):/opt/cloudphone/
 	@echo "$(GREEN)[SUCCESS]$(NC) Agent 部署完成！"
 	@echo "Agent ID: $(AGENT_ID)"
+
+deploy-agent-standalone: agent
+	@echo "$(GREEN)[INFO]$(NC) 部署 Agent (独立/分布式模式)..."
+	@if [ -z "$(DEPLOY_HOST)" ]; then \
+		echo "$(RED)[ERROR]$(NC) 请设置 DEPLOY_HOST 环境变量"; \
+		exit 1; \
+	fi
+	@if [ -z "$(AGENT_ID)" ]; then \
+		echo "$(RED)[ERROR]$(NC) 请设置 AGENT_ID 环境变量"; \
+		exit 1; \
+	fi
+	@rsync -avz --delete --exclude='.env' \
+		--include='docker-compose.agent.standalone.yml' \
+		--include='agent/***' \
+		--exclude='*' \
+		$(DEPLOY_DIR)/ $(DEPLOY_HOST):/opt/cloudphone-agent/
+	@echo "$(GREEN)[SUCCESS]$(NC) Agent 独立部署完成！"
+	@echo "Agent ID: $(AGENT_ID)"
+	@echo "部署目录: /opt/cloudphone-agent/"
+	@echo ""
+	@echo "启动命令:"
+	@echo "  ssh $(DEPLOY_HOST)"
+	@echo "  cd /opt/cloudphone-agent"
+	@echo "  AGENT_ID=$(AGENT_ID) \\"
+	@echo "  AGENT_HOST=<本机外网IP> \\"
+	@echo "  NATS_URL=nats://<中央NATS地址>:4222 \\"
+	@echo "  MINIO_ENDPOINT=<中央MinIO地址>:9000 \\"
+	@echo "  docker-compose -f docker-compose.agent.standalone.yml up -d"
 
 # ==================== 开发模式 ====================
 dev:

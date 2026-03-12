@@ -147,6 +147,16 @@ func (s *MinIOStorage) GetPresignedURL(ctx context.Context, bucketName, objectNa
 	if err != nil {
 		return "", err
 	}
+
+	// 如果配置了外部端点，替换 URL 中的主机
+	if s.config.ExternalEndpoint != "" {
+		url.Scheme = "http"
+		if s.config.Secure {
+			url.Scheme = "https"
+		}
+		url.Host = s.config.ExternalEndpoint
+	}
+
 	return url.String(), nil
 }
 
@@ -156,6 +166,16 @@ func (s *MinIOStorage) GetPresignedUploadURL(ctx context.Context, bucketName, ob
 	if err != nil {
 		return "", err
 	}
+
+	// 如果配置了外部端点，替换 URL 中的主机
+	if s.config.ExternalEndpoint != "" {
+		url.Scheme = "http"
+		if s.config.Secure {
+			url.Scheme = "https"
+		}
+		url.Host = s.config.ExternalEndpoint
+	}
+
 	return url.String(), nil
 }
 
