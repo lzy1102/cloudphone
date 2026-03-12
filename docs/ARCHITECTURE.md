@@ -23,14 +23,14 @@
 | 层级 | 技术选型 |
 |-----|---------|
 | 前端 | Vue 3 + TypeScript + Pinia + WebCodecs |
-| 后端 | Golang + Gin + gRPC + MongoDB Driver |
+| 后端 | Golang + Gin + NATS + MongoDB Driver |
 | Agent | Python 3.11+ + asyncio + docker-py + Airtest |
 | 数据库 | MongoDB |
-| 消息队列 | NATS / Redis Pub/Sub |
+| 消息队列 | NATS JetStream |
 | 对象存储 | MinIO / S3 兼容存储 |
 | 容器运行时 | Docker + redroid (Android 12) |
 | 推流 | scrcpy-server + WebSocket + WebCodecs |
-| 控制 | minitouch + WebSocket |
+| 控制 | scrcpy Control Protocol + WebSocket |
 
 ---
 
@@ -58,8 +58,8 @@
             │ │  推流模块  │ │               │ │  推流模块  │ │               │ │  推流模块  │ │
             │ └───────────┘ │               │ └───────────┘ │               │ └───────────┘ │
             │ ┌───────────┐ │               │ ┌───────────┐ │               │ ┌───────────┐ │
-            │ │ minitouch │ │               │ │ minitouch │ │               │ │ minitouch │ │
-            │ │  控制模块  │ │               │ │  控制模块  │ │               │ │  控制模块  │ │
+            │ │ scrcpy    │ │               │ │ scrcpy    │ │               │ │ scrcpy    │ │
+            │ │ 控制模块  │ │               │ │ 控制模块  │ │               │ │ 控制模块  │ │
             │ └───────────┘ │               │ └───────────┘ │               │ └───────────┘ │
             │ ┌───────────┐ │               │ ┌───────────┐ │               │ ┌───────────┐ │
             │ │  Airtest  │ │               │ │  Airtest  │ │               │ │  Airtest  │ │
@@ -2633,79 +2633,106 @@ profiles:
 
 ## 4. 通信协议
 
-### 4.1 gRPC 协议定义
+### 4.1 NATS 消息格式
 
-```protobuf
-// cloudphone.proto
-syntax = "proto3";
+Agent 通过 NATS 与控制平面通信，所有消息使用 JSON 格式。
 
-package cloudphone;
+#### 4.1.1 NATS Subject 设计
 
-service AgentService {
-    // Agent 与服务端的双向流通信
-    rpc Connect(stream AgentMessage) returns (stream ServerMessage);
+```
+# Agent 管理
+agent.register          # Agent 注册
+agent.unregister        # Agent 注销
+agent.heartbeat         # Agent 心跳
+
+# 设备命令
+command.{agent_id}.device.create/start/stop/delete/restart
+
+# 输入控制
+command.{agent_id}.input.tap/swipe/key/text
+
+# 流控制
+command.{agent_id}.stream.start/stop/config
+
+# 截图录像
+command.{agent_id}.screenshot.capture     # 截图 (通过预签名 URL 上传)
+command.{agent_id}.recording.start/stop   # 录像
+
+# 备份恢复
+command.{agent_id}.backup.create/restore
+
+# 事件
+event.device.*          # 设备事件
+event.agent.*           # Agent 事件
+event.stream.*          # 流事件
+```
+
+#### 4.1.2 命令消息格式
+
+```json
+// 设备创建命令
+{
+    "command_id": "cmd-xxx",
+    "device_id": "D12345678",
+    "action": "create",
+    "params": {
+        "width": 1080,
+        "height": 2340,
+        "dpi": 443,
+        "fps": 60,
+        "android_version": "12",
+        "memory": 2048
+    },
+    "backup_id": "backup-xxx"  // 可选，从备份恢复
 }
 
-// Agent 上报消息
-message AgentMessage {
-    oneof payload {
-        RegisterRequest register = 1;
-        HeartbeatRequest heartbeat = 2;
-        DeviceStatusEvent device_status = 3;
-        TaskResultEvent task_result = 4;
+// 流启动命令 (包含预签名 URL)
+{
+    "command_id": "cmd-xxx",
+    "device_id": "D12345678",
+    "action": "start",
+    "stream_url": "ws://192.168.1.200:8081/ws/agent",
+    "session_key": "eyJhbGciOiJIUzI1NiIs..."  // JWT token
+}
+
+// 备份创建命令 (包含预签名 URL)
+{
+    "command_id": "cmd-xxx",
+    "device_id": "D12345678",
+    "action": "create",
+    "upload_url": "https://minio:9000/cloudphone/backups/xxx.tar.zst?X-Amz-Signature=...",
+    "backup_type": "latest"
+}
+```
+
+#### 4.1.3 事件消息格式
+
+```json
+// Agent 注册事件
+{
+    "event_id": "evt-xxx",
+    "event_type": "agent.register",
+    "timestamp": "2024-01-01T00:00:00Z",
+    "data": {
+        "agent_id": "agent-001",
+        "name": "Agent Node 1",
+        "host": "192.168.1.100",
+        "max_devices": 50,
+        "labels": {"region": "beijing"}
     }
-}
-
-// 服务端下发消息
-message ServerMessage {
-    oneof payload {
-        RegisterResponse register_ack = 1;
-        CreateDeviceCommand create_device = 2;
-        DestroyDeviceCommand destroy_device = 3;
-        StartAutomationCommand start_automation = 4;
-        StopAutomationCommand stop_automation = 5;
-        CreateBackupCommand create_backup = 6;
-        RestoreBackupCommand restore_backup = 7;
-    }
-}
-
-// 注册请求
-message RegisterRequest {
-    string agent_id = 1;
-    string region = 2;
-    int32 max_devices = 3;
-    map<string, string> labels = 4;
-}
-
-// 心跳
-message HeartbeatRequest {
-    string agent_id = 1;
-    int64 timestamp = 2;
-    float cpu_usage = 3;
-    float memory_usage = 4;
-    int32 active_devices = 5;
 }
 
 // 设备状态事件
-message DeviceStatusEvent {
-    string device_id = 1;
-    string status = 2;  // creating, running, stopping, stopped, error
-    string message = 3;
-}
-
-// 创建设备命令
-message CreateDeviceCommand {
-    string device_id = 1;
-    string user_id = 2;
-    DeviceConfig config = 3;
-}
-
-message DeviceConfig {
-    int32 width = 1;
-    int32 height = 2;
-    int32 dpi = 3;
-    int32 fps = 4;
-    string backup_id = 5;  // 可选，从备份恢复
+{
+    "event_id": "evt-xxx",
+    "event_type": "device.status",
+    "timestamp": "2024-01-01T00:00:00Z",
+    "data": {
+        "device_id": "D12345678",
+        "agent_id": "agent-001",
+        "status": "running",  // creating, running, stopping, stopped, error
+        "message": ""
+    }
 }
 ```
 
@@ -4771,29 +4798,35 @@ cloudphone/
 │   │       ├── user.go
 │   │       ├── device.go
 │   │       └── agent.go
-│   ├── proto/
-│   │   └── cloudphone.proto
 │   └── go.mod
 │
-├── agent/                       # Python Agent
-│   ├── main.py
-│   ├── grpc_client.py           # gRPC 客户端
-│   ├── docker_manager.py        # Docker 管理
+├── agent/                       # Python Agent (NATS-Only 架构)
+│   ├── main.py                  # FastAPI 入口
+│   ├── core/
+│   │   ├── nats_client.py       # NATS 客户端 (唯一外部通信)
+│   │   ├── command_handler.py   # NATS 命令处理
+│   │   ├── device_manager.py    # 设备管理
+│   │   └── config.py            # 配置管理
+│   ├── container/
+│   │   ├── docker_manager.py    # Docker 容器管理
+│   │   └── port_manager.py      # 端口分配
 │   ├── stream/
-│   │   └── scrcpy_capture.py    # scrcpy 推流
+│   │   ├── scrcpy.py            # scrcpy 推流 + 控制通道
+│   │   ├── scrcpy_control.py    # scrcpy 控制协议
+│   │   └── unified_stream.py    # 统一推流管理
 │   ├── control/
-│   │   ├── minitouch_handler.py # minitouch 控制
-│   │   └── input_handler.py     # 文字输入处理
+│   │   └── input.py             # 输入控制 (优先 scrcpy, 回退 ADB)
 │   ├── clipboard/
 │   │   └── clipboard_handler.py # 剪贴板同步
 │   ├── proxy/
 │   │   └── proxy_manager.py     # 代理管理 (Sidecar)
 │   ├── automation/
 │   │   ├── engine.py            # 自动化引擎
-│   │   └── simple_executor.py   # 脚本执行器
+│   │   ├── script.py            # 脚本执行器
+│   │   └── task_queue.py        # 任务队列
 │   ├── backup/
-│   │   └── backup_manager.py    # 备份管理
-│   └── requirements.txt
+│   │   └── backup_manager.py    # 备份管理 (通过预签名 URL)
+│   └── pyproject.toml
 │
 ├── docs/                        # 文档
 │   ├── ARCHITECTURE.md          # 架构文档
@@ -4815,29 +4848,35 @@ cloudphone/
 
 ## 10. 开发路线图
 
-### Phase 1: 基础架构 (Week 1-2)
-- [ ] 项目初始化（前后端、Agent 目录结构）
-- [ ] MongoDB 数据模型实现
-- [ ] gRPC 协议定义与实现
-- [ ] Agent 注册与心跳机制
+### Phase 1: 基础架构 (已完成 ✅)
+- [x] 项目初始化（前后端、Agent 目录结构）
+- [x] MongoDB 数据模型实现
+- [x] NATS 消息队列集成
+- [x] Agent 注册与心跳机制
 
-### Phase 2: 核心功能 (Week 3-4)
-- [ ] Docker 容器管理（创建、启动、停止）
-- [ ] scrcpy 推流实现
-- [ ] minitouch 控制实现
-- [ ] 前端视频播放与触摸控制
+### Phase 2: 核心功能 (已完成 ✅)
+- [x] Docker 容器管理（创建、启动、停止）
+- [x] scrcpy 推流实现
+- [x] scrcpy 控制协议实现（替代 minitouch）
+- [x] 前端视频播放与触摸控制
 
-### Phase 3: 自动化 (Week 5-6)
-- [ ] Airtest 集成
-- [ ] 脚本执行器实现
-- [ ] 脚本 API 封装
-- [ ] 前端脚本编辑器
+### Phase 3: 自动化 (已完成 ✅)
+- [x] Airtest 集成
+- [x] 脚本执行器实现
+- [x] 脚本 API 封装
+- [x] 前端脚本编辑器
 
-### Phase 4: 备份恢复 (Week 7-8)
-- [ ] 容器快照备份
-- [ ] S3 上传下载
-- [ ] 备份恢复功能
-- [ ] 备份管理 API
+### Phase 4: 备份恢复 (已完成 ✅)
+- [x] 容器快照备份
+- [x] MinIO 上传下载（预签名 URL）
+- [x] 备份恢复功能
+- [x] 备份管理 API
+
+### Phase 5: 分布式架构 (已完成 ✅)
+- [x] Agent NATS-Only 架构
+- [x] Stream Server 无状态设计（JWT session_key）
+- [x] Redis 分布式设备锁
+- [x] 分布式部署支持
 
 ### Phase 5: 优化与部署 (Week 9-10)
 - [ ] 性能优化
@@ -5246,7 +5285,7 @@ func (s *SecurityService) DetectAnomalousLogin(userID, ip, device string) (int, 
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                          文件传输架构                                        │
+│                          文件传输架构 (NATS + 预签名 URL)                      │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │                                                                             │
 │   用户浏览器                                                                 │
@@ -5258,15 +5297,17 @@ func (s *SecurityService) DetectAnomalousLogin(userID, ip, device string) (int, 
 │       │                                                                     │
 │       │ 2. 上传到 MinIO 临时存储                                             │
 │       │    temp/uploads/{upload_id}                                        │
+│       │ 3. 生成预签名下载 URL                                               │
 │       ▼                                                                     │
 │   MinIO                                                                     │
 │       │                                                                     │
-│       │ 3. gRPC: TransferFile(upload_id, target_path)                      │
+│       │ 4. NATS: command.{agent_id}.file.transfer                           │
+│       │    { download_url, target_path }                                   │
 │       ▼                                                                     │
 │   Agent (Python)                                                            │
 │       │                                                                     │
-│       │ 4. 从 MinIO 下载                                                    │
-│       │ 5. docker cp 到容器                                                 │
+│       │ 5. 从预签名 URL 下载                                                │
+│       │ 6. docker cp 到容器                                                 │
 │       ▼                                                                     │
 │   Android 容器                                                              │
 │       │                                                                     │
