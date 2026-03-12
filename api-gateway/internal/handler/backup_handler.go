@@ -47,7 +47,7 @@ func (h *BackupHandler) Create(c *gin.Context) {
 // GetDeviceBackups 获取设备备份信息（latest/standby）
 func (h *BackupHandler) GetDeviceBackups(c *gin.Context) {
 	userID := middleware.GetUserID(c)
-	deviceID, err := primitive.ObjectIDFromHex(c.Param("device_id"))
+	deviceID, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
 		response.BadRequest(c, "无效的设备 ID")
 		return
@@ -65,7 +65,7 @@ func (h *BackupHandler) GetDeviceBackups(c *gin.Context) {
 // Restore 恢复备份
 func (h *BackupHandler) Restore(c *gin.Context) {
 	userID := middleware.GetUserID(c)
-	deviceID, err := primitive.ObjectIDFromHex(c.Param("device_id"))
+	deviceID, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
 		response.BadRequest(c, "无效的设备 ID")
 		return
