@@ -43,7 +43,9 @@ class AndroidDeviceConfig:
     storage_gb: int = 16
     resolution: str = "1080x1920"
     dpi: int = 320
-    network: str = "bridge"
+    network: str = "cloudphone_cloudphone-network"
+    # 内部网络模式 - 不映射端口到宿主机，Agent和Android容器通过Docker内部网络通信
+    internal_network: bool = True
     # 代理配置
     proxy_enabled: bool = False
     proxy_url: str = ""
@@ -186,12 +188,19 @@ class AndroidContainerManager:
                 "VNC_PASSWORD": "",
             }
 
-            # 端口映射
-            port_mappings = {
-                "5555/tcp": ports[PortType.ADB],       # ADB
-                "6080/tcp": ports[PortType.VNC],       # noVNC/Web
-                "5900/tcp": ports[PortType.STREAM],    # VNC (使用 STREAM 范围)
-            }
+            # 端口映射 - 仅在非内部网络模式下映射到宿主机
+            port_mappings = None
+            if config.internal_network:
+                # 内部网络模式 - 不映射端口到宿主机
+                # ADB 连接将使用容器名:端口
+                logger.info(f"Using internal network mode for device {device_id}")
+            else:
+                # 传统模式 - 映射端口到宿主机
+                port_mappings = {
+                    "5555/tcp": ports[PortType.ADB],       # ADB
+                    "6080/tcp": ports[PortType.VNC],       # noVNC/Web
+                    "5900/tcp": ports[PortType.STREAM],    # VNC (使用 STREAM 范围)
+                }
 
             # 标签
             labels = {
@@ -225,6 +234,15 @@ class AndroidContainerManager:
                     privileged=True,  # Android 模拟器需要特权模式
                 )
 
+            # 确定 ADB 连接地址
+            # 内部网络模式使用容器名，传统模式使用 host.docker.internal
+            if config.internal_network:
+                adb_host = f"cloudphone-{device_id}"
+                adb_port = 5555  # 内部网络使用容器内部端口
+            else:
+                adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
+                adb_port = ports[PortType.ADB]  # 传统模式使用宿主机映射端口
+
             # 创建设备信息
             device_info = AndroidDeviceInfo(
                 id=device_id,
@@ -233,14 +251,14 @@ class AndroidContainerManager:
                 container_id=container_id,
                 image=config.image,
                 ports=ports,
-                adb_serial=f"127.0.0.1:{ports[PortType.ADB]}",
+                adb_serial=f"{adb_host}:{adb_port}",
                 created_at=datetime.now(),
                 config=config,
                 proxy_container_id=proxy_container_id,
             )
 
             self._devices[device_id] = device_info
-            logger.info(f"Android device created: {device_id}")
+            logger.info(f"Android device created: {device_id}, ports={ports}, stored in _devices")
 
             return device_info
 
@@ -396,6 +414,7 @@ class AndroidContainerManager:
         """
         await self.initialize()
 
+        logger.info(f"Looking for device {device_id} in cache, available devices: {list(self._devices.keys())}")
         device = self._devices.get(device_id)
         if not device:
             raise ValueError(f"Device not found: {device_id}")
@@ -410,9 +429,16 @@ class AndroidContainerManager:
             # 等待 ADB 就绪
             await asyncio.sleep(5)  # 等待容器启动
 
-            # 连接 ADB
-            host = "127.0.0.1"
-            port = device.ports[PortType.ADB]
+            # 连接 ADB - 根据网络模式使用不同的连接方式
+            # 内部网络模式: 使用容器名 (cloudphone-{device_id}:5555)
+            # 传统模式: 使用 host.docker.internal:{mapped_port}
+            if device.config.internal_network:
+                host = f"cloudphone-{device_id}"
+                port = 5555
+            else:
+                host = os.environ.get("ADB_HOST", "host.docker.internal")
+                port = device.ports.get(PortType.ADB, 5555)
+            logger.info(f"Device ports: {device.ports}, connecting to {host}:{port}")
 
             for attempt in range(10):
                 if await self.adb_client.connect(host, port):
@@ -453,9 +479,13 @@ class AndroidContainerManager:
         device.status = AndroidDeviceStatus.STOPPING
 
         try:
-            # 断开 ADB
-            host = "127.0.0.1"
-            port = device.ports[PortType.ADB]
+            # 断开 ADB - 根据网络模式使用不同的连接方式
+            if device.config.internal_network:
+                host = f"cloudphone-{device_id}"
+                port = 5555
+            else:
+                host = os.environ.get("ADB_HOST", "host.docker.internal")
+                port = device.ports.get(PortType.ADB, 5555)
             await self.adb_client.disconnect(host, port)
 
             # 停止容器
@@ -585,20 +615,65 @@ class AndroidContainerManager:
 
             if device_id not in self._devices:
                 # 重建设备信息
-                ports = await self.port_manager.get_device_ports(device_id)
+                try:
+                    ports = await self.port_manager.get_device_ports(device_id)
+                    logger.debug(f"[LIST_DEVICES] Device {device_id}: ports from manager = {ports} (type: {type(ports)})")
+                except Exception as e:
+                    logger.warning(f"[LIST_DEVICES] Failed to get ports for {device_id}: {e}")
+                    ports = {}
+
                 if not ports:
                     # 尝试从容器端口推断
                     ports = {}
-                    for port_spec, host_port in container.ports.items():
-                        if "5555" in port_spec:
-                            ports[PortType.ADB] = host_port
-                        elif "6080" in port_spec:
-                            ports[PortType.VNC] = host_port
+                    logger.debug(f"[LIST_DEVICES] Container ports for {device_id}: {container.ports} (type: {type(container.ports)})")
+                    if isinstance(container.ports, dict):
+                        for port_spec, host_port in container.ports.items():
+                            if "5555" in port_spec:
+                                ports[PortType.ADB] = host_port
+                            elif "6080" in port_spec:
+                                ports[PortType.VNC] = host_port
+
+                    else:
+                        logger.warning(f"[LIST_DEVICES] Container ports is not dict for {device_id}: {container.ports}")
+
+                # 安全获取 labels - 处理多种格式
+                raw_labels = container.labels
+                if isinstance(raw_labels, dict):
+                    labels = raw_labels
+                elif isinstance(raw_labels, str):
+                    # 解析逗号分隔的 key=value 格式
+                    labels = {}
+                    if raw_labels:
+                        for pair in raw_labels.split(","):
+                            if "=" in pair:
+                                key, value = pair.split("=", 1)
+                                labels[key.strip()] = value.strip()
+                else:
+                    labels = {}
+                    logger.warning(f"[LIST_DEVICES] Unknown labels type: {type(raw_labels)}, using empty dict")
 
                 config = AndroidDeviceConfig(
-                    name=container.labels.get(self.LABEL_DEVICE_NAME, container.name),
+                    name=labels.get(self.LABEL_DEVICE_NAME, container.name),
                     image=container.image,
                 )
+
+                # 判断是否为内部网络模式: 如果没有端口映射到宿主机，则使用内部网络
+                is_internal_network = not ports or not isinstance(ports, dict) or len(ports) == 0
+                config.internal_network = is_internal_network
+
+                # 安全地获取 ADB 端口和主机
+                if is_internal_network:
+                    # 内部网络模式: 使用容器名和默认端口
+                    adb_host = f"cloudphone-{device_id}"
+                    adb_port = 5555
+                else:
+                    # 传统模式: 使用 host.docker.internal 和映射端口
+                    try:
+                        adb_port = ports.get(PortType.ADB, 5555) if isinstance(ports, dict) else 5555
+                    except Exception as e:
+                        logger.warning(f"[LIST_DEVICES] Failed to get ADB port for {device_id}: {e}, using default 5555")
+                        adb_port = 5555
+                    adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
 
                 self._devices[device_id] = AndroidDeviceInfo(
                     id=device_id,
@@ -606,8 +681,8 @@ class AndroidContainerManager:
                     status=AndroidDeviceStatus.UNKNOWN,
                     container_id=container.id,
                     image=container.image,
-                    ports=ports,
-                    adb_serial=f"127.0.0.1:{ports.get(PortType.ADB, 5555)}",
+                    ports=ports if isinstance(ports, dict) else {},
+                    adb_serial=f"{adb_host}:{adb_port}",
                     created_at=container.created,
                     config=config,
                 )

@@ -1,23 +1,13 @@
 """
 Agent 配置管理
 Agent 作为边缘节点，只通过 NATS 进行外部通信
-不直接连接 MongoDB、Redis 或 API Gateway
+不暴露任何 HTTP 服务，纯后台进程
 """
 from functools import lru_cache
-from typing import Optional, Literal
+from typing import Optional, Dict, Any
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-class ServerConfig(BaseSettings):
-    """服务器配置"""
-
-    model_config = SettingsConfigDict(env_prefix="SERVER_")
-
-    host: str = Field(default="0.0.0.0", description="监听地址")
-    port: int = Field(default=8080, description="监听端口")
-    debug: bool = Field(default=False, description="调试模式")
 
 
 class NATSConfig(BaseSettings):
@@ -43,6 +33,8 @@ class AndroidConfig(BaseSettings):
     default_cpu: int = Field(default=2, description="默认 CPU 核心数")
     default_memory: int = Field(default=2048, description="默认内存 MB")
     default_storage: int = Field(default=8192, description="默认存储 MB")
+    network: str = Field(default="cloudphone_cloudphone-network", description="Docker 网络")
+    internal_network: bool = Field(default=True, description="使用内部网络模式 (不映射端口到宿主机)")
 
 
 class StreamConfig(BaseSettings):
@@ -95,7 +87,7 @@ class ProxyConfig(BaseSettings):
 
 
 class Settings(BaseSettings):
-    """全局配置 - Agent 只通过 NATS 通信，不直接连接数据库"""
+    """全局配置 - Agent 只通过 NATS 通信，无 HTTP 服务"""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -104,9 +96,9 @@ class Settings(BaseSettings):
 
     # Agent 标识
     agent_id: str = Field(default="agent-001", description="Agent ID")
-    agent_name: str = Field(default="Agent Node 1", description="Agent 名称")
+    agent_name: str = Field(default="", description="Agent 名称 (默认使用 agent_id)")
     agent_host: str = Field(default="", description="Agent 主机地址")
-    agent_labels: dict = Field(default_factory=dict, description="Agent 标签")
+    agent_labels: Dict[str, Any] = Field(default_factory=dict, description="Agent 标签")
 
     # 资源限制
     max_devices: int = Field(default=50, description="最大设备数")
@@ -117,7 +109,6 @@ class Settings(BaseSettings):
     version: str = Field(default="1.0.0", description="Agent 版本")
 
     # 子配置 - Agent 只通过 NATS 通信，存储使用预签名 URL
-    server: ServerConfig = Field(default_factory=ServerConfig)
     nats: NATSConfig = Field(default_factory=NATSConfig)
     android: AndroidConfig = Field(default_factory=AndroidConfig)
     stream: StreamConfig = Field(default_factory=StreamConfig)
