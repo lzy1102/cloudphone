@@ -768,6 +768,128 @@ class AndroidContainerManager:
 
         return await self.adb_client.shell(device.adb_serial, command, timeout)
 
+    # ========== 备份恢复 ==========
+
+    async def create_backup(
+        self,
+        device_id: str,
+        timeout: int = 600,
+    ) -> Optional[bytes]:
+        """
+        创建设备备份
+
+        对于 redroid 容器，使用数据分区备份方式
+        返回 tar.gz 格式的备份数据
+
+        Args:
+            device_id: 设备 ID
+            timeout: 超时时间 (秒)
+
+        Returns:
+            备份数据 (bytes) 或 None
+        """
+        device = await self.get_device(device_id)
+        if not device:
+            logger.error(f"Device not found: {device_id}")
+            return None
+
+        if device.status != AndroidDeviceStatus.RUNNING:
+            logger.error(f"Device not running: {device_id}, status: {device.status}")
+            return None
+
+        logger.info(f"Creating backup for device {device_id}")
+
+        try:
+            # 使用数据分区备份方式 (适用于 redroid 容器)
+            backup_data = await self.adb_client.backup_data_partition(
+                device.adb_serial,
+                timeout=timeout,
+            )
+
+            if backup_data:
+                logger.info(f"Backup created for device {device_id}, size: {len(backup_data)} bytes")
+            else:
+                logger.warning(f"Backup returned empty data for device {device_id}")
+
+            return backup_data
+
+        except Exception as e:
+            logger.error(f"Failed to create backup for device {device_id}: {e}")
+            return None
+
+    async def restore_backup(
+        self,
+        device_id: str,
+        backup_data: bytes,
+        timeout: int = 600,
+    ) -> bool:
+        """
+        恢复设备备份
+
+        对于 redroid 容器，使用数据分区恢复方式
+        接受 tar.gz 格式的备份数据
+
+        Args:
+            device_id: 设备 ID
+            backup_data: 备份数据 (tar.gz 格式)
+            timeout: 超时时间 (秒)
+
+        Returns:
+            是否成功
+        """
+        device = await self.get_device(device_id)
+        if not device:
+            logger.error(f"Device not found: {device_id}")
+            return False
+
+        if device.status != AndroidDeviceStatus.RUNNING:
+            logger.error(f"Device not running: {device_id}, status: {device.status}")
+            return False
+
+        if not backup_data:
+            logger.error(f"Empty backup data for device {device_id}")
+            return False
+
+        logger.info(f"Restoring backup for device {device_id}, size: {len(backup_data)} bytes")
+
+        try:
+            # 使用数据分区恢复方式 (适用于 redroid 容器)
+            success = await self.adb_client.restore_data_partition(
+                device.adb_serial,
+                backup_data,
+                timeout=timeout,
+            )
+
+            if success:
+                logger.info(f"Backup restored successfully for device {device_id}")
+
+                # 重启设备以应用更改
+                logger.info(f"Rebooting device {device_id} to apply restore...")
+                await self.adb_client.reboot(device.adb_serial)
+
+                # 等待设备重启
+                await asyncio.sleep(10)
+
+                # 重新连接 ADB
+                for attempt in range(30):
+                    if await self.adb_client.connect(
+                        device.adb_serial.split(":")[0],
+                        int(device.adb_serial.split(":")[1]) if ":" in device.adb_serial else 5555
+                    ):
+                        logger.info(f"Device {device_id} reconnected after restore")
+                        break
+                    await asyncio.sleep(2)
+                else:
+                    logger.warning(f"Device {device_id} did not reconnect after restore")
+            else:
+                logger.error(f"Failed to restore backup for device {device_id}")
+
+            return success
+
+        except Exception as e:
+            logger.error(f"Failed to restore backup for device {device_id}: {e}")
+            return False
+
 
 # 单例实例
 _android_manager: Optional[AndroidContainerManager] = None

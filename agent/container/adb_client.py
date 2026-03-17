@@ -585,6 +585,281 @@ class ADBClient:
             logger.error(f"Reboot error: {e}")
             return False
 
+    # ========== 备份恢复 ==========
+
+    async def backup(
+        self,
+        device_serial: str,
+        packages: Optional[List[str]] = None,
+        include_apk: bool = False,
+        include_shared: bool = False,
+        include_all: bool = True,
+        timeout: int = 300,
+    ) -> Optional[bytes]:
+        """
+        创建 Android 备份
+
+        注意: adb backup 需要用户在设备上确认，对于 redroid 容器可能不适用
+        对于 redroid，建议使用 backup_data_partition 方法
+
+        Args:
+            device_serial: 设备序列号
+            packages: 要备份的包名列表 (None 表示所有)
+            include_apk: 是否包含 APK
+            include_shared: 是否包含共享存储
+            include_all: 是否备份所有应用
+            timeout: 超时时间
+
+        Returns:
+            备份数据 (bytes) 或 None
+        """
+        try:
+            args = ["backup"]
+            if include_all:
+                args.append("-all")
+            if include_apk:
+                args.append("-apk")
+            if include_shared:
+                args.append("-shared")
+            if packages:
+                args.extend(packages)
+
+            # adb backup 输出到 stdout
+            cmd = [self.adb_path, "-s", device_serial] + args
+
+            logger.info(f"Starting ADB backup: {' '.join(args)}")
+
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                stdin=asyncio.subprocess.PIPE,
+            )
+
+            # 发送空输入以尝试自动确认 (某些设备可能需要)
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(input=b"\n"),
+                timeout=timeout
+            )
+
+            if process.returncode == 0 and stdout:
+                logger.info(f"Backup completed, size: {len(stdout)} bytes")
+                return stdout
+            else:
+                logger.warning(f"Backup failed or empty: {stderr.decode() if stderr else 'No output'}")
+                return None
+        except asyncio.TimeoutError:
+            logger.error("Backup timed out")
+            return None
+        except Exception as e:
+            logger.error(f"Backup error: {e}")
+            return None
+
+    async def backup_data_partition(
+        self,
+        device_serial: str,
+        timeout: int = 600,
+    ) -> Optional[bytes]:
+        """
+        备份 /data 分区 (适用于 root 设备或 redroid 容器)
+
+        通过 tar 命令打包 /data 目录，返回 gzip 压缩的数据
+
+        Args:
+            device_serial: 设备序列号
+            timeout: 超时时间
+
+        Returns:
+            备份数据 (bytes) 或 None
+        """
+        try:
+            # 使用 tar 打包 /data 目录并通过 stdout 输出
+            # 排除一些不必要的目录以减小备份大小
+            tar_cmd = (
+                "cd /data && "
+                "tar czf - "
+                "--exclude='*.log' "
+                "--exclude='*.tmp' "
+                "--exclude='dalvik-cache/*' "
+                "--exclude='cache/*' "
+                "--exclude='app_cache/*' "
+                "data/ system/users/ system/packages.xml 2>/dev/null"
+            )
+
+            cmd = [self.adb_path, "-s", device_serial, "exec-out", "sh", "-c", tar_cmd]
+
+            logger.info(f"Starting data partition backup for {device_serial}")
+
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(),
+                timeout=timeout
+            )
+
+            if process.returncode == 0 and stdout:
+                logger.info(f"Data backup completed, size: {len(stdout)} bytes")
+                return stdout
+            else:
+                err_msg = stderr.decode() if stderr else "Unknown error"
+                logger.warning(f"Data backup failed: {err_msg}")
+                # 尝试更简单的备份方式
+                return await self._backup_simple(device_serial, timeout)
+        except asyncio.TimeoutError:
+            logger.error("Data backup timed out")
+            return None
+        except Exception as e:
+            logger.error(f"Data backup error: {e}")
+            return None
+
+    async def _backup_simple(
+        self,
+        device_serial: str,
+        timeout: int = 600,
+    ) -> Optional[bytes]:
+        """
+        简单备份方式 - 备份关键数据
+
+        Args:
+            device_serial: 设备序列号
+            timeout: 超时时间
+
+        Returns:
+            备份数据 (bytes) 或 None
+        """
+        try:
+            # 备份应用数据目录
+            tar_cmd = "tar czf - /data/data 2>/dev/null"
+
+            cmd = [self.adb_path, "-s", device_serial, "exec-out", "sh", "-c", tar_cmd]
+
+            logger.info(f"Starting simple backup for {device_serial}")
+
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+
+            stdout, _ = await asyncio.wait_for(
+                process.communicate(),
+                timeout=timeout
+            )
+
+            if stdout:
+                logger.info(f"Simple backup completed, size: {len(stdout)} bytes")
+                return stdout
+            return None
+        except Exception as e:
+            logger.error(f"Simple backup error: {e}")
+            return None
+
+    async def restore(
+        self,
+        device_serial: str,
+        backup_data: bytes,
+        timeout: int = 300,
+    ) -> bool:
+        """
+        恢复 Android 备份 (标准 adb restore)
+
+        Args:
+            device_serial: 设备序列号
+            backup_data: 备份数据
+            timeout: 超时时间
+
+        Returns:
+            是否成功
+        """
+        try:
+            # adb restore 从 stdin 读取备份数据
+            cmd = [self.adb_path, "-s", device_serial, "restore"]
+
+            logger.info(f"Starting ADB restore for {device_serial}")
+
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                stdin=asyncio.subprocess.PIPE,
+            )
+
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(input=backup_data),
+                timeout=timeout
+            )
+
+            if process.returncode == 0:
+                logger.info(f"Restore completed for {device_serial}")
+                return True
+            else:
+                logger.error(f"Restore failed: {stderr.decode() if stderr else 'Unknown error'}")
+                return False
+        except asyncio.TimeoutError:
+            logger.error("Restore timed out")
+            return False
+        except Exception as e:
+            logger.error(f"Restore error: {e}")
+            return False
+
+    async def restore_data_partition(
+        self,
+        device_serial: str,
+        backup_data: bytes,
+        timeout: int = 600,
+    ) -> bool:
+        """
+        恢复 /data 分区数据 (适用于 root 设备或 redroid 容器)
+
+        Args:
+            device_serial: 设备序列号
+            backup_data: 备份数据 (tar.gz 格式)
+            timeout: 超时时间
+
+        Returns:
+            是否成功
+        """
+        try:
+            # 使用 tar 解压数据到 /data
+            tar_cmd = "cd / && tar xzf - 2>/dev/null"
+
+            cmd = [self.adb_path, "-s", device_serial, "exec-out", "sh", "-c", tar_cmd]
+
+            # 注意: 这里需要用 exec-in 或 shell 来写入数据
+            # 实际上应该用 shell 命令配合 stdin
+            shell_cmd = [self.adb_path, "-s", device_serial, "shell", "cd / && tar xzf -"]
+
+            logger.info(f"Starting data partition restore for {device_serial}")
+
+            process = await asyncio.create_subprocess_exec(
+                *shell_cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                stdin=asyncio.subprocess.PIPE,
+            )
+
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(input=backup_data),
+                timeout=timeout
+            )
+
+            if process.returncode == 0:
+                logger.info(f"Data restore completed for {device_serial}")
+                return True
+            else:
+                logger.error(f"Data restore failed: {stderr.decode() if stderr else 'Unknown error'}")
+                return False
+        except asyncio.TimeoutError:
+            logger.error("Data restore timed out")
+            return False
+        except Exception as e:
+            logger.error(f"Data restore error: {e}")
+            return False
+
 
 # 单例实例
 _adb_client: Optional[ADBClient] = None
