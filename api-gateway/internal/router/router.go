@@ -140,6 +140,7 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				backups.POST("", handlers.Backup.Create)
 				backups.GET("/:id/download", handlers.Backup.Download)
 				backups.POST("/:id/verify", handlers.Backup.Verify)
+				backups.DELETE("/:id", handlers.Backup.Delete)
 			}
 
 			// 设备备份接口
@@ -164,6 +165,8 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				billing.GET("/transactions", handlers.Billing.GetTransactions)
 				billing.GET("/usage", handlers.Billing.GetUsage)
 				billing.GET("/sessions", handlers.Billing.GetSessions)
+				billing.GET("/quota/prices", handlers.Billing.GetQuotaPrices)
+				billing.POST("/quota/purchase", handlers.Billing.PurchaseQuota)
 			}
 
 			// ==================== 自动化接口 ====================

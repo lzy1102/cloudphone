@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
@@ -249,4 +250,105 @@ type ResellerBalance struct {
 	SubUsersCount   int   `json:"sub_users_count"`
 	SubUsersBalance int64 `json:"sub_users_balance"`
 	TotalGifted     int64 `json:"total_gifted"`
+}
+
+// QuotaPurchaseRequest 配额购买请求
+type QuotaPurchaseRequest struct {
+	Type     string `json:"type" binding:"required"`     // "storage", "backups", "devices"
+	Quantity int    `json:"quantity" binding:"required"` // 购买数量
+}
+
+// QuotaPurchaseResponse 配额购买响应
+type QuotaPurchaseResponse struct {
+	QuotaType   string `json:"quota_type"`
+	Added       int    `json:"added"`
+	NewLimit    int    `json:"new_limit"`
+	CostMinutes int    `json:"cost_minutes"`
+}
+
+// 配额价格表（分钟）
+var quotaPrices = map[string]int{
+	"storage_10":  100,  // 10GB = 100分钟
+	"storage_50":  400,  // 50GB = 400分钟
+	"storage_100": 700,  // 100GB = 700分钟
+	"backups_5":   50,   // 5个备份位 = 50分钟
+	"backups_10":  90,   // 10个备份位 = 90分钟
+	"backups_50":  400,  // 50个备份位 = 400分钟
+	"devices_5":   200,  // 5个设备位 = 200分钟
+	"devices_10":  350,  // 10个设备位 = 350分钟
+}
+
+// PurchaseQuota 购买配额
+func (s *BillingService) PurchaseQuota(ctx context.Context, userID primitive.ObjectID, req *QuotaPurchaseRequest) (*QuotaPurchaseResponse, error) {
+	// 构建价格键
+	priceKey := fmt.Sprintf("%s_%d", req.Type, req.Quantity)
+	costMinutes, ok := quotaPrices[priceKey]
+	if !ok {
+		return nil, apperrors.ErrBadRequest.WithMessage("无效的配额类型或数量")
+	}
+
+	// 获取用户
+	user, err := s.userRepo.FindByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	// 检查余额
+	if user.Balance.Minutes < costMinutes {
+		return nil, apperrors.ErrInsufficientBalance
+	}
+
+	// 扣除余额
+	if err := s.userRepo.UpdateBalance(ctx, userID, -int64(costMinutes)); err != nil {
+		return nil, err
+	}
+
+	// 增加配额
+	if err := s.userRepo.IncrementQuota(ctx, userID, req.Type, req.Quantity); err != nil {
+		// 回滚余额
+		_ = s.userRepo.UpdateBalance(ctx, userID, int64(costMinutes))
+		return nil, err
+	}
+
+	// 创建交易记录
+	transaction := &model.Transaction{
+		UserID:      userID,
+		Type:        model.TransactionTypeExpense,
+		Amount:      int64(costMinutes),
+		Balance:     int64(user.Balance.Minutes) - int64(costMinutes),
+		Description: fmt.Sprintf("购买%s配额+%d", req.Type, req.Quantity),
+		RelatedType: model.RelatedTypeAdjustment,
+	}
+	_ = s.transactionRepo.Create(ctx, transaction)
+
+	// 获取新配额
+	user, _ = s.userRepo.FindByID(ctx, userID)
+	var newLimit int
+	if user.Quota != nil {
+		newLimit = getQuotaByType(user.Quota, req.Type)
+	}
+
+	return &QuotaPurchaseResponse{
+		QuotaType:   req.Type,
+		Added:       req.Quantity,
+		NewLimit:    newLimit,
+		CostMinutes: costMinutes,
+	}, nil
+}
+
+// getQuotaByType 根据类型获取配额值
+func getQuotaByType(quota *model.UserQuota, quotaType string) int {
+	if quota == nil {
+		return 0
+	}
+	switch quotaType {
+	case "storage":
+		return quota.MaxStorageGB
+	case "backups":
+		return quota.MaxBackups
+	case "devices":
+		return quota.MaxDevices
+	default:
+		return 0
+	}
 }

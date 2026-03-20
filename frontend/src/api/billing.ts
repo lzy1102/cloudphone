@@ -58,6 +58,25 @@ export interface ResellerBalance {
   total_gifted: number
 }
 
+export interface QuotaPrice {
+  type: string
+  quantity: number
+  cost_minutes: number
+  description: string
+}
+
+export interface QuotaPurchaseRequest {
+  type: string      // "storage", "backups", "devices"
+  quantity: number  // 购买数量
+}
+
+export interface QuotaPurchaseResponse {
+  quota_type: string
+  added: number
+  new_limit: number
+  cost_minutes: number
+}
+
 // API 方法
 export const billingApi = {
   // 获取余额
@@ -101,6 +120,16 @@ export const billingApi = {
   // 充值
   recharge(data: { amount: number; method: string }): Promise<ApiResponse<{ pay_url: string }>> {
     return request.post('/billing/recharge', data)
+  },
+
+  // 获取配额价格表
+  getQuotaPrices(): Promise<ApiResponse<QuotaPrice[]>> {
+    return request.get('/billing/quota/prices')
+  },
+
+  // 购买配额
+  purchaseQuota(data: QuotaPurchaseRequest): Promise<ApiResponse<QuotaPurchaseResponse>> {
+    return request.post('/billing/quota/purchase', data)
   },
 }
 

@@ -275,3 +275,37 @@ func (h *BillingHandler) GetAdminTransactions(c *gin.Context) {
 
 	response.SuccessWithPage(c, transactions, total, int(req.Page), int(req.PageSize))
 }
+
+// PurchaseQuota 购买配额
+func (h *BillingHandler) PurchaseQuota(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+
+	var req service.QuotaPurchaseRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	result, err := h.billingService.PurchaseQuota(c.Request.Context(), userID, &req)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, result)
+}
+
+// GetQuotaPrices 获取配额价格表
+func (h *BillingHandler) GetQuotaPrices(c *gin.Context) {
+	prices := []map[string]interface{}{
+		{"type": "storage", "quantity": 10, "cost_minutes": 100, "description": "10GB 存储空间"},
+		{"type": "storage", "quantity": 50, "cost_minutes": 400, "description": "50GB 存储空间"},
+		{"type": "storage", "quantity": 100, "cost_minutes": 700, "description": "100GB 存储空间"},
+		{"type": "backups", "quantity": 5, "cost_minutes": 50, "description": "5个备份位"},
+		{"type": "backups", "quantity": 10, "cost_minutes": 90, "description": "10个备份位"},
+		{"type": "backups", "quantity": 50, "cost_minutes": 400, "description": "50个备份位"},
+		{"type": "devices", "quantity": 5, "cost_minutes": 200, "description": "5个设备位"},
+		{"type": "devices", "quantity": 10, "cost_minutes": 350, "description": "10个设备位"},
+	}
+	response.Success(c, prices)
+}

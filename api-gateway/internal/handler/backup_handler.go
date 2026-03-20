@@ -159,3 +159,23 @@ func (h *BackupHandler) List(c *gin.Context) {
 
 	response.SuccessWithPage(c, backups, total, int(req.Page), int(req.PageSize))
 }
+
+// Delete 删除备份
+func (h *BackupHandler) Delete(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	backupID := c.Param("id")
+
+	if backupID == "" {
+		response.BadRequest(c, "备份 ID 不能为空")
+		return
+	}
+
+	if err := h.backupService.DeleteBackup(c.Request.Context(), backupID, userID); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{
+		"message": "备份已删除",
+	})
+}

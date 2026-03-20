@@ -3,6 +3,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
@@ -421,4 +422,51 @@ func (r *UserRepository) UpdateNotificationSettings(ctx context.Context, id prim
 // Collection 返回 MongoDB 集合（用于种子数据初始化）
 func (r *UserRepository) Collection() *mongo.Collection {
 	return r.collection
+}
+
+// IncrementStorageUsage 增加存储使用量
+func (r *UserRepository) IncrementStorageUsage(ctx context.Context, userID primitive.ObjectID, sizeGB float64) error {
+	filter := bson.M{"_id": userID}
+	update := bson.M{
+		"$inc": bson.M{"usage.backup_storage_gb": sizeGB},
+		"$set": bson.M{"updated_at": time.Now()},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// DecrementStorageUsage 减少存储使用量
+func (r *UserRepository) DecrementStorageUsage(ctx context.Context, userID primitive.ObjectID, sizeGB float64) error {
+	filter := bson.M{"_id": userID}
+	update := bson.M{
+		"$inc": bson.M{"usage.backup_storage_gb": -sizeGB},
+		"$set": bson.M{"updated_at": time.Now()},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
+}
+
+// IncrementQuota 增加用户配额
+func (r *UserRepository) IncrementQuota(ctx context.Context, userID primitive.ObjectID, quotaType string, quantity int) error {
+	fieldMap := map[string]string{
+		"storage": "quota.max_backup_storage_gb",
+		"backups": "quota.max_backups",
+		"devices": "quota.max_devices",
+	}
+
+	field, ok := fieldMap[quotaType]
+	if !ok {
+		return fmt.Errorf("invalid quota type: %s", quotaType)
+	}
+
+	filter := bson.M{"_id": userID}
+	update := bson.M{
+		"$inc":  bson.M{field: quantity},
+		"$set":  bson.M{"updated_at": time.Now()},
+	}
+
+	_, err := r.collection.UpdateOne(ctx, filter, update)
+	return err
 }

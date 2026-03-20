@@ -170,6 +170,15 @@ func (r *BackupRepository) CountByUserID(ctx context.Context, userID primitive.O
 	return r.collection.CountDocuments(ctx, bson.M{"user_id": userID})
 }
 
+// CountActiveByUserID 统计用户的有效备份数量（排除已删除的）
+func (r *BackupRepository) CountActiveByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error) {
+	filter := bson.M{
+		"user_id": userID,
+		"status":  bson.M{"$ne": "deleted"},
+	}
+	return r.collection.CountDocuments(ctx, filter)
+}
+
 // CountByDeviceID 统计设备备份数量
 func (r *BackupRepository) CountByDeviceID(ctx context.Context, deviceID primitive.ObjectID) (int64, error) {
 	return r.collection.CountDocuments(ctx, bson.M{"device_id": deviceID})

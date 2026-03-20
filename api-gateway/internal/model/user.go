@@ -68,7 +68,7 @@ type UserUsage struct {
 	Devices        int       `bson:"devices" json:"devices"`
 	RunningDevices int       `bson:"running_devices" json:"running_devices"`
 	Backups        int       `bson:"backups" json:"backups"`
-	StorageGB      int       `bson:"backup_storage_gb" json:"backup_storage_gb"`
+	StorageGB      float64   `bson:"backup_storage_gb" json:"backup_storage_gb"`
 	DailyBackups   int       `bson:"daily_backups" json:"daily_backups"`
 	Proxies        int       `bson:"proxies" json:"proxies"`
 	Scripts        int       `bson:"scripts" json:"scripts"`

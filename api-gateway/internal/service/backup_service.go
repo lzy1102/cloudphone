@@ -4,6 +4,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
@@ -29,6 +30,9 @@ type BackupRepository interface {
 	UpdateStatusAndInfo(ctx context.Context, backupID string, status string, size int64, checksum string) error
 	FindByDeviceID(ctx context.Context, deviceID primitive.ObjectID) ([]*model.Backup, error)
 	List(ctx context.Context, filter primitive.M, page, pageSize int64) ([]*model.Backup, int64, error)
+	GetTotalSizeByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error)
+	CountActiveByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error)
+	Delete(ctx context.Context, id primitive.ObjectID) error
 }
 
 // DeviceRepository 设备仓储接口
@@ -36,6 +40,13 @@ type DeviceRepository interface {
 	FindByIDAndUserID(ctx context.Context, id, userID primitive.ObjectID) (*model.Device, error)
 	Update(ctx context.Context, device *model.Device) error
 	Create(ctx context.Context, device *model.Device) error
+}
+
+// UserRepository 用户仓储接口（用于配额检查）
+type UserRepository interface {
+	FindByID(ctx context.Context, id primitive.ObjectID) (*model.User, error)
+	IncrementStorageUsage(ctx context.Context, userID primitive.ObjectID, sizeGB float64) error
+	DecrementStorageUsage(ctx context.Context, userID primitive.ObjectID, sizeGB float64) error
 }
 
 // RecycleRepository 回收站仓储接口
@@ -64,6 +75,7 @@ type AgentClient interface {
 type BackupService struct {
 	backupRepo  BackupRepository
 	deviceRepo  DeviceRepository
+	userRepo    UserRepository
 	recycleRepo RecycleRepository
 	mq          MessageQueue
 	storage     storage.Storage
@@ -75,6 +87,7 @@ type BackupService struct {
 func NewBackupService(
 	backupRepo BackupRepository,
 	deviceRepo DeviceRepository,
+	userRepo UserRepository,
 	recycleRepo RecycleRepository,
 	mqClient MessageQueue,
 	minioStorage storage.Storage,
@@ -82,6 +95,7 @@ func NewBackupService(
 	return &BackupService{
 		backupRepo:  backupRepo,
 		deviceRepo:  deviceRepo,
+		userRepo:    userRepo,
 		recycleRepo: recycleRepo,
 		mq:          mqClient,
 		storage:     minioStorage,
@@ -97,11 +111,17 @@ func NewBackupServiceSimple(
 	return &BackupService{
 		backupRepo:  backupRepo,
 		deviceRepo:  deviceRepo,
+		userRepo:    nil,
 		recycleRepo: nil,
 		mq:          nil,
 		storage:     nil,
 		config:      &model.DefaultBackupConfig,
 	}
+}
+
+// SetUserRepository 设置用户仓储
+func (s *BackupService) SetUserRepository(userRepo UserRepository) {
+	s.userRepo = userRepo
 }
 
 // SetBucketName 设置存储桶名称
@@ -161,6 +181,33 @@ func (s *BackupService) CreateBackup(ctx context.Context, userID primitive.Objec
 	existingBackup, _ := s.backupRepo.FindLatestByDeviceID(ctx, req.DeviceID)
 	if existingBackup != nil && existingBackup.Status == model.BackupStatusCreating {
 		return nil, apperrors.ErrBackupInProgress
+	}
+
+	// 3. 【配额检查】检查存储配额和备份数量限制
+	if s.userRepo != nil {
+		user, err := s.userRepo.FindByID(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+
+		// 检查备份数量限制
+		backupCount, err := s.backupRepo.CountActiveByUserID(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if backupCount >= int64(user.Quota.MaxBackups) {
+			return nil, apperrors.ErrBackupLimitReached
+		}
+
+		// 检查存储空间配额
+		usedBytes, err := s.backupRepo.GetTotalSizeByUserID(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		usedGB := usedBytes / (1024 * 1024 * 1024)
+		if usedGB >= int64(user.Quota.MaxStorageGB) {
+			return nil, apperrors.ErrStorageFull.WithMessage("存储空间不足，请删除旧备份或购买更多空间")
+		}
 	}
 
 	// 3. 构建存储路径
@@ -394,12 +441,27 @@ func (s *BackupService) VerifyBackup(ctx context.Context, userID, backupID primi
 
 // HandleBackupCompleted 处理备份完成事件
 func (s *BackupService) HandleBackupCompleted(ctx context.Context, backupID string, size int64, checksum string) error {
-	_, err := s.backupRepo.FindByBackupID(ctx, backupID)
+	backup, err := s.backupRepo.FindByBackupID(ctx, backupID)
 	if err != nil {
 		return err
 	}
 
-	return s.backupRepo.UpdateStatusAndInfo(ctx, backupID, model.BackupStatusCompleted, size, checksum)
+	// 更新备份状态
+	err = s.backupRepo.UpdateStatusAndInfo(ctx, backupID, model.BackupStatusCompleted, size, checksum)
+	if err != nil {
+		return err
+	}
+
+	// 更新用户存储使用量
+	if s.userRepo != nil && size > 0 {
+		sizeGB := float64(size) / (1024 * 1024 * 1024)
+		err = s.userRepo.IncrementStorageUsage(ctx, backup.UserID, sizeGB)
+		if err != nil {
+			log.Printf("WARN: failed to update storage usage for user %s: %v", backup.UserID.Hex(), err)
+		}
+	}
+
+	return nil
 }
 
 // HandleBackupFailed 处理备份失败事件
@@ -407,15 +469,69 @@ func (s *BackupService) HandleBackupFailed(ctx context.Context, backupID string,
 	return s.backupRepo.UpdateStatusAndInfo(ctx, backupID, model.BackupStatusFailed, 0, "")
 }
 
+// DeleteBackup 删除单个备份（释放存储配额）
+func (s *BackupService) DeleteBackup(ctx context.Context, backupID string, userID primitive.ObjectID) error {
+	backup, err := s.backupRepo.FindByBackupID(ctx, backupID)
+	if err != nil {
+		return apperrors.ErrBackupNotFound
+	}
+
+	// 验证所有权
+	if backup.UserID != userID {
+		return apperrors.ErrForbidden
+	}
+
+	// 删除存储文件
+	if s.storage != nil && backup.StoragePath != "" {
+		if err := s.storage.DeleteObject(ctx, s.config.BackupBucketName, backup.StoragePath); err != nil {
+			log.Printf("WARN: failed to delete backup file %s: %v", backup.StoragePath, err)
+		}
+	}
+
+	// 释放存储空间配额
+	if s.userRepo != nil && backup.Size > 0 {
+		sizeGB := float64(backup.Size) / (1024 * 1024 * 1024)
+		if err := s.userRepo.DecrementStorageUsage(ctx, userID, sizeGB); err != nil {
+			log.Printf("WARN: failed to release storage quota for user %s: %v", userID.Hex(), err)
+		}
+	}
+
+	// 删除备份记录
+	return s.backupRepo.Delete(ctx, backup.ID)
+}
+
 // DeleteBackupsByDevice 删除设备的所有备份
 func (s *BackupService) DeleteBackupsByDevice(ctx context.Context, userID, deviceID primitive.ObjectID) error {
+	// 获取设备的所有备份以释放配额
+	backups, err := s.backupRepo.FindByDeviceID(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+
 	basePath := fmt.Sprintf("%s/%s", userID.Hex(), deviceID.Hex())
 
 	// 删除 MinIO 中的所有备份文件
-	objects, err := s.storage.ListObjects(ctx, s.config.BackupBucketName, basePath)
-	if err == nil {
-		for _, obj := range objects {
-			s.storage.DeleteObject(ctx, s.config.BackupBucketName, obj.Key)
+	if s.storage != nil {
+		objects, err := s.storage.ListObjects(ctx, s.config.BackupBucketName, basePath)
+		if err == nil {
+			for _, obj := range objects {
+				s.storage.DeleteObject(ctx, s.config.BackupBucketName, obj.Key)
+			}
+		}
+	}
+
+	// 释放存储配额
+	if s.userRepo != nil {
+		var totalSizeGB float64
+		for _, backup := range backups {
+			if backup.Size > 0 {
+				totalSizeGB += float64(backup.Size) / (1024 * 1024 * 1024)
+			}
+		}
+		if totalSizeGB > 0 {
+			if err := s.userRepo.DecrementStorageUsage(ctx, userID, totalSizeGB); err != nil {
+				log.Printf("WARN: failed to release storage quota for user %s: %v", userID.Hex(), err)
+			}
 		}
 	}
 

@@ -1,5 +1,30 @@
 <template>
   <div class="backup-page">
+    <!-- 存储配额卡片 -->
+    <el-card class="storage-quota-card" shadow="hover">
+      <div class="quota-header">
+        <span class="title">存储空间</span>
+        <el-button
+          v-if="storagePercentage > 80"
+          type="primary"
+          size="small"
+          @click="showPurchaseDialog"
+        >
+          购买空间
+        </el-button>
+      </div>
+      <el-progress
+        :percentage="storagePercentage"
+        :status="storageStatus"
+        :stroke-width="12"
+        class="storage-progress"
+      />
+      <div class="quota-info">
+        <span>已使用 {{ formatSize(usedBytes) }} / {{ quota?.max_backup_storage_gb || 0 }} GB</span>
+        <span class="backup-count">备份数量: {{ usage?.backups || 0 }} / {{ quota?.max_backups || 0 }}</span>
+      </div>
+    </el-card>
+
     <el-row :gutter="20">
       <!-- 左侧：备份列表 -->
       <el-col :span="16">
@@ -157,6 +182,31 @@
         <el-button type="primary" @click="confirmRestore" :loading="restoring">确认恢复</el-button>
       </template>
     </el-dialog>
+
+    <!-- 购买配额对话框 -->
+    <el-dialog v-model="purchaseDialogVisible" title="购买存储空间" width="500px">
+      <div class="purchase-options">
+        <div
+          v-for="price in quotaPrices.filter(p => p.type === 'storage')"
+          :key="`${price.type}-${price.quantity}`"
+          class="purchase-option"
+          :class="{ active: purchaseForm.quantity === price.quantity }"
+          @click="purchaseForm.quantity = price.quantity"
+        >
+          <div class="option-name">{{ price.description }}</div>
+          <div class="option-price">{{ price.cost_minutes }} 分钟</div>
+        </div>
+      </div>
+      <el-alert type="info" :closable="false" show-icon class="purchase-alert">
+        <template #title>
+          购买的空间将立即生效，费用将从您的账户余额中扣除
+        </template>
+      </el-alert>
+      <template #footer>
+        <el-button @click="purchaseDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmPurchase" :loading="purchasing">确认购买</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -165,6 +215,40 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Plus, RefreshRight, Download } from '@element-plus/icons-vue'
 import { backupApi, recycleApi, type DeviceBackupInfo, type RecycleItem, type RecycleStats } from '@/api/backup'
+import { authApi, type UserQuota, type UserUsage } from '@/api/auth'
+import { billingApi, type QuotaPrice } from '@/api/billing'
+
+// 用户配额和使用量
+const quota = ref<UserQuota | null>(null)
+const usage = ref<UserUsage | null>(null)
+
+// 计算已使用字节数
+const usedBytes = computed(() => {
+  return (usage.value?.backup_storage_gb || 0) * 1024 * 1024 * 1024
+})
+
+// 计算存储百分比
+const storagePercentage = computed(() => {
+  if (!quota.value || quota.value.max_backup_storage_gb === 0) return 0
+  const usedGB = usage.value?.backup_storage_gb || 0
+  return Math.min(100, Math.round((usedGB / quota.value.max_backup_storage_gb) * 100))
+})
+
+// 存储状态
+const storageStatus = computed(() => {
+  if (storagePercentage.value >= 90) return 'exception'
+  if (storagePercentage.value >= 80) return 'warning'
+  return 'success'
+})
+
+// 配额价格表
+const quotaPrices = ref<QuotaPrice[]>([])
+const purchaseDialogVisible = ref(false)
+const purchasing = ref(false)
+const purchaseForm = reactive({
+  type: 'storage',
+  quantity: 10,
+})
 
 // 备份列表
 const backups = ref<DeviceBackupInfo[]>([])
@@ -233,6 +317,46 @@ async function fetchRecycleBin() {
     recycleStats.value = statsRes.data
   } catch (error) {
     console.error('获取回收站失败', error)
+  }
+}
+
+// 获取用户配额和使用量
+async function fetchUserQuota() {
+  try {
+    const res = await authApi.getCurrentUser()
+    quota.value = res.data.quota || null
+    usage.value = res.data.usage || null
+  } catch (error) {
+    console.error('获取配额信息失败', error)
+  }
+}
+
+// 显示购买对话框
+async function showPurchaseDialog() {
+  try {
+    const res = await billingApi.getQuotaPrices()
+    quotaPrices.value = res.data || []
+    purchaseDialogVisible.value = true
+  } catch (error) {
+    ElMessage.error('获取价格表失败')
+  }
+}
+
+// 购买配额
+async function confirmPurchase() {
+  purchasing.value = true
+  try {
+    await billingApi.purchaseQuota({
+      type: purchaseForm.type,
+      quantity: purchaseForm.quantity,
+    })
+    ElMessage.success('购买成功')
+    purchaseDialogVisible.value = false
+    fetchUserQuota()
+  } catch (error: any) {
+    ElMessage.error(error.response?.data?.message || '购买失败')
+  } finally {
+    purchasing.value = false
   }
 }
 
@@ -405,12 +529,44 @@ function getRemainingDays(expiresAt: string) {
 onMounted(() => {
   fetchBackups()
   fetchRecycleBin()
+  fetchUserQuota()
 })
 </script>
 
 <style scoped>
 .backup-page {
   padding: 20px;
+}
+
+.storage-quota-card {
+  margin-bottom: 20px;
+}
+
+.quota-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.quota-header .title {
+  font-weight: 500;
+  font-size: 16px;
+}
+
+.storage-progress {
+  margin-bottom: 8px;
+}
+
+.quota-info {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.backup-count {
+  color: var(--el-text-color-regular);
 }
 
 .card-header {
@@ -490,5 +646,46 @@ onMounted(() => {
   border-top: 1px solid var(--el-border-color-lighter);
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+.purchase-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.purchase-option {
+  padding: 16px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 8px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.purchase-option:hover {
+  border-color: var(--el-color-primary);
+}
+
+.purchase-option.active {
+  border-color: var(--el-color-primary);
+  background-color: var(--el-color-primary-light-9);
+}
+
+.option-name {
+  font-size: 14px;
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+
+.option-price {
+  font-size: 16px;
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+
+.purchase-alert {
+  margin-top: 12px;
 }
 </style>
