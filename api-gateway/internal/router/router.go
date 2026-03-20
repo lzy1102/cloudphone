@@ -94,6 +94,9 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				devices.POST("/batch/move", handlers.Device.BatchMoveToGroup)
 				devices.POST("/batch/tags", handlers.Device.BatchAddTags)
 
+				// 批量流会话 (多屏预览)
+				devices.POST("/stream-sessions/batch", handlers.Device.BatchStreamSessions)
+
 				// 设备监控
 				devices.GET("/:id/metrics", handlers.Device.GetMetrics)
 				devices.GET("/:id/screenshot", handlers.Device.GetScreenshot)
@@ -282,6 +285,19 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 			admin.POST("/users/:id/balance", handlers.Billing.AdminAddBalance)
 			admin.GET("/billing/overview", handlers.Billing.GetBillingOverview)
 			admin.GET("/billing/transactions", handlers.Billing.GetAdminTransactions)
+
+			// ==================== Agent 管理接口 ====================
+			agents := admin.Group("/agents")
+			{
+				agents.GET("", handlers.Agent.ListAgents)
+				agents.GET("/stats", handlers.Agent.GetAgentStats)
+				agents.GET("/:agent_id", handlers.Agent.GetAgent)
+			}
+
+			// 调度器管理
+			admin.GET("/scheduler/strategy", handlers.Agent.GetSchedulerStrategy)
+			admin.PUT("/scheduler/strategy", handlers.Agent.SetSchedulerStrategy)
+			admin.GET("/scheduler/stats", handlers.Agent.GetSchedulerStats)
 		}
 
 		// 超级管理员接口
@@ -290,14 +306,6 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 		superAdmin.Use(middleware.RequireRoles("super_admin"))
 		{
 			superAdmin.GET("/overview", handlers.User.GetSystemOverview)
-		}
-
-		// ==================== Agent 管理接口 ====================
-		agents := admin.Group("/agents")
-		{
-			agents.GET("", handlers.Agent.ListAgents)
-			agents.GET("/stats", handlers.Agent.GetAgentStats)
-			agents.GET("/:agent_id", handlers.Agent.GetAgent)
 		}
 	}
 

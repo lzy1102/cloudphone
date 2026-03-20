@@ -44,6 +44,12 @@ export const asyncRoutes: RouteRecordRaw[] = [
         meta: { title: '设备管理', icon: 'Monitor' },
       },
       {
+        path: 'devices/multi-view',
+        name: 'DeviceMultiView',
+        component: () => import('@/views/device/multi-view.vue'),
+        meta: { title: '多设备视图', icon: 'Monitor' },
+      },
+      {
         path: 'devices/:id',
         name: 'DeviceDetail',
         component: () => import('@/views/device/detail.vue'),

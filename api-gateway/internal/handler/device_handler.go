@@ -454,6 +454,93 @@ func (h *DeviceHandler) GetStreamSession(c *gin.Context) {
 	})
 }
 
+// BatchStreamSessionsRequest 批量获取流会话请求
+type BatchStreamSessionsRequest struct {
+	DeviceIDs []string `json:"device_ids" binding:"required,max=9"`
+}
+
+// BatchStreamSessionsResponse 批量获取流会话响应
+type BatchStreamSessionsResponse struct {
+	Sessions map[string]interface{} `json:"sessions"`
+	Errors   map[string]string      `json:"errors,omitempty"`
+}
+
+// BatchStreamSessions 批量获取流会话 token
+// 用于多设备同时预览场景
+func (h *DeviceHandler) BatchStreamSessions(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+
+	var req BatchStreamSessionsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	// 限制最大设备数量
+	if len(req.DeviceIDs) > 9 {
+		response.BadRequest(c, "最多支持 9 个设备同时预览")
+		return
+	}
+
+	sessions := make(map[string]interface{})
+	errors := make(map[string]string)
+
+	for _, deviceIDStr := range req.DeviceIDs {
+		id, err := primitive.ObjectIDFromHex(deviceIDStr)
+		if err != nil {
+			errors[deviceIDStr] = "无效的设备 ID"
+			continue
+		}
+
+		// 获取设备信息
+		device, err := h.deviceService.GetDevice(c.Request.Context(), id, userID)
+		if err != nil {
+			errors[deviceIDStr] = "设备不存在或无权访问"
+			continue
+		}
+
+		// 检查设备状态
+		if device.Status != "running" {
+			errors[deviceIDStr] = "设备未运行"
+			continue
+		}
+
+		// 获取 Agent ID
+		agentID := device.AgentID
+		if agentID == "" {
+			errors[deviceIDStr] = "设备未分配 Agent"
+			continue
+		}
+
+		// 生成流会话 token
+		tokens, err := h.streamClient.GenerateSessionTokens(
+			c.Request.Context(),
+			device.DeviceID,
+			userID.Hex(),
+			agentID,
+			5*time.Minute,
+		)
+		if err != nil {
+			errors[deviceIDStr] = err.Error()
+			continue
+		}
+
+		sessions[deviceIDStr] = gin.H{
+			"session_id":  tokens.SessionID,
+			"user_token":  tokens.UserToken,
+			"user_ws_url": tokens.UserWSURL,
+			"expires_at":  tokens.ExpiresAt,
+			"device_id":   device.DeviceID,
+			"name":        device.Name,
+		}
+	}
+
+	response.Success(c, BatchStreamSessionsResponse{
+		Sessions: sessions,
+		Errors:   errors,
+	})
+}
+
 // ReleaseSession 释放设备会话（解锁设备）
 // 当用户离开设备页面时调用，释放设备锁
 func (h *DeviceHandler) ReleaseSession(c *gin.Context) {

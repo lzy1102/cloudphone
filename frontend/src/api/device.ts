@@ -51,12 +51,25 @@ export interface StreamSession {
   expires_at: number
 }
 
+export interface BatchStreamSessionsResponse {
+  sessions: Record<string, StreamSession & {
+    device_id: string
+    name: string
+    session_id: string
+    user_token: string
+    user_ws_url: string
+    expires_at: number
+  }>
+  errors: Record<string, string>
+}
+
 export interface CreateDeviceRequest {
   name: string
   group_id?: string
   template_id?: string
   config?: Partial<DeviceConfig>
   tags?: string[]
+  auto_start?: boolean // 创建后自动启动
 }
 
 export interface ListDevicesParams {
@@ -160,7 +173,12 @@ export const deviceApi = {
     return request.get(`/devices/${deviceId}/stream-session`)
   },
 
-  // 释放设备会话（释放设备锁）
+  // 批量获取流会话 token
+  getBatchStreamSessions(deviceIds: string[]): Promise<ApiResponse<BatchStreamSessionsResponse>> {
+    return request.post('/devices/stream-sessions/batch', { device_ids: deviceIds })
+  },
+
+  // 释放设备会话（释放设备锁)
   releaseSession(deviceId: string, sessionId: string): Promise<ApiResponse<null>> {
     return request.post(`/devices/${deviceId}/release-session`, { session_id: sessionId })
   },
