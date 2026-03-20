@@ -924,43 +924,66 @@ class DeviceManager:
 
         logger.info(f"Stopped stream for device {device_id}")
 
-    # ========== 备份恢复 ==========
+    # ========== 备份恢复 (Docker commit + save 方案) ==========
 
     async def create_backup(
         self,
         device_id: str,
+        output_dir: str,
         timeout: int = 600,
-    ) -> Optional[bytes]:
+    ) -> Optional[Dict[str, Any]]:
         """
-        创建设备备份
+        创建设备备份 (Docker commit + save 方案)
 
         Args:
             device_id: 设备 ID
+            output_dir: 输出目录
             timeout: 超时时间 (秒)
 
         Returns:
-            备份数据 (bytes) 或 None
+            备份信息字典或 None
         """
-        return await self._android_manager.create_backup(device_id, timeout)
+        return await self._android_manager.create_backup(device_id, output_dir, timeout)
+
+    async def cleanup_after_backup(
+        self,
+        device_id: str,
+        image_name: str,
+        tar_path: Optional[str] = None,
+    ) -> bool:
+        """
+        备份上传完成后清理本地资源
+
+        Args:
+            device_id: 设备 ID
+            image_name: 备份镜像名称
+            tar_path: tar 文件路径
+
+        Returns:
+            是否成功
+        """
+        return await self._android_manager.cleanup_after_backup(device_id, image_name, tar_path)
 
     async def restore_backup(
         self,
         device_id: str,
-        backup_data: bytes,
+        tar_path: str,
+        manifest: Dict[str, Any],
         timeout: int = 600,
     ) -> bool:
         """
-        恢复设备备份
+        恢复设备备份 (Docker load + run 方案)
 
         Args:
             device_id: 设备 ID
-            backup_data: 备份数据 (tar.gz 格式)
+            tar_path: 备份 tar 文件路径
+            manifest: 备份 manifest 信息
             timeout: 超时时间 (秒)
 
         Returns:
             是否成功
         """
-        return await self._android_manager.restore_backup(device_id, backup_data, timeout)
+        return await self._android_manager.restore_backup(device_id, tar_path, manifest, timeout)
 
 
 # 全局实例

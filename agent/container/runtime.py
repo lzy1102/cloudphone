@@ -90,6 +90,16 @@ class ContainerRuntime(ABC):
         pass
 
     @abstractmethod
+    async def pause_container(self, container_id: str) -> bool:
+        """暂停容器（冻结进程）"""
+        pass
+
+    @abstractmethod
+    async def unpause_container(self, container_id: str) -> bool:
+        """恢复暂停的容器"""
+        pass
+
+    @abstractmethod
     async def remove_container(self, container_id: str, force: bool = False) -> bool:
         """删除容器"""
         pass
@@ -131,6 +141,177 @@ class ContainerRuntime(ABC):
         timeout: int = 30,
     ) -> Tuple[int, str, str]:
         """在容器中执行命令，返回 (exit_code, stdout, stderr)"""
+        pass
+
+    @abstractmethod
+    async def export_container(
+        self,
+        container_id: str,
+        timeout: int = 600,
+    ) -> Optional[bytes]:
+        """导出容器文件系统为 tar.gz 格式
+
+        Args:
+            container_id: 容器ID
+            timeout: 超时时间 (秒)
+
+        Returns:
+            tar 格式的文件系统数据或 None
+        """
+        pass
+
+    @abstractmethod
+    async def import_container(
+        self,
+        container_id: str,
+        data: bytes,
+        timeout: int = 600,
+    ) -> bool:
+        """导入 tar 格式的文件系统到容器
+
+        注意：容器必须是停止状态
+
+        Args:
+            container_id: 目标容器ID
+            data: tar 格式的文件系统数据
+            timeout: 超时时间 (秒)
+
+        Returns:
+            是否成功
+        """
+        pass
+
+    @abstractmethod
+    async def commit_container(
+        self,
+        container_id: str,
+        image_name: str,
+        message: str = "",
+        timeout: int = 300,
+    ) -> bool:
+        """将容器提交为镜像
+
+        Args:
+            container_id: 容器ID
+            image_name: 目标镜像名称
+            message: 提交信息
+            timeout: 超时时间 (秒)
+
+        Returns:
+            是否成功
+        """
+        pass
+
+    @abstractmethod
+    async def save_image(
+        self,
+        image_name: str,
+        output_path: str,
+        timeout: int = 600,
+    ) -> bool:
+        """将镜像保存为 tar 文件
+
+        Args:
+            image_name: 镜像名称
+            output_path: 输出文件路径
+            timeout: 超时时间 (秒)
+
+        Returns:
+            是否成功
+        """
+        pass
+
+    @abstractmethod
+    async def load_image(
+        self,
+        input_path: str,
+        timeout: int = 600,
+    ) -> Optional[str]:
+        """从 tar 文件加载镜像
+
+        Args:
+            input_path: 输入文件路径
+            timeout: 超时时间 (秒)
+
+        Returns:
+            加载的镜像名称，失败返回 None
+        """
+        pass
+
+    @abstractmethod
+    async def remove_image(
+        self,
+        image_name: str,
+        force: bool = False,
+        timeout: int = 60,
+    ) -> bool:
+        """删除镜像
+
+        Args:
+            image_name: 镜像名称
+            force: 是否强制删除
+            timeout: 超时时间 (秒)
+
+        Returns:
+            是否成功
+        """
+        pass
+
+    @abstractmethod
+    async def get_image_size(
+        self,
+        image_name: str,
+        timeout: int = 30,
+    ) -> Optional[int]:
+        """获取镜像大小
+
+        Args:
+            image_name: 镜像名称
+            timeout: 超时时间 (秒)
+
+        Returns:
+            镜像大小 (字节)，失败返回 None
+        """
+        pass
+
+    @abstractmethod
+    async def copy_to_container(
+        self,
+        container_id: str,
+        src_path: str,
+        dest_path: str,
+        timeout: int = 60,
+    ) -> bool:
+        """复制文件到容器
+
+        Args:
+            container_id: 容器ID
+            src_path: 源文件路径 (宿主机)
+            dest_path: 目标路径 (容器内)
+
+        Returns:
+            是否成功
+        """
+        pass
+
+    @abstractmethod
+    async def copy_from_container(
+        self,
+        container_id: str,
+        src_path: str,
+        dest_path: str,
+        timeout: int = 60,
+    ) -> bool:
+        """从容器复制文件
+
+        Args:
+            container_id: 容器ID
+            src_path: 源路径 (容器内)
+            dest_path: 目标路径 (宿主机)
+
+        Returns:
+            是否成功
+        """
         pass
 
 
@@ -243,6 +424,7 @@ class DockerRuntime(ContainerRuntime):
         # 网络
         if network:
             args.extend(["--network", network])
+            logger.info(f"Creating container with network: {network}")
 
         # 特权模式
         if privileged:
@@ -272,6 +454,12 @@ class DockerRuntime(ContainerRuntime):
 
         container_id = stdout.strip()
         logger.info(f"Container created: {container_id[:12]}")
+
+        # 记录容器网络信息
+        networks = await self.get_container_networks(container_id)
+        if networks:
+            logger.info(f"Container {container_id[:12]} connected to networks: {networks}")
+
         return container_id
 
     async def start_container(self, container_id: str) -> bool:
@@ -299,6 +487,48 @@ class DockerRuntime(ContainerRuntime):
             return False
 
         logger.info(f"Container stopped: {container_id[:12]}")
+        return True
+
+    async def pause_container(self, container_id: str) -> bool:
+        """暂停容器（冻结进程，用于备份等操作）
+
+        Args:
+            container_id: 容器ID
+
+        Returns:
+            是否成功
+        """
+        exit_code, _, stderr = await self._run_command(
+            ["pause", container_id],
+            timeout=30
+        )
+
+        if exit_code != 0:
+            logger.warning(f"Failed to pause container: {stderr}")
+            return False
+
+        logger.info(f"Container paused: {container_id[:12]}")
+        return True
+
+    async def unpause_container(self, container_id: str) -> bool:
+        """恢复暂停的容器
+
+        Args:
+            container_id: 容器ID
+
+        Returns:
+            是否成功
+        """
+        exit_code, _, stderr = await self._run_command(
+            ["unpause", container_id],
+            timeout=30
+        )
+
+        if exit_code != 0:
+            logger.warning(f"Failed to unpause container: {stderr}")
+            return False
+
+        logger.info(f"Container unpaused: {container_id[:12]}")
         return True
 
     async def remove_container(self, container_id: str, force: bool = False) -> bool:
@@ -403,6 +633,37 @@ class DockerRuntime(ContainerRuntime):
             logger.error(f"Failed to parse container stats: {e}")
             return None
 
+    async def get_container_networks(self, container_id: str) -> Dict[str, str]:
+        """获取容器连接的网络及其 IP 地址
+
+        Args:
+            container_id: 容器 ID 或名称
+
+        Returns:
+            Dict[network_name, ip_address]
+        """
+        exit_code, stdout, stderr = await self._run_command(
+            ["inspect", "--format", "{{json .NetworkSettings.Networks}}", container_id],
+            timeout=10
+        )
+
+        if exit_code != 0:
+            logger.warning(f"Failed to get container networks: {stderr}")
+            return {}
+
+        try:
+            networks = json.loads(stdout.strip())
+            result = {}
+            for network_name, network_data in networks.items():
+                ip = network_data.get("IPAddress", "")
+                if ip:
+                    result[network_name] = ip
+            logger.debug(f"Container {container_id[:12]} networks: {result}")
+            return result
+        except Exception as e:
+            logger.error(f"Failed to parse container networks: {e}")
+            return {}
+
     async def list_containers(
         self,
         all: bool = False,
@@ -438,13 +699,39 @@ class DockerRuntime(ContainerRuntime):
                 status_str = data.get("State", "unknown")
                 status = status_map.get(status_str, ContainerStatus.UNKNOWN)
 
+                # 安全处理 labels - 可能是 dict, str, 或 None
+                # Docker ps --format json 返回 Labels 为逗号分隔的字符串
+                # 格式: "key1=value1,key2=value2"
+                raw_labels = data.get("Labels", {})
+                if isinstance(raw_labels, dict):
+                    labels = raw_labels
+                elif isinstance(raw_labels, str):
+                    # 尝试解析 JSON 字符串
+                    try:
+                        parsed = json.loads(raw_labels)
+                        if isinstance(parsed, dict):
+                            labels = parsed
+                        else:
+                            # 不是 JSON，尝试逗号分隔格式
+                            labels = {}
+                    except json.JSONDecodeError:
+                        # 解析逗号分隔的 key=value 格式
+                        labels = {}
+                        if raw_labels:
+                            for pair in raw_labels.split(","):
+                                if "=" in pair:
+                                    key, value = pair.split("=", 1)
+                                    labels[key.strip()] = value.strip()
+                else:
+                    labels = {}
+
                 containers.append(ContainerInfo(
                     id=data["ID"],
                     name=data["Names"],
                     status=status,
                     image=data.get("Image", ""),
                     created=datetime.now(),  # 简化处理
-                    labels=data.get("Labels", {}),
+                    labels=labels,
                 ))
         except Exception as e:
             logger.error(f"Failed to parse container list: {e}")
@@ -485,6 +772,324 @@ class DockerRuntime(ContainerRuntime):
         args = ["exec", container_id] + command
 
         return await self._run_command(args, timeout=timeout)
+
+    async def export_container(
+        self,
+        container_id: str,
+        timeout: int = 600,
+    ) -> Optional[bytes]:
+        """导出容器文件系统为 tar 格式
+
+        Args:
+            container_id: 容器ID
+            timeout: 超时时间 (秒)
+
+        Returns:
+            tar 格式的文件系统数据或 None
+        """
+        logger.info(f"Exporting container: {container_id}")
+
+        try:
+            # 使用 docker export 命令导出容器文件系统
+            process = await asyncio.create_subprocess_exec(
+                self.binary, "export", container_id,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(),
+                timeout=timeout
+            )
+
+            if process.returncode == 0 and stdout:
+                logger.info(f"Container exported, size: {len(stdout)} bytes")
+                return stdout
+            else:
+                err_msg = stderr.decode() if stderr else "Unknown error"
+                logger.error(f"Failed to export container: {err_msg}")
+                return None
+
+        except asyncio.TimeoutError:
+            logger.error(f"Container export timed out after {timeout}s")
+            return None
+        except Exception as e:
+            logger.error(f"Container export error: {e}")
+            return None
+
+    async def import_container(
+        self,
+        container_id: str,
+        data: bytes,
+        timeout: int = 600,
+    ) -> bool:
+        """导入 tar 格式的文件系统到容器
+
+        注意：docker import 会创建新镜像，不会直接修改运行中的容器
+        对于还原，建议使用 cp 方式或重建容器
+
+        Args:
+            container_id: 目标容器ID (未使用，保留接口兼容)
+            data: tar 格式的文件系统数据
+            timeout: 超时时间 (秒)
+
+        Returns:
+            是否成功
+        """
+        logger.info(f"Importing container data, size: {len(data)} bytes")
+
+        try:
+            # 使用 docker import 从 tar 创建新镜像
+            process = await asyncio.create_subprocess_exec(
+                self.binary, "import", "-", f"cloudphone-backup:{container_id}",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(input=data),
+                timeout=timeout
+            )
+
+            if process.returncode == 0:
+                logger.info(f"Container data imported as image: cloudphone-backup:{container_id}")
+                return True
+            else:
+                err_msg = stderr.decode() if stderr else "Unknown error"
+                logger.error(f"Failed to import container: {err_msg}")
+                return False
+
+        except asyncio.TimeoutError:
+            logger.error(f"Container import timed out after {timeout}s")
+            return False
+        except Exception as e:
+            logger.error(f"Container import error: {e}")
+            return False
+
+    async def commit_container(
+        self,
+        container_id: str,
+        image_name: str,
+        message: str = "",
+        timeout: int = 300,
+    ) -> bool:
+        """将容器提交为镜像
+
+        docker commit 会自动 pause 容器，保证数据一致性
+
+        Args:
+            container_id: 容器ID
+            image_name: 目标镜像名称 (如 cloudphone-backup:device_xxx)
+            message: 提交信息
+            timeout: 超时时间 (秒)
+
+        Returns:
+            是否成功
+        """
+        logger.info(f"Committing container {container_id[:12]} to image {image_name}")
+
+        args = ["commit"]
+        if message:
+            args.extend(["-m", message])
+        args.extend([container_id, image_name])
+
+        exit_code, stdout, stderr = await self._run_command(args, timeout=timeout)
+
+        if exit_code == 0:
+            image_id = stdout.strip() if stdout else ""
+            logger.info(f"Container committed, image ID: {image_id[:12] if image_id else 'unknown'}")
+            return True
+        else:
+            logger.error(f"Failed to commit container: {stderr}")
+            return False
+
+    async def save_image(
+        self,
+        image_name: str,
+        output_path: str,
+        timeout: int = 600,
+    ) -> bool:
+        """将镜像保存为 tar 文件
+
+        Args:
+            image_name: 镜像名称
+            output_path: 输出文件路径
+            timeout: 超时时间 (秒)
+
+        Returns:
+            是否成功
+        """
+        logger.info(f"Saving image {image_name} to {output_path}")
+
+        args = ["save", "-o", output_path, image_name]
+
+        exit_code, stdout, stderr = await self._run_command(args, timeout=timeout)
+
+        if exit_code == 0:
+            import os
+            if os.path.exists(output_path):
+                size = os.path.getsize(output_path)
+                logger.info(f"Image saved, size: {size / (1024*1024):.2f} MB")
+                return True
+            else:
+                logger.error(f"Image save succeeded but file not found: {output_path}")
+                return False
+        else:
+            logger.error(f"Failed to save image: {stderr}")
+            return False
+
+    async def load_image(
+        self,
+        input_path: str,
+        timeout: int = 600,
+    ) -> Optional[str]:
+        """从 tar 文件加载镜像
+
+        Args:
+            input_path: 输入文件路径
+            timeout: 超时时间 (秒)
+
+        Returns:
+            加载的镜像名称，失败返回 None
+        """
+        logger.info(f"Loading image from {input_path}")
+
+        args = ["load", "-i", input_path]
+
+        exit_code, stdout, stderr = await self._run_command(args, timeout=timeout)
+
+        if exit_code == 0:
+            output = stdout.strip() if stdout else ""
+            logger.info(f"Image loaded: {output}")
+
+            if "Loaded image:" in output:
+                image_name = output.split("Loaded image:")[-1].strip()
+                return image_name
+            elif "Loaded image ID:" in output:
+                image_id = output.split("Loaded image ID:")[-1].strip()
+                return image_id
+            return output
+        else:
+            logger.error(f"Failed to load image: {stderr}")
+            return None
+
+    async def remove_image(
+        self,
+        image_name: str,
+        force: bool = False,
+        timeout: int = 60,
+    ) -> bool:
+        """删除镜像
+
+        Args:
+            image_name: 镜像名称
+            force: 是否强制删除
+            timeout: 超时时间 (秒)
+
+        Returns:
+            是否成功
+        """
+        logger.info(f"Removing image {image_name}")
+
+        args = ["rmi"]
+        if force:
+            args.append("-f")
+        args.append(image_name)
+
+        exit_code, stdout, stderr = await self._run_command(args, timeout=timeout)
+
+        if exit_code == 0:
+            logger.info(f"Image removed: {image_name}")
+            return True
+        else:
+            logger.warning(f"Failed to remove image {image_name}: {stderr}")
+            return False
+
+    async def get_image_size(
+        self,
+        image_name: str,
+        timeout: int = 30,
+    ) -> Optional[int]:
+        """获取镜像大小
+
+        Args:
+            image_name: 镜像名称
+            timeout: 超时时间 (秒)
+
+        Returns:
+            镜像大小 (字节)，失败返回 None
+        """
+        args = ["image", "inspect", "--format", "{{.Size}}", image_name]
+
+        exit_code, stdout, stderr = await self._run_command(args, timeout=timeout)
+
+        if exit_code == 0 and stdout:
+            try:
+                return int(stdout.strip())
+            except ValueError:
+                return None
+        return None
+
+    async def copy_to_container(
+        self,
+        container_id: str,
+        src_path: str,
+        dest_path: str,
+        timeout: int = 60,
+    ) -> bool:
+        """复制文件到容器
+
+        Args:
+            container_id: 容器ID
+            src_path: 源文件路径 (宿主机)
+            dest_path: 目标路径 (容器内，格式: container:path)
+
+        Returns:
+            是否成功
+        """
+        logger.info(f"Copying {src_path} to {container_id}:{dest_path}")
+
+        exit_code, _, stderr = await self._run_command(
+            ["cp", src_path, f"{container_id}:{dest_path}"],
+            timeout=timeout
+        )
+
+        if exit_code != 0:
+            logger.error(f"Failed to copy to container: {stderr}")
+            return False
+
+        return True
+
+    async def copy_from_container(
+        self,
+        container_id: str,
+        src_path: str,
+        dest_path: str,
+        timeout: int = 60,
+    ) -> bool:
+        """从容器复制文件
+
+        Args:
+            container_id: 容器ID
+            src_path: 源路径 (容器内)
+            dest_path: 目标路径 (宿主机)
+
+        Returns:
+            是否成功
+        """
+        logger.info(f"Copying {container_id}:{src_path} to {dest_path}")
+
+        exit_code, _, stderr = await self._run_command(
+            ["cp", f"{container_id}:{src_path}", dest_path],
+            timeout=timeout
+        )
+
+        if exit_code != 0:
+            logger.error(f"Failed to copy from container: {stderr}")
+            return False
+
+        return True
 
 
 class PodmanRuntime(DockerRuntime):

@@ -11,6 +11,7 @@ import nats
 from nats.aio.client import Client as NatsClient
 from nats.aio.msg import Msg
 from nats.js import JetStreamContext
+from nats.js.errors import ServerError as NatsServerError
 
 from loguru import logger
 
@@ -126,23 +127,68 @@ class NatsClient:
     ) -> Any:
         """订阅持久化消息"""
         from nats.js.api import ConsumerConfig, DeliverPolicy
+        from nats.js.errors import ServerError
+
+        logger.info(f"[NATS_SUB] ====== 订阅 JetStream ======")
+        logger.info(f"[NATS_SUB] subject: {subject}")
+        logger.info(f"[NATS_SUB] durable: {durable}")
+        logger.info(f"[NATS_SUB] deliver_policy: NEW (只接收新消息，不接收历史)")
 
         config = ConsumerConfig(
             durable_name=durable,
-            deliver_policy=DeliverPolicy.ALL,
+            deliver_policy=DeliverPolicy.NEW,  # Only receive new messages, not historical
             ack_policy="explicit",
         )
         try:
             sub = await self._js.subscribe(subject, cb=handler, config=config, manual_ack=True)
-        except Exception as e:
-            if "consumer name already in use" in str(e).lower():
-                # Consumer already exists, use it without durable config
-                logger.warning(f"Consumer {durable} already exists, reusing")
-                sub = await self._js.subscribe(subject, cb=handler, manual_ack=True)
+            logger.info(f"[NATS_SUB] ✓ 成功订阅 JetStream: {subject}")
+        except ServerError as e:
+            # NATS ServerError with err_code 10012 = "deliver policy can not be updated"
+            # This happens when consumer exists with different deliver policy
+            logger.warning(f"[NATS_SUB] ServerError: {e}, err_code={getattr(e, 'err_code', None)}")
+            err_code = getattr(e, 'err_code', None)
+            if err_code == 10012 or "deliver policy" in str(e).lower():
+                # Consumer already exists with different config, delete and recreate
+                logger.warning(f"[NATS_SUB] Consumer {durable} 配置冲突，尝试删除并重建...")
+                try:
+                    # 获取 stream 名称
+                    stream_name = "COMMANDS"
+                    # 删除旧 consumer
+                    await self._js.delete_consumer(stream_name, durable)
+                    logger.info(f"[NATS_SUB] ✓ 已删除旧 consumer: {durable}")
+                    # 重新创建
+                    sub = await self._js.subscribe(subject, cb=handler, config=config, manual_ack=True)
+                    logger.info(f"[NATS_SUB] ✓ 重建 consumer 成功: {subject}")
+                except Exception as e2:
+                    logger.warning(f"[NATS_SUB] 删除 consumer 失败，使用无 durable 配置: {e2}")
+                    # Fall back to non-durable subscription
+                    sub = await self._js.subscribe(subject, cb=handler, manual_ack=True)
+                    logger.info(f"[NATS_SUB] ✓ 使用非 durable 订阅: {subject}")
             else:
+                logger.error(f"[NATS_SUB] ✗ 订阅失败: {e}")
+                raise
+        except Exception as e:
+            # Catch any other exceptions
+            error_str = str(e).lower()
+            logger.warning(f"[NATS_SUB] 其他异常: {e}")
+            if "consumer name already in use" in error_str or "deliver policy" in error_str:
+                # Consumer already exists, try to delete and recreate
+                logger.warning(f"[NATS_SUB] Consumer {durable} 已存在，尝试删除并重建...")
+                try:
+                    stream_name = "COMMANDS"
+                    await self._js.delete_consumer(stream_name, durable)
+                    logger.info(f"[NATS_SUB] ✓ 已删除旧 consumer: {durable}")
+                    sub = await self._js.subscribe(subject, cb=handler, config=config, manual_ack=True)
+                    logger.info(f"[NATS_SUB] ✓ 重建 consumer 成功: {subject}")
+                except Exception as e2:
+                    logger.warning(f"[NATS_SUB] 删除失败，使用非 durable 配置: {e2}")
+                    sub = await self._js.subscribe(subject, cb=handler, manual_ack=True)
+                    logger.info(f"[NATS_SUB] ✓ 使用非 durable 订阅: {subject}")
+            else:
+                logger.error(f"[NATS_SUB] ✗ 订阅失败: {e}")
                 raise
         self._subscriptions.append(sub)
-        logger.info(f"Subscribed (JetStream): {subject}")
+        logger.info(f"[NATS_SUB] ====== JetStream 订阅完成 ======")
         return sub
 
     # ==================== Agent 业务方法 ====================

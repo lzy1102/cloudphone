@@ -32,6 +32,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     libopus0 \
     libvpx9 \
+    procps \
     && rm -rf /var/lib/apt/lists/*
 
 # 安装 scrcpy server
@@ -49,12 +50,9 @@ COPY . .
 ENV TZ=Asia/Shanghai
 ENV PYTHONUNBUFFERED=1
 
-# 暴露端口
-EXPOSE 8080 50051
-
-# 健康检查
+# 健康检查 - 检查进程是否存活
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
+    CMD pgrep -f "python.*main.py" > /dev/null || exit 1
 
-# 启动
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]
+# 启动 - 纯后台服务，无 HTTP
+CMD ["python", "main.py"]

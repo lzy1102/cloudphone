@@ -565,6 +565,8 @@ class WebRTCStreamManager:
     async def _streaming_loop(self, device_id: str):
         """推流循环"""
         frame_interval = 1.0 / self.config.fps
+        consecutive_failures = 0
+        max_failures = 30  # Stop after 30 consecutive failures (~1 second at 30fps)
 
         try:
             while self.is_streaming.get(device_id, False):
@@ -572,6 +574,21 @@ class WebRTCStreamManager:
 
                 # 获取屏幕帧
                 frame_data = await self._capture_frame(device_id)
+
+                if frame_data is None:
+                    consecutive_failures += 1
+                    if consecutive_failures >= max_failures:
+                        logger.warning(f"Stopping WebRTC stream for device {device_id}: too many consecutive failures")
+                        break
+                    # Continue to next iteration (respects frame rate)
+                    elapsed = time.time() - start_time
+                    sleep_time = max(0, frame_interval - elapsed)
+                    if sleep_time > 0:
+                        await asyncio.sleep(sleep_time)
+                    continue
+
+                # Reset failure counter on success
+                consecutive_failures = 0
 
                 if frame_data:
                     # 缓存最新帧
@@ -593,22 +610,30 @@ class WebRTCStreamManager:
             logger.info(f"WebRTC streaming loop cancelled for device {device_id}")
         except Exception as e:
             logger.error(f"WebRTC streaming error for device {device_id}: {e}")
+        finally:
+            # Ensure cleanup
+            self.is_streaming[device_id] = False
+            if device_id in self._tasks:
+                del self._tasks[device_id]
+            logger.info(f"WebRTC streaming loop ended for device {device_id}")
 
     async def _capture_frame(self, device_id: str) -> Optional[bytes]:
         """捕获屏幕帧"""
         try:
             from core.device_manager import device_manager
 
+            # 检查设备是否存在
             device = await device_manager.get_device(device_id)
             if not device:
+                logger.warning(f"Device {device_id} not found for frame capture")
                 return None
 
-            # 使用设备截图功能
-            screenshot = await device.capture_screen()
+            # 使用 DeviceManager 的 screencap 方法获取屏幕截图
+            screenshot = await device_manager.screencap(device_id)
             return screenshot
 
         except Exception as e:
-            logger.error(f"Failed to capture frame: {e}")
+            logger.error(f"Failed to capture frame for {device_id}: {e}")
             return None
 
     async def push_frame(self, device_id: str, frame_data: bytes):

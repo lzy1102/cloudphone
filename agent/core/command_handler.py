@@ -38,21 +38,36 @@ class CommandHandler:
             data = json.loads(msg.data) if msg.data else {}
             command_id = data.get("command_id", "unknown")
 
-            logger.info(f"Received command: {category}.{action} [id={command_id}]")
+            logger.info(f"[CMD] ====== 收到命令 ======")
+            logger.info(f"[CMD] subject: {subject}")
+            logger.info(f"[CMD] category: {category}, action: {action}")
+            logger.info(f"[CMD] command_id: {command_id}")
+            logger.info(f"[CMD] data keys: {list(data.keys())}")
+
+            # 对于 stream.start 命令，打印更详细的信息
+            if category == "stream" and action == "start":
+                logger.info(f"[CMD] stream.start 详细信息:")
+                logger.info(f"[CMD]   device_id: {data.get('device_id')}")
+                logger.info(f"[CMD]   stream_url: {data.get('stream_url')}")
+                logger.info(f"[CMD]   session_key (前50字符): {data.get('session_key', '')[:50]}...")
+                logger.info(f"[CMD]   fps: {data.get('fps')}")
+                logger.info(f"[CMD]   bitrate: {data.get('bitrate')}")
 
             # 路由到对应的处理器
             handler_name = f"_handle_{category}_{action}" if action else f"_handle_{category}"
             handler = getattr(self, handler_name, None)
 
             if handler:
+                logger.info(f"[CMD] 调用处理器: {handler_name}")
                 result = await handler(data)
                 result["command_id"] = command_id
 
                 # 响应结果
                 if msg.reply:
                     await msg.respond(json.dumps(result, default=str).encode())
+                    logger.info(f"[CMD] 已发送响应: success={result.get('success')}")
             else:
-                logger.warning(f"Unknown command: {category}.{action}")
+                logger.warning(f"[CMD] 未知命令: {category}.{action}")
                 if msg.reply:
                     await msg.respond(json.dumps({
                         "success": False,
@@ -62,9 +77,10 @@ class CommandHandler:
 
             # 确认消息
             await msg.ack()
+            logger.info(f"[CMD] ====== 命令处理完成: {category}.{action} ======")
 
         except Exception as e:
-            logger.error(f"Command handler error: {e}", exc_info=True)
+            logger.error(f"[CMD] 命令处理错误: {e}", exc_info=True)
             if msg.reply:
                 await msg.respond(json.dumps({
                     "success": False,
@@ -182,6 +198,47 @@ class CommandHandler:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
+    async def _handle_input_long_press(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """长按"""
+        try:
+            device_id = data.get("device_id")
+            x = int(data.get("x", 0))
+            y = int(data.get("y", 0))
+            duration = data.get("duration", 500)
+            success = await self.device_manager.long_press(device_id, x, y, duration)
+            return {"success": success}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def _handle_input_scroll(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """滚动"""
+        try:
+            device_id = data.get("device_id")
+            x = int(data.get("x", 0))
+            y = int(data.get("y", 0))
+            dx = float(data.get("dx", 0))
+            dy = float(data.get("dy", 0))
+            success = await self.device_manager.scroll(device_id, x, y, dx, dy)
+            return {"success": success}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def _handle_input_pinch(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """捏合缩放"""
+        try:
+            device_id = data.get("device_id")
+            center_x = int(data.get("center_x", 0))
+            center_y = int(data.get("center_y", 0))
+            start_distance = float(data.get("start_distance", 100))
+            end_distance = float(data.get("end_distance", 50))
+            duration = data.get("duration", 300)
+            success = await self.device_manager.pinch(
+                device_id, center_x, center_y, start_distance, end_distance, duration
+            )
+            return {"success": success}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
     # ==================== 截图命令 ====================
 
     async def _handle_screenshot_capture(self, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -281,59 +338,124 @@ class CommandHandler:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
-    # ==================== 备份命令 ====================
+    # ==================== 备份命令 (Docker commit + save 方案) ====================
 
     async def _handle_backup_create(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """
-        创建备份
-        上传 URL 由 API Gateway 生成并包含在命令中
+        创建备份 (Docker commit + save 方案)
+
+        流程：
+        1. docker commit 容器为镜像
+        2. docker save 镜像为 tar 文件
+        3. 上传 tar 和 manifest 到 MinIO
+        4. 删除容器和镜像
         """
+        import tempfile
+        import os
+        import json
+
         device_id = data.get("device_id")
         backup_id = data.get("backup_id")
         upload_url = data.get("upload_url")
         upload_headers = data.get("upload_headers", {})
-        timeout = data.get("timeout", 300)
+        manifest_upload_url = data.get("manifest_upload_url")  # manifest 上传 URL
+        cleanup_after_upload = data.get("cleanup_after_upload", True)  # 是否在上传后清理容器
+        timeout = data.get("timeout", 600)
 
         if not upload_url:
             return {"success": False, "error": "No upload_url provided"}
 
+        temp_dir = None
         try:
-            # 执行备份
-            backup_data = await self.device_manager.create_backup(device_id, timeout)
-            if backup_data is None:
-                return {"success": False, "error": "Backup failed"}
+            # 创建临时目录
+            temp_dir = tempfile.mkdtemp(prefix=f"backup_{device_id}_")
+            logger.info(f"Creating backup for device {device_id} in {temp_dir}")
 
-            # 上传到预签名 URL
-            async with httpx.AsyncClient(timeout=timeout + 60) as client:
+            # 1. 执行备份 (commit + save)
+            backup_info = await self.device_manager.create_backup(
+                device_id,
+                temp_dir,
+                timeout=timeout,
+            )
+
+            if backup_info is None:
+                return {"success": False, "error": "Backup creation failed"}
+
+            tar_path = backup_info["tar_path"]
+            manifest_path = backup_info["manifest_path"]
+            manifest = backup_info["manifest"]
+            image_name = backup_info["image_name"]
+
+            # 2. 上传 tar 文件到 MinIO
+            tar_size = os.path.getsize(tar_path)
+            logger.info(f"Uploading backup tar: {tar_path}, size: {tar_size / (1024*1024):.2f} MB")
+
+            # 读取文件内容到内存
+            with open(tar_path, "rb") as f:
+                tar_content = f.read()
+
+            async with httpx.AsyncClient(timeout=timeout + 120) as client:
                 response = await client.put(
                     upload_url,
-                    content=backup_data,
+                    content=tar_content,
                     headers=upload_headers or {"Content-Type": "application/octet-stream"},
                 )
 
-                if response.status_code in [200, 204]:
-                    logger.info(f"Backup uploaded: {backup_id}, size: {len(backup_data)}")
-
-                    # 发布备份完成事件
-                    settings = get_settings()
-                    await nats_client.publish_event("backup", {
-                        "agent_id": settings.agent_id,
-                        "device_id": device_id,
-                        "backup_id": backup_id,
-                        "size": len(backup_data),
-                        "status": "completed",
-                    })
-
-                    return {
-                        "success": True,
-                        "backup_id": backup_id,
-                        "size": len(backup_data),
-                    }
-                else:
+                if response.status_code not in [200, 204]:
                     return {
                         "success": False,
-                        "error": f"Upload failed: {response.status_code}",
+                        "error": f"Tar upload failed: {response.status_code}",
                     }
+
+            # 3. 上传 manifest (如果有单独的 URL)
+            if manifest_upload_url:
+                async with httpx.AsyncClient(timeout=60) as client:
+                    response = await client.put(
+                        manifest_upload_url,
+                        content=json.dumps(manifest).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    if response.status_code not in [200, 204]:
+                        logger.warning(f"Manifest upload failed: {response.status_code}")
+
+            logger.info(f"Backup uploaded: {backup_id}, size: {tar_size}")
+
+            # 4. 发布备份完成事件
+            settings = get_settings()
+            await nats_client.publish_event("backup", {
+                "agent_id": settings.agent_id,
+                "device_id": device_id,
+                "backup_id": backup_id,
+                "size": tar_size,
+                "status": "completed",
+                "manifest": manifest,
+            })
+
+            # 5. 清理容器和镜像（如果需要）
+            if cleanup_after_upload:
+                logger.info(f"Cleaning up container and image after backup")
+                await self.device_manager.cleanup_after_backup(
+                    device_id,
+                    image_name,
+                    tar_path,
+                )
+                # manifest 文件在 temp_dir 中，会被清理
+                temp_dir = None  # 防止 finally 中重复清理
+            else:
+                # 只清理 tar 和临时目录
+                if os.path.exists(tar_path):
+                    os.unlink(tar_path)
+                if temp_dir and os.path.exists(temp_dir):
+                    import shutil
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+                temp_dir = None
+
+            return {
+                "success": True,
+                "backup_id": backup_id,
+                "size": tar_size,
+                "manifest": manifest,
+            }
 
         except Exception as e:
             logger.error(f"Backup failed: {e}")
@@ -350,21 +472,47 @@ class CommandHandler:
 
             return {"success": False, "error": str(e)}
 
+        finally:
+            # 清理临时目录
+            if temp_dir and os.path.exists(temp_dir):
+                import shutil
+                try:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+                except Exception:
+                    pass
+
     async def _handle_backup_restore(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """
-        恢复备份
-        下载 URL 由 API Gateway 生成并包含在命令中
+        恢复备份 (Docker load + run 方案)
+
+        流程：
+        1. 下载 tar 和 manifest
+        2. docker load 加载镜像
+        3. 根据 manifest 配置创建容器
+        4. 启动容器
         """
+        import tempfile
+        import os
+        import json
+
         device_id = data.get("device_id")
         backup_id = data.get("backup_id")
         download_url = data.get("download_url")
-        timeout = data.get("timeout", 300)
+        manifest_url = data.get("manifest_url")  # manifest 下载 URL
+        timeout = data.get("timeout", 600)
 
         if not download_url:
             return {"success": False, "error": "No download_url provided"}
 
+        temp_dir = None
         try:
-            # 从预签名 URL 下载备份
+            # 创建临时目录
+            temp_dir = tempfile.mkdtemp(prefix=f"restore_{device_id}_")
+
+            # 1. 下载 tar 文件
+            tar_path = os.path.join(temp_dir, f"{device_id}.tar")
+            logger.info(f"Downloading backup from {download_url}")
+
             async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.get(download_url)
 
@@ -375,9 +523,43 @@ class CommandHandler:
                     }
 
                 backup_data = response.content
+                tar_size = len(backup_data)
+                logger.info(f"Downloaded backup: {tar_size / (1024*1024):.2f} MB")
 
-            # 恢复备份
-            success = await self.device_manager.restore_backup(device_id, backup_data, timeout)
+                # 保存到临时文件
+                with open(tar_path, "wb") as f:
+                    f.write(backup_data)
+
+            # 2. 下载 manifest (如果有)
+            manifest = {}
+            if manifest_url:
+                async with httpx.AsyncClient(timeout=60) as client:
+                    response = await client.get(manifest_url)
+                    if response.status_code == 200:
+                        manifest = response.json()
+                        logger.info(f"Downloaded manifest for device {device_id}")
+            else:
+                # 尝试从 tar 中提取 manifest（如果打包在一起）
+                pass
+
+            # 如果没有 manifest，使用默认配置
+            if not manifest:
+                manifest = {
+                    "identity": {"device_id": device_id},
+                    "container_config": {
+                        "cpu": 2,
+                        "memory": 4096,
+                        "android": {"width": 720, "height": 1280, "dpi": 320, "fps": 60},
+                    },
+                }
+
+            # 3. 恢复备份
+            success = await self.device_manager.restore_backup(
+                device_id,
+                tar_path,
+                manifest,
+                timeout=timeout,
+            )
 
             if success:
                 logger.info(f"Backup restored: {backup_id}")
@@ -399,6 +581,15 @@ class CommandHandler:
             logger.error(f"Restore failed: {e}")
             return {"success": False, "error": str(e)}
 
+        finally:
+            # 清理临时目录
+            if temp_dir and os.path.exists(temp_dir):
+                import shutil
+                try:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+                except Exception:
+                    pass
+
     # ==================== 流媒体命令 ====================
 
     async def _handle_stream_start(self, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -409,11 +600,24 @@ class CommandHandler:
         device_id = data.get("device_id")
         stream_url = data.get("stream_url")  # ws://stream-server:8081/ws/agent/{agent_id}
         session_key = data.get("session_key")
+        command_id = data.get("command_id", "unknown")
         fps = data.get("fps", 30)
         bitrate = data.get("bitrate", 4000000)
 
+        logger.info(f"[STREAM_START] ====== 开始处理 stream.start 命令 ======")
+        logger.info(f"[STREAM_START] device_id: {device_id}")
+        logger.info(f"[STREAM_START] command_id: {command_id}")
+        logger.info(f"[STREAM_START] session_key (前50字符): {session_key[:50] if session_key else 'None'}...")
+        logger.info(f"[STREAM_START] stream_url: {stream_url}")
+        logger.info(f"[STREAM_START] fps: {fps}, bitrate: {bitrate}")
+
         if not stream_url:
+            logger.error(f"[STREAM_START] 缺少 stream_url")
             return {"success": False, "error": "No stream_url provided"}
+
+        if not session_key:
+            logger.error(f"[STREAM_START] 缺少 session_key")
+            return {"success": False, "error": "No session_key provided"}
 
         try:
             await self.device_manager.start_stream(
@@ -424,14 +628,18 @@ class CommandHandler:
                 bitrate=bitrate,
             )
 
+            logger.info(f"[STREAM_START] ✓ stream.start 命令处理成功，device_id: {device_id}")
             return {
                 "success": True,
                 "device_id": device_id,
                 "stream_url": stream_url,
+                "command_id": command_id,
             }
         except Exception as e:
-            logger.error(f"Start stream failed: {e}")
-            return {"success": False, "error": str(e)}
+            logger.error(f"[STREAM_START] ✗ stream.start 命令处理失败: {e}")
+            import traceback
+            logger.error(f"[STREAM_START] 堆栈跟踪:\n{traceback.format_exc()}")
+            return {"success": False, "error": str(e), "command_id": command_id}
 
     async def _handle_stream_stop(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """停止推流"""

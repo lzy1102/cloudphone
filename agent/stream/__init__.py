@@ -44,6 +44,13 @@ from stream.unified_stream import (
     unified_manager,
 )
 
+# Stream Server 客户端
+from stream.stream_client import (
+    StreamServerClient,
+    StreamConnection,
+    stream_client,
+)
+
 __all__ = [
     "VideoStream",
     "StreamManager",
@@ -76,4 +83,8 @@ __all__ = [
     "UnifiedStreamConfig",
     "StreamProtocol",
     "unified_manager",
+    # Stream Server client
+    "StreamServerClient",
+    "StreamConnection",
+    "stream_client",
 ]

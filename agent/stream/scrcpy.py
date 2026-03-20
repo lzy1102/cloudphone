@@ -42,14 +42,19 @@ class VideoFrame:
 
 @dataclass
 class ScrcpyConfig:
-    """Scrcpy 配置"""
-    max_size: int = 1080
-    bit_rate: int = 4_000_000  # 4 Mbps
-    max_fps: int = 30
+    """Scrcpy 配置 - 优化低延迟版本"""
+    max_size: int = 720  # 优化: 1080 -> 720 (减少数据量)
+    bit_rate: int = 2_000_000  # 优化: 4Mbps -> 2Mbps (减少传输延迟)
+    max_fps: int = 60  # 优化: 30 -> 60 (更流畅)
     codec: ScrcpyCodec = ScrcpyCodec.H264
     crop: Optional[str] = None  # "width:height:x:y"
     lock_video_orientation: Optional[int] = None  # 0-3
     control: bool = True  # 启用控制通道
+
+    # 新增低延迟优化参数
+    profile: str = "baseline"  # H.264 profile (baseline 最快)
+    level: str = "3.1"  # H.264 level
+    i_frame_interval: int = 15  # 关键帧间隔 (优化: 60 -> 15)
 
 
 class ScrcpyClient:
@@ -65,7 +70,7 @@ class ScrcpyClient:
     def __init__(
         self,
         adb_path: str = "adb",
-        scrcpy_server_path: str = "/usr/local/share/scrcpy/scrcpy-server",
+        scrcpy_server_path: str = "/usr/local/share/scrcpy/scrcpy-server.jar",
         config: Optional[ScrcpyConfig] = None,
     ):
         """
@@ -94,6 +99,63 @@ class ScrcpyClient:
         self._device_width = 1080
         self._device_height = 1920
 
+    async def _ensure_device_online(self, device_serial: str, max_retries: int = 3) -> bool:
+        """
+        确保设备在线，如果离线则尝试重连
+
+        Args:
+            device_serial: 设备序列号
+            max_retries: 最大重试次数
+
+        Returns:
+            设备是否在线
+        """
+        for attempt in range(max_retries):
+            try:
+                # 检查设备状态
+                cmd = [self.adb_path, "-s", device_serial, "get-state"]
+                process = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, stderr = await process.communicate()
+                state = stdout.decode().strip()
+
+                if state == "device":
+                    logger.info(f"[SCRCPY_ADB] ✓ 设备 {device_serial} 在线")
+                    return True
+
+                logger.warning(f"[SCRCPY_ADB] 设备状态: {state}, 尝试重连 ({attempt + 1}/{max_retries})...")
+
+                # 断开连接
+                cmd = [self.adb_path, "-s", device_serial, "disconnect"]
+                process = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                await process.communicate()
+
+                # 重新连接
+                if ":" in device_serial:
+                    # 网络设备 (host:port)
+                    cmd = [self.adb_path, "connect", device_serial]
+                    process = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    stdout, stderr = await process.communicate()
+                    logger.info(f"[SCRCPY_ADB] 重新连接: {stdout.decode().strip()}")
+
+                await asyncio.sleep(1)
+
+            except Exception as e:
+                logger.error(f"[SCRCPY_ADB] 检查设备状态失败: {e}")
+
+        return False
+
     async def start(
         self,
         device_serial: str,
@@ -117,15 +179,25 @@ class ScrcpyClient:
 
         self._frame_callback = frame_callback
         local_port = local_port or self.DEFAULT_PORT
+        logger.info(f"[SCRCPY] start() called with device_serial={device_serial}, local_port={local_port}")
 
         try:
+            # 0. 确保设备在线
+            logger.info(f"[SCRCPY] 检查设备连接状态...")
+            if not await self._ensure_device_online(device_serial):
+                logger.error(f"[SCRCPY] ✗ 设备 {device_serial} 无法连接")
+                return False
+
             # 1. 推送 scrcpy server 到设备
+            logger.info(f"[SCRCPY] 推送 scrcpy server...")
             await self._push_server(device_serial)
 
             # 2. 设置端口转发
+            logger.info(f"[SCRCPY] 设置端口转发 tcp:{local_port} -> localabstract:scrcpy")
             await self._setup_port_forward(device_serial, local_port)
 
             # 3. 启动 scrcpy server
+            logger.info(f"[SCRCPY] 启动 scrcpy server...")
             await self._start_server(device_serial, local_port)
 
             self._running = True
@@ -165,6 +237,8 @@ class ScrcpyClient:
             f"localabstract:{self.SOCKET_NAME}"
         ]
 
+        logger.info(f"[SCRCPY_FORWARD] 执行: {' '.join(cmd)}")
+
         process = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -174,9 +248,10 @@ class ScrcpyClient:
         stdout, stderr = await process.communicate()
 
         if process.returncode != 0:
+            logger.error(f"[SCRCPY_FORWARD] ✗ 失败: {stderr.decode()}")
             raise RuntimeError(f"Port forward failed: {stderr.decode()}")
 
-        logger.debug(f"Port forward set up: {local_port}")
+        logger.info(f"[SCRCPY_FORWARD] ✓ 端口转发设置成功: tcp:{local_port} -> localabstract:{self.SOCKET_NAME}")
 
     async def _start_server(self, device_serial: str, local_port: int) -> None:
         """启动 scrcpy server 并开始接收视频流"""
@@ -217,26 +292,33 @@ class ScrcpyClient:
         asyncio.create_task(self._receive_frames())
 
     def _build_server_args(self) -> list[str]:
-        """构建 scrcpy server 参数"""
+        """构建 scrcpy server参数 (兼容 scrcpy 2.4+)"""
         args = [
             "log_level=info",
             f"max_size={self.config.max_size}",
-            f"bit_rate={self.config.bit_rate}",
-            f"max_fps={self.config.max_fps}",
-            f"codec={self.config.codec.value}",
+            f"video_bit_rate={self.config.bit_rate}",  # 优化后: 2Mbps
+            f"max_fps={self.config.max_fps}",  # 优化后: 60fps
+            f"video_codec={self.config.codec.value}",
             "tunnel_forward=true",
             "send_device_meta=true",
             "send_frame_meta=true",
             "send_dummy_byte=true",
             "send_codec_meta=true",
             "audio=false",
-            f"control={str(self.config.control).lower()}",  # 启用/禁用控制通道
+            f"control={str(self.config.control).lower()}",
             "cleanup=true",
             "power_off_on_close=false",
             "clipboard_autosync=false",
             "downsize_on_error=true",
-            "send_touch_device=true",  # 发送触摸设备信息
+            # 低延迟优化参数
+            "lock_video_orientation=0",  # 锁定方向减少编码开销
+            "display_id=0",  # 使用主显示器
         ]
+
+        # scrcpy 2.4+ 不直接支持关键帧间隔参数配置
+        # 关键帧间隔由编码器自动控制 (通常为 15-30 帧)
+        # 如需自定义，可考虑修改 scrcpy server 源码或使用不同版本
+        logger.debug(f"[SCRCPY] 关键帧间隔: 自动 (约 {self.config.i_frame_interval} 帧)")
 
         if self.config.crop:
             args.append(f"crop={self.config.crop}")
@@ -248,14 +330,24 @@ class ScrcpyClient:
 
     async def _connect_socket(self, local_port: int) -> None:
         """连接到 scrcpy socket (视频流)"""
+        logger.info(f"[SCRCPY_SOCKET] 创建 socket 连接到 127.0.0.1:{local_port}")
         self._video_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._video_socket.setblocking(False)
 
         # 异步连接
         loop = asyncio.get_event_loop()
-        await loop.sock_connect(self._video_socket, ('127.0.0.1', local_port))
-
-        logger.debug(f"Connected to scrcpy video socket on port {local_port}")
+        try:
+            await asyncio.wait_for(
+                loop.sock_connect(self._video_socket, ('127.0.0.1', local_port)),
+                timeout=10.0
+            )
+            logger.info(f"[SCRCPY_SOCKET] ✓ 已连接到 scrcpy video socket: 127.0.0.1:{local_port}")
+        except asyncio.TimeoutError:
+            logger.error(f"[SCRCPY_SOCKET] ✗ 连接超时: 127.0.0.1:{local_port}")
+            raise
+        except Exception as e:
+            logger.error(f"[SCRCPY_SOCKET] ✗ 连接失败: {e}")
+            raise
 
     async def _connect_control_socket(self, local_port: int) -> None:
         """连接到 scrcpy 控制 socket"""
@@ -278,48 +370,87 @@ class ScrcpyClient:
         buffer = b""
 
         try:
-            # 读取设备元数据 (68 bytes)
+            logger.info(f"[SCRCPY_FRAME] 开始接收视频帧...")
+
+            # 读取设备元数据 (72 bytes for scrcpy 2.4)
             # 格式: [name:64][width:4][height:4]
-            device_meta = await self._recv_exact(68)
+            logger.info(f"[SCRCPY_FRAME] 读取设备元数据 (72 bytes)...")
+            device_meta = await self._recv_exact(72)
             if device_meta:
+                # 调试：打印原始字节
+                logger.info(f"[SCRCPY_FRAME] Raw device_meta hex: {device_meta.hex()}")
+                logger.info(f"[SCRCPY_FRAME] device_meta length: {len(device_meta)}")
+
                 # 解析设备名称 (64 bytes, 以 null 结尾)
                 device_name = device_meta[:64].rstrip(b'\x00').decode('utf-8', errors='ignore')
-                # 解析屏幕尺寸
+                # 解析屏幕尺寸 (big-endian uint32)
                 self._device_width = struct.unpack(">I", device_meta[64:68])[0]
-                self._device_height = struct.unpack(">I", device_meta[68:72])[0] if len(device_meta) >= 72 else self.config.max_size
+                self._device_height = struct.unpack(">I", device_meta[68:72])[0]
+
+                logger.info(f"[SCRCPY_FRAME] bytes[64:68] hex: {device_meta[64:68].hex()}")
+                logger.info(f"[SCRCPY_FRAME] bytes[68:72] hex: {device_meta[68:72].hex() if len(device_meta) >= 72 else 'N/A'}")
 
                 # 更新控制协议的屏幕尺寸
                 if self._control_protocol:
                     self._control_protocol.update_screen_size(self._device_width, self._device_height)
 
-                logger.debug(f"Device meta: name={device_name}, width={self._device_width}, height={self._device_height}")
+                logger.info(f"[SCRCPY_FRAME] ✓ 设备元数据: name={device_name}, width={self._device_width}, height={self._device_height}")
+            else:
+                logger.error(f"[SCRCPY_FRAME] ✗ 无法读取设备元数据")
+                return
 
             # 读取 dummy byte
-            await self._recv_exact(1)
+            logger.info(f"[SCRCPY_FRAME] 读取 dummy byte...")
+            dummy = await self._recv_exact(1)
+            if dummy:
+                logger.info(f"[SCRCPY_FRAME] ✓ dummy byte: {dummy.hex()}")
+            else:
+                logger.error(f"[SCRCPY_FRAME] ✗ 无法读取 dummy byte")
+                return
 
             # 读取 codec meta (4 bytes)
+            logger.info(f"[SCRCPY_FRAME] 读取 codec meta (4 bytes)...")
             codec_meta = await self._recv_exact(4)
             if codec_meta:
                 codec_id = struct.unpack(">I", codec_meta)[0]
                 codec = ScrcpyCodec.H265 if codec_id == 0x48457643 else ScrcpyCodec.H264
-                logger.debug(f"Codec: {codec.value}")
+                logger.info(f"[SCRCPY_FRAME] ✓ Codec: {codec.value} (id=0x{codec_id:08X})")
+            else:
+                logger.error(f"[SCRCPY_FRAME] ✗ 无法读取 codec meta")
+                return
 
+            logger.info(f"[SCRCPY_FRAME] ✓ 开始接收视频帧循环...")
+
+            frame_count = 0
             while self._running:
                 # 读取帧头 (12 bytes: PTS + size)
                 header = await self._recv_exact(12)
                 if not header:
+                    logger.warning(f"[SCRCPY_FRAME] 无法读取帧头，退出循环")
                     break
 
+                # 调试：打印帧头原始字节
+                if frame_count < 3:
+                    logger.info(f"[SCRCPY_FRAME] Frame header hex: {header.hex()}")
+
                 pts, size = struct.unpack(">QI", header)
+                frame_count += 1
+
+                if frame_count <= 5 or frame_count % 100 == 0:
+                    logger.info(f"[SCRCPY_FRAME] 收到帧 #{frame_count}: pts={pts}, size={size}")
 
                 # 读取帧数据
                 frame_data = await self._recv_exact(size)
                 if not frame_data:
+                    logger.warning(f"[SCRCPY_FRAME] 无法读取帧数据，退出循环")
                     break
 
                 # 解析帧元数据
                 # 前4字节是帧格式，如果是0x00则是关键帧
                 is_keyframe = len(frame_data) > 4 and frame_data[4] & 0x20 == 0
+
+                if frame_count <= 5:
+                    logger.info(f"[SCRCPY_FRAME] 帧 #{frame_count} 解析完成: is_keyframe={is_keyframe}, data_size={len(frame_data)}")
 
                 # 创建视频帧
                 frame = VideoFrame(
@@ -338,7 +469,7 @@ class ScrcpyClient:
                         if asyncio.iscoroutine(result):
                             await result
                     except Exception as e:
-                        logger.error(f"Frame callback error: {e}")
+                        logger.error(f"[SCRCPY_FRAME] 帧回调错误: {e}")
 
         except asyncio.CancelledError:
             pass
@@ -840,6 +971,9 @@ class ScrcpyManager:
     Scrcpy 管理器
     管理多个设备的屏幕捕获
     """
+
+    # 默认端口基址
+    DEFAULT_PORT = 27183
 
     def __init__(self, adb_path: str = "adb"):
         self.adb_path = adb_path
