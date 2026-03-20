@@ -55,7 +55,7 @@ services:
     command: ["/app/server"]
     environment:
       - SERVER_HOST=0.0.0.0
-      - ADVERTISE_HOST=${ADVERTISE_HOST:-192.168.3.63}
+      - ADVERTISE_HOST=${ADVERTISE_HOST:-192.168.3.62}
       - SERVER_PORT=8081
       - NATS_URL=nats://${NATS_USER:-admin}:${NATS_PASSWORD:-cloudphone123}@nats:4222
       - JWT_SECRET=${JWT_SECRET:-cloudphone-jwt-secret-key-2024}

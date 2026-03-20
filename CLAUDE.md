@@ -73,7 +73,7 @@ cd api-gateway && go test ./...         # API Gateway tests
 
 ```bash
 # Full deployment (requires DEPLOY_HOST)
-DEPLOY_HOST=root@192.168.3.63 make deploy
+DEPLOY_HOST=root@192.168.3.62 make deploy
 
 # Selective deployment
 make deploy-infra       # Infrastructure only (MongoDB, NATS, MinIO, Redis)
@@ -172,7 +172,7 @@ Agents can be deployed on any machine with Docker and NATS connectivity. Only 3 
 docker run -d --name cloudphone-agent --privileged \
   -e AGENT_ID=agent-beijing-01 \
   -e AGENT_HOST=192.168.1.100 \
-  -e NATS_URL='nats://user:pass@192.168.3.63:4222' \
+  -e NATS_URL='nats://user:pass@192.168.3.62:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 ```

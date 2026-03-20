@@ -5,7 +5,7 @@
 
 使用方法:
     # 先通过 API 获取 session_key，然后:
-    python tests/quick_stream_test.py --ws-url "ws://192.168.3.63:8081/ws/user" --session-key "eyJhbGci..."
+    python tests/quick_stream_test.py --ws-url "ws://192.168.3.62:8081/ws/user" --session-key "eyJhbGci..."
 """
 
 import argparse
@@ -167,7 +167,7 @@ async def send_touch_test(ws_url: str, session_key: str):
 
 def main():
     parser = argparse.ArgumentParser(description="快速 WebSocket 流测试")
-    parser.add_argument("--ws-url", required=True, help="WebSocket URL (如 ws://192.168.3.63:8081/ws/user)")
+    parser.add_argument("--ws-url", required=True, help="WebSocket URL (如 ws://192.168.3.62:8081/ws/user)")
     parser.add_argument("--session-key", required=True, help="会话密钥 (JWT)")
     parser.add_argument("--duration", type=int, default=10, help="测试时长(秒)")
     parser.add_argument("--test-touch", action="store_true", help="测试发送触摸命令")

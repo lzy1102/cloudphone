@@ -151,7 +151,7 @@ frontend: prepare-dirs
 	@if [ -z "$(VITE_WS_HOST)" ]; then \
 		echo "$(YELLOW)[WARN]$(NC) VITE_WS_HOST 未设置，使用默认值"; \
 	fi
-	@cd $(FRONTEND_DIR) && VITE_WS_HOST=$(or $(VITE_WS_HOST),192.168.3.63:8081) npm run build
+	@cd $(FRONTEND_DIR) && VITE_WS_HOST=$(or $(VITE_WS_HOST),192.168.3.62:8081) npm run build
 	@rm -rf $(DEPLOY_DIR)/frontend/dist
 	@mkdir -p $(DEPLOY_DIR)/frontend/dist
 	@cp -r $(FRONTEND_DIR)/dist/* $(DEPLOY_DIR)/frontend/dist/
@@ -237,7 +237,7 @@ deploy: build
 	@echo "$(GREEN)[INFO]$(NC) 部署到服务器..."
 	@if [ -z "$(DEPLOY_HOST)" ]; then \
 		echo "$(RED)[ERROR]$(NC) 请设置 DEPLOY_HOST 环境变量"; \
-		echo "例如: DEPLOY_HOST=root@192.168.3.63 make deploy"; \
+		echo "例如: DEPLOY_HOST=root@192.168.3.62 make deploy"; \
 		exit 1; \
 	fi
 	@rsync -avz --delete --exclude='.env' --exclude='node_modules' --exclude='__pycache__' --exclude='*.pyc' $(DEPLOY_DIR)/ $(DEPLOY_HOST):/opt/cloudphone/

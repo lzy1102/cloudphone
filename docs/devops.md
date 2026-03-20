@@ -160,7 +160,7 @@ jobs:
 
 | 配置项 | 值 |
 |--------|-----|
-| 服务器 IP | 192.168.3.63 |
+| 服务器 IP | 192.168.3.62 |
 | SSH 端口 | 22 |
 | 用户名 | root |
 | 密码 | Shenlan@123 |
@@ -170,26 +170,26 @@ jobs:
 
 ```bash
 # 使用 sshpass 自动登录（推荐用于脚本）
-sshpass -p 'Shenlan@123' ssh -o StrictHostKeyChecking=no root@192.168.3.63
+sshpass -p 'Shenlan@123' ssh -o StrictHostKeyChecking=no root@192.168.3.62
 
 # 使用密钥认证（推荐用于生产）
-ssh root@192.168.3.63
+ssh root@192.168.3.62
 
 # 使用 scp 传输文件
 sshpass -p 'Shenlan@123' scp -o StrictHostKeyChecking=no \
-    local-file.txt root@192.168.3.63:/opt/cloudphone/
+    local-file.txt root@192.168.3.62:/opt/cloudphone/
 
 # 使用 rsync 同步文件
 rsync -avz --delete \
     -e "ssh -o StrictHostKeyChecking=no" \
-    deploy/ root@192.168.3.63:/opt/cloudphone/
+    deploy/ root@192.168.3.62:/opt/cloudphone/
 ```
 
 #### 部署到测试服务器
 
 ```bash
 # 方法 1: 使用 Makefile 部署
-DEPLOY_HOST=root@192.168.3.63 make deploy
+DEPLOY_HOST=root@192.168.3.62 make deploy
 
 # 方法 2: 手动部署
 # 1. 本地构建
@@ -198,10 +198,10 @@ make build
 # 2. 传输到服务器
 rsync -avz --delete \
     -e "ssh -o StrictHostKeyChecking=no" \
-    deploy/ root@192.168.3.63:/opt/cloudphone/
+    deploy/ root@192.168.3.62:/opt/cloudphone/
 
 # 3. SSH 登录服务器启动服务
-ssh root@192.168.3.63
+ssh root@192.168.3.62
 cd /opt/cloudphone
 docker-compose -f docker-compose.infra.yml up -d
 docker-compose -f docker-compose.api.yml up -d
@@ -211,20 +211,20 @@ docker-compose -f docker-compose.api.yml up -d
 
 ```bash
 # 查看服务状态
-ssh root@192.168.3.63 "cd /opt/cloudphone && docker-compose ps"
+ssh root@192.168.3.62 "cd /opt/cloudphone && docker-compose ps"
 
 # 查看服务日志
-ssh root@192.168.3.63 "cd /opt/cloudphone && docker-compose logs -f api-gateway"
+ssh root@192.168.3.62 "cd /opt/cloudphone && docker-compose logs -f api-gateway"
 
 # 重启服务
-ssh root@192.168.3.63 "cd /opt/cloudphone && docker-compose restart api-gateway"
+ssh root@192.168.3.62 "cd /opt/cloudphone && docker-compose restart api-gateway"
 
 # 停止所有服务
-ssh root@192.168.3.63 "cd /opt/cloudphone && docker-compose down"
+ssh root@192.168.3.62 "cd /opt/cloudphone && docker-compose down"
 
 # 更新代码并重启
-rsync -avz --delete deploy/ root@192.168.3.63:/opt/cloudphone/
-ssh root@192.168.3.63 "cd /opt/cloudphone && docker-compose up -d --build"
+rsync -avz --delete deploy/ root@192.168.3.62:/opt/cloudphone/
+ssh root@192.168.3.62 "cd /opt/cloudphone && docker-compose up -d --build"
 ```
 
 ### 2.3 环境变量管理
@@ -345,16 +345,16 @@ make tidy-all            # 所有 Go 模块
 
 ```bash
 # 部署到测试服务器
-DEPLOY_HOST=root@192.168.3.63 make deploy
+DEPLOY_HOST=root@192.168.3.62 make deploy
 
 # 部署到生产服务器
-DEPLOY_HOST=root@192.168.3.63 make deploy
+DEPLOY_HOST=root@192.168.3.62 make deploy
 
 # 分模块部署
-DEPLOY_HOST=root@192.168.3.63 make deploy-infra      # 基础设施
-DEPLOY_HOST=root@192.168.3.63 make deploy-api        # API 服务
-DEPLOY_HOST=root@192.168.3.63 make deploy-services   # 微服务
-DEPLOY_HOST=root@192.168.3.63 make deploy-agent      # Agent
+DEPLOY_HOST=root@192.168.3.62 make deploy-infra      # 基础设施
+DEPLOY_HOST=root@192.168.3.62 make deploy-api        # API 服务
+DEPLOY_HOST=root@192.168.3.62 make deploy-services   # 微服务
+DEPLOY_HOST=root@192.168.3.62 make deploy-agent      # Agent
 ```
 
 ### 3.2 构建参数
@@ -515,7 +515,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-beijing-01 \
   -e AGENT_HOST=192.168.1.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.63:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 
@@ -526,7 +526,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-shanghai-01 \
   -e AGENT_HOST=192.168.2.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.63:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 ```
@@ -538,16 +538,16 @@ Stream Server 使用 JWT session_key，无状态设计：
 ```bash
 # Stream Server 1
 export SERVER_ID=stream-1
-export ADVERTISE_HOST=192.168.3.63
+export ADVERTISE_HOST=192.168.3.62
 export SERVER_PORT=8081
-export NATS_URL=nats://192.168.3.63:4222
+export NATS_URL=nats://192.168.3.62:4222
 export JWT_SECRET=your-jwt-secret
 
 docker-compose -f docker-compose.stream.yml up -d
 
 # Stream Server 2 (横向扩展示例)
 export SERVER_ID=stream-2
-export ADVERTISE_HOST=192.168.3.63  # 多机部署时使用不同服务器 IP
+export ADVERTISE_HOST=192.168.3.62  # 多机部署时使用不同服务器 IP
 # ... 其他配置同上
 ```
 

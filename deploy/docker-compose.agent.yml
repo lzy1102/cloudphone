@@ -4,7 +4,7 @@
 #
 # 使用方法:
 #   # 独立部署 (跨机房)
-#   AGENT_ID=agent-beijing-01 NATS_URL=nats://admin:password@192.168.3.63:4222 \
+#   AGENT_ID=agent-beijing-01 NATS_URL=nats://admin:password@192.168.3.62:4222 \
 #   docker-compose -f docker-compose.agent.yml up -d
 #
 #   # 集群部署 (同一 Docker 网络)

@@ -13,7 +13,7 @@
 7. 验证帧接收
 
 使用方法:
-    python tests/test_stream_flow.py --api http://192.168.3.63:8080 --device-name "Test Device"
+    python tests/test_stream_flow.py --api http://192.168.3.62:8080 --device-name "Test Device"
 """
 
 import argparse
@@ -542,7 +542,7 @@ async def main():
     # 推断 Stream URL
     if args.stream is None:
         # 从 API URL 推断
-        # http://192.168.3.63:8080 -> ws://192.168.3.63:8081
+        # http://192.168.3.62:8080 -> ws://192.168.3.62:8081
         api_host = args.api.replace("http://", "").replace("https://", "")
         stream_host = api_host.split(":")[0]
         args.stream = f"ws://{stream_host}:8081"

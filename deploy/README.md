@@ -4,7 +4,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│                    中央服务集群 (192.168.3.63)                      │
+│                    中央服务集群 (192.168.3.62)                      │
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                 │
 │  │   NATS      │  │   MinIO     │  │  MongoDB    │                 │
 │  │  (消息队列)  │  │   (存储)    │  │   (数据库)   │                 │
@@ -81,17 +81,17 @@
 
 ## 部署方式
 
-### 1. 中央服务器部署 (192.168.3.63)
+### 1. 中央服务器部署 (192.168.3.62)
 
 ```bash
 # 构建所有组件 (在开发机上)
 make build
 
 # 部署基础设施
-make deploy-infra DEPLOY_HOST=root@192.168.3.63
+make deploy-infra DEPLOY_HOST=root@192.168.3.62
 
 # 部署 API 服务
-make deploy-api DEPLOY_HOST=root@192.168.3.63
+make deploy-api DEPLOY_HOST=root@192.168.3.62
 
 # 在服务器上启动
 cd /opt/cloudphone
@@ -107,7 +107,7 @@ docker-compose -f docker-compose.api.yml up -d
 |------|------|------|
 | `AGENT_ID` | Agent 唯一标识 | `agent-beijing-01` |
 | `AGENT_HOST` | Agent 外部地址 (可选) | `192.168.1.100` |
-| `NATS_URL` | NATS 服务器地址 | `nats://192.168.3.63:4222` |
+| `NATS_URL` | NATS 服务器地址 | `nats://192.168.3.62:4222` |
 
 **北京机房 (192.168.1.100):**
 ```bash
@@ -117,7 +117,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-beijing-01 \
   -e AGENT_HOST=192.168.1.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.63:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 ```
@@ -130,7 +130,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-shanghai-01 \
   -e AGENT_HOST=192.168.2.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.63:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 ```
@@ -141,12 +141,12 @@ docker run -d \
 
 Stream Server 使用 JWT session_key，无状态设计，可横向扩展：
 
-**服务器 A (192.168.3.63):**
+**服务器 A (192.168.3.62):**
 ```bash
 export SERVER_ID=stream-1
-export ADVERTISE_HOST=192.168.3.63
+export ADVERTISE_HOST=192.168.3.62
 export SERVER_PORT=8081
-export NATS_URL=nats://192.168.3.63:4222
+export NATS_URL=nats://192.168.3.62:4222
 export JWT_SECRET=your-jwt-secret
 
 docker-compose -f docker-compose.stream.yml up -d
@@ -157,7 +157,7 @@ docker-compose -f docker-compose.stream.yml up -d
 export SERVER_ID=stream-2
 export ADVERTISE_HOST=<服务器B的IP>  # 多机部署时使用不同 IP
 export SERVER_PORT=8081
-export NATS_URL=nats://192.168.3.63:4222
+export NATS_URL=nats://192.168.3.62:4222
 export JWT_SECRET=your-jwt-secret
 
 docker-compose -f docker-compose.stream.yml up -d
@@ -167,21 +167,21 @@ docker-compose -f docker-compose.stream.yml up -d
 
 | 服务 | 地址 | 说明 |
 |------|------|------|
-| 前端 | http://192.168.3.63/ | Nginx |
-| API | http://192.168.3.63:8080/ | API Gateway |
-| Stream | ws://192.168.3.63:8081/ | WebSocket |
-| NATS | 192.168.3.63:4222 | Agent 连接 |
+| 前端 | http://192.168.3.62/ | Nginx |
+| API | http://192.168.3.62:8080/ | API Gateway |
+| Stream | ws://192.168.3.62:8081/ | WebSocket |
+| NATS | 192.168.3.62:4222 | Agent 连接 |
 
 ## 健康检查
 
 ```bash
 # 基础设施
-curl http://192.168.3.63:8222/healthz  # NATS
-curl http://192.168.3.63:9000/minio/health/live  # MinIO
+curl http://192.168.3.62:8222/healthz  # NATS
+curl http://192.168.3.62:9000/minio/health/live  # MinIO
 
 # API 服务
-curl http://192.168.3.63:8080/health
-curl http://192.168.3.63:8081/health  # Stream Server
+curl http://192.168.3.62:8080/health
+curl http://192.168.3.62:8081/health  # Stream Server
 
 # Agent (进程检查)
 docker exec cloudphone-agent pgrep -f "python.*main.py"
@@ -202,12 +202,12 @@ REDIS_PASSWORD=SecureRedisPassword123
 MINIO_PASSWORD=SecureMinioPassword123
 
 # ===== 云端服务器地址 =====
-CLOUD_SERVER=192.168.3.63
+CLOUD_SERVER=192.168.3.62
 ```
 
 ## 完整部署示例
 
-### 云端服务器 (192.168.3.63)
+### 云端服务器 (192.168.3.62)
 
 ```bash
 # 1. 克隆代码
@@ -229,7 +229,7 @@ docker-compose -f docker-compose.simple.yml up -d --build
 docker-compose -f docker-compose.simple.yml ps
 ```
 
-### Stream 服务器 (192.168.3.63)
+### Stream 服务器 (192.168.3.62)
 
 ```bash
 # 1. 克隆代码
@@ -239,8 +239,8 @@ cd /opt/cloudphone/deploy
 # 2. 启动 Stream Server
 SERVER_ID=stream-1 \
 SERVER_PORT=8081 \
-REDIS_URL=redis://:password@192.168.3.63:6379/0 \
-NATS_URL=nats://192.168.3.63:4222 \
+REDIS_URL=redis://:password@192.168.3.62:6379/0 \
+NATS_URL=nats://192.168.3.62:4222 \
 JWT_SECRET=your-jwt-secret \
 docker-compose -f docker-compose.stream.yml up -d
 ```
@@ -255,7 +255,7 @@ cd /opt/cloudphone/deploy
 # 2. 启动 Agent
 AGENT_ID=agent-001 \
 AGENT_NAME="Agent Node 1" \
-NATS_URL=nats://192.168.3.63:4222 \
+NATS_URL=nats://192.168.3.62:4222 \
 docker-compose -f docker-compose.agent.yml up -d
 ```
 

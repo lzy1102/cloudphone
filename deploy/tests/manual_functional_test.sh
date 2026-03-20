@@ -5,7 +5,7 @@
 #
 # 示例:
 #   ./manual_functional_test.sh http://localhost:8080
-#   ./manual_functional_test.sh http://192.168.3.63:8080 eyJhbGciOi...
+#   ./manual_functional_test.sh http://192.168.3.62:8080 eyJhbGciOi...
 
 set -e
 

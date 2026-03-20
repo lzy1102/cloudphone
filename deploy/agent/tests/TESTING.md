@@ -605,11 +605,11 @@ class TestDeviceLifecycle:
 ```bash
 # 完整的流媒体流程测试
 cd agent
-python tests/test_stream_flow.py --api http://192.168.3.63:8080
+python tests/test_stream_flow.py --api http://192.168.3.62:8080
 
 # 快速 WebSocket 测试
 python tests/quick_stream_test.py \
-    --ws-url "ws://192.168.3.63:8081/ws/user" \
+    --ws-url "ws://192.168.3.62:8081/ws/user" \
     --session-key "eyJhbGci..."
 ```
 
@@ -619,8 +619,8 @@ python tests/quick_stream_test.py \
 #!/bin/bash
 # tests/manual_test.sh
 
-API_URL="http://192.168.3.63:8080"
-STREAM_URL="ws://192.168.3.63:8081"
+API_URL="http://192.168.3.62:8080"
+STREAM_URL="ws://192.168.3.62:8081"
 
 echo "=== Agent 手动测试脚本 ==="
 
@@ -700,7 +700,7 @@ pytest tests/integration/ -v --nats-url=nats://localhost:4222
 
 ```bash
 # 需要完整环境运行
-python tests/test_stream_flow.py --api http://192.168.3.63:8080
+python tests/test_stream_flow.py --api http://192.168.3.62:8080
 ```
 
 ## 5. 测试检查清单
