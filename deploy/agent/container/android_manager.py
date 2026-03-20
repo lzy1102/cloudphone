@@ -107,6 +107,33 @@ class AndroidContainerManager:
         # 初始化标志
         self._initialized = False
 
+        # KVM 支持缓存
+        self._kvm_supported: Optional[bool] = None
+
+    @staticmethod
+    def check_kvm_support() -> bool:
+        """检查系统是否支持 KVM 硬件加速
+
+        Returns:
+            True 如果 /dev/kvm 存在且可访问
+        """
+        kvm_path = "/dev/kvm"
+        if not os.path.exists(kvm_path):
+            logger.info("KVM not supported: /dev/kvm does not exist")
+            return False
+
+        try:
+            # 检查是否可读写
+            if os.access(kvm_path, os.R_OK | os.W_OK):
+                logger.info("KVM supported: /dev/kvm is accessible")
+                return True
+            else:
+                logger.info("KVM not supported: /dev/kvm exists but not accessible")
+                return False
+        except Exception as e:
+            logger.warning(f"KVM check failed: {e}")
+            return False
+
     async def initialize(self):
         """初始化管理器"""
         if self._initialized:
@@ -132,8 +159,17 @@ class AndroidContainerManager:
         if not await self.adb_client.is_available():
             logger.warning("ADB is not available, some features will be limited")
 
+        # 检查 KVM 支持
+        self._kvm_supported = self.check_kvm_support()
+        if not self._kvm_supported:
+            logger.warning(
+                "KVM not supported! Android containers will run in QEMU emulation mode. "
+                "This is VERY slow and may have network connectivity issues. "
+                "For production, use a server with KVM support (/dev/kvm)."
+            )
+
         self._initialized = True
-        logger.info("Android container manager initialized")
+        logger.info(f"Android container manager initialized (KVM: {self._kvm_supported})")
 
     async def create_device(
         self,
@@ -153,6 +189,16 @@ class AndroidContainerManager:
         await self.initialize()
 
         logger.info(f"Creating Android device: {device_id}, proxy_enabled={config.proxy_enabled}")
+
+        # KVM 支持检查 - 如果没有 KVM， 强制使用端口映射模式
+        # 因为 QEMU 模拟模式下网络不稳定
+        if config.internal_network and not self._kvm_supported:
+            logger.warning(
+                f"KVM not supported, forcing port mapping mode for device {device_id}. "
+                f"Internal network mode requires KVM for proper network connectivity."
+            )
+            config.internal_network = False
+            logger.info(f"Switched to port mapping mode for device {device_id}")
 
         # 分配端口 - 为每个服务单独分配端口
         adb_port = await self.port_manager.allocate(device_id, PortType.ADB)
@@ -223,26 +269,40 @@ class AndroidContainerManager:
                 )
             else:
                 # 无代理，直接创建
+                # 网络配置取决于 KVM 支持情况
+                if config.internal_network:
+                    # KVM 支持: 使用指定的内部网络
+                    container_network = config.network
+                    container_ports = None  # 内部网络不需要端口映射
+                else:
+                    # KVM 不支持: 使用 host 网络模式 + 端口映射
+                    # 这样可以绕过 QEMU SLIRP 网络问题
+                    container_network = "host"
+                    # host 模式仍需要端口映射，让每个设备使用不同端口
+                    container_ports = port_mappings
+                    logger.info(f"Using host network mode with port mapping for device {device_id} (no KVM)")
+
                 container_id = await self.runtime.create_container(
                     name=f"cloudphone-{device_id}",
                     image=config.image,
                     environment=environment,
-                    ports=port_mappings,
+                    ports=container_ports,
                     cpu_quota=config.cpu_cores * 100000,
                     memory_limit=config.memory_mb,
                     labels=labels,
-                    network=config.network,
+                    network=container_network,
                     privileged=True,  # Android 模拟器需要特权模式
                 )
 
             # 确定 ADB 连接地址
-            # 内部网络模式使用容器名，传统模式使用 host.docker.internal
+            # 内部网络模式使用容器名，host 网络模式使用映射的宿主机端口
             if config.internal_network:
                 adb_host = f"cloudphone-{device_id}"
                 adb_port = 5555  # 内部网络使用容器内部端口
             else:
+                # host 网络模式: 通过 host.docker.internal 访问映射到宿主机的端口
                 adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
-                adb_port = ports[PortType.ADB]  # 传统模式使用宿主机映射端口
+                adb_port = ports[PortType.ADB]  # 使用映射后的宿主机端口
 
             # 创建设备信息
             device_info = AndroidDeviceInfo(
@@ -859,10 +919,8 @@ class AndroidContainerManager:
                     "memory": device.config.memory_mb if device.config else 4096,
                     "network": device.config.network if device.config else None,
                     "android": {
-                        "width": device.config.width if device.config else 720,
-                        "height": device.config.height if device.config else 1280,
+                        "resolution": device.config.resolution if device.config else "720x1280",
                         "dpi": device.config.dpi if device.config else 320,
-                        "fps": device.config.fps if device.config else 60,
                     },
                     "ports": {
                         "adb": device.ports.get("adb", 5555) if device.ports else 5555,
@@ -1004,20 +1062,40 @@ class AndroidContainerManager:
 
             # 4. 创建容器配置
             from .android_manager import AndroidDeviceConfig
+
+            # 获取分辨率，支持旧格式 (width/height) 和新格式 (resolution)
+            android_config = config.get("android", {})
+            if "resolution" in android_config:
+                resolution = android_config["resolution"]
+            elif "width" in android_config and "height" in android_config:
+                resolution = f"{android_config['width']}x{android_config['height']}"
+            else:
+                resolution = "720x1280"
+
+            # 获取网络配置，如果 manifest 中没有则使用默认值
+            network = config.get("network")
+            if not network:
+                network = "cloudphone_cloudphone-network"
+                logger.info(f"No network in manifest, using default: {network}")
+
             restore_config = AndroidDeviceConfig(
                 name=identity.get("device_name", device_id),
                 image=actual_image,
                 cpu_cores=config.get("cpu", 2),
                 memory_mb=config.get("memory", 4096),
-                width=config.get("android", {}).get("width", 720),
-                height=config.get("android", {}).get("height", 1280),
-                dpi=config.get("android", {}).get("dpi", 320),
-                fps=config.get("android", {}).get("fps", 60),
-                network=config.get("network"),
+                resolution=resolution,
+                dpi=android_config.get("dpi", 320),
+                network=network,
             )
 
             # 5. 创建设备（使用恢复的配置）
-            logger.info(f"Creating device {device_id} from backup")
+            logger.info(f"Creating device {device_id} from backup with config:")
+            logger.info(f"  - image: {restore_config.image}")
+            logger.info(f"  - network: {restore_config.network}")
+            logger.info(f"  - internal_network: {restore_config.internal_network}")
+            logger.info(f"  - cpu_cores: {restore_config.cpu_cores}")
+            logger.info(f"  - memory_mb: {restore_config.memory_mb}")
+            logger.info(f"  - resolution: {restore_config.resolution}")
             device_info = await self.create_device(device_id, restore_config)
 
             if not device_info:

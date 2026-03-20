@@ -424,6 +424,7 @@ class DockerRuntime(ContainerRuntime):
         # 网络
         if network:
             args.extend(["--network", network])
+            logger.info(f"Creating container with network: {network}")
 
         # 特权模式
         if privileged:
@@ -453,6 +454,12 @@ class DockerRuntime(ContainerRuntime):
 
         container_id = stdout.strip()
         logger.info(f"Container created: {container_id[:12]}")
+
+        # 记录容器网络信息
+        networks = await self.get_container_networks(container_id)
+        if networks:
+            logger.info(f"Container {container_id[:12]} connected to networks: {networks}")
+
         return container_id
 
     async def start_container(self, container_id: str) -> bool:
@@ -625,6 +632,37 @@ class DockerRuntime(ContainerRuntime):
         except Exception as e:
             logger.error(f"Failed to parse container stats: {e}")
             return None
+
+    async def get_container_networks(self, container_id: str) -> Dict[str, str]:
+        """获取容器连接的网络及其 IP 地址
+
+        Args:
+            container_id: 容器 ID 或名称
+
+        Returns:
+            Dict[network_name, ip_address]
+        """
+        exit_code, stdout, stderr = await self._run_command(
+            ["inspect", "--format", "{{json .NetworkSettings.Networks}}", container_id],
+            timeout=10
+        )
+
+        if exit_code != 0:
+            logger.warning(f"Failed to get container networks: {stderr}")
+            return {}
+
+        try:
+            networks = json.loads(stdout.strip())
+            result = {}
+            for network_name, network_data in networks.items():
+                ip = network_data.get("IPAddress", "")
+                if ip:
+                    result[network_name] = ip
+            logger.debug(f"Container {container_id[:12]} networks: {result}")
+            return result
+        except Exception as e:
+            logger.error(f"Failed to parse container networks: {e}")
+            return {}
 
     async def list_containers(
         self,
@@ -1052,121 +1090,6 @@ class DockerRuntime(ContainerRuntime):
             return False
 
         return True
-
-    async def commit_container(
-        self,
-        container_id: str,
-        image_name: str,
-        timeout: int = 60,
-    ) -> bool:
-        """将容器提交为镜像
-
-        Args:
-            container_id: 容器ID
-            image_name: 新镜像名称
-
-        Returns:
-            是否成功
-        """
-        logger.info(f"Committing container {container_id} to image {image_name}")
-
-        exit_code, _, stderr = await self._run_command(
-            ["commit", container_id, image_name],
-            timeout=timeout
-        )
-
-        if exit_code != 0:
-            logger.error(f"Failed to commit container: {stderr}")
-            return False
-
-        return True
-
-    async def save_image(
-        self,
-        image_name: str,
-        timeout: int = 600,
-    ) -> Optional[bytes]:
-        """保存镜像为 tar 格式
-
-        Args:
-            image_name: 镜像名称
-            timeout: 超时时间
-
-        Returns:
-            tar 格式的镜像数据或 None
-        """
-        logger.info(f"Saving image: {image_name}")
-
-        try:
-            process = await asyncio.create_subprocess_exec(
-                self.binary, "save", image_name,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(),
-                timeout=timeout
-            )
-
-            if process.returncode == 0 and stdout:
-                logger.info(f"Image saved, size: {len(stdout)} bytes")
-                return stdout
-            else:
-                err_msg = stderr.decode() if stderr else "Unknown error"
-                logger.error(f"Failed to save image: {err_msg}")
-                return None
-
-        except asyncio.TimeoutError:
-            logger.error(f"Image save timed out after {timeout}s")
-            return None
-        except Exception as e:
-            logger.error(f"Image save error: {e}")
-            return None
-
-    async def load_image(
-        self,
-        data: bytes,
-        timeout: int = 600,
-    ) -> bool:
-        """从 tar 格式加载镜像
-
-        Args:
-            data: tar 格式的镜像数据
-            timeout: 超时时间
-
-        Returns:
-            是否成功
-        """
-        logger.info(f"Loading image, size: {len(data)} bytes")
-
-        try:
-            process = await asyncio.create_subprocess_exec(
-                self.binary, "load",
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(input=data),
-                timeout=timeout
-            )
-
-            if process.returncode == 0:
-                logger.info(f"Image loaded: {stdout.decode() if stdout else 'OK'}")
-                return True
-            else:
-                err_msg = stderr.decode() if stderr else "Unknown error"
-                logger.error(f"Failed to load image: {err_msg}")
-                return False
-
-        except asyncio.TimeoutError:
-            logger.error(f"Image load timed out after {timeout}s")
-            return False
-        except Exception as e:
-            logger.error(f"Image load error: {e}")
-            return False
 
 
 class PodmanRuntime(DockerRuntime):

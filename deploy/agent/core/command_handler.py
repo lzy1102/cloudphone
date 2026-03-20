@@ -390,13 +390,16 @@ class CommandHandler:
             tar_size = os.path.getsize(tar_path)
             logger.info(f"Uploading backup tar: {tar_path}, size: {tar_size / (1024*1024):.2f} MB")
 
+            # 读取文件内容到内存
+            with open(tar_path, "rb") as f:
+                tar_content = f.read()
+
             async with httpx.AsyncClient(timeout=timeout + 120) as client:
-                with open(tar_path, "rb") as f:
-                    response = await client.put(
-                        upload_url,
-                        content=f,
-                        headers=upload_headers or {"Content-Type": "application/octet-stream"},
-                    )
+                response = await client.put(
+                    upload_url,
+                    content=tar_content,
+                    headers=upload_headers or {"Content-Type": "application/octet-stream"},
+                )
 
                 if response.status_code not in [200, 204]:
                     return {
