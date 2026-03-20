@@ -98,7 +98,11 @@
       <div>FPS: {{ fps }}</div>
       <div>延迟: {{ latency }}ms</div>
       <div>帧: {{ frameCount }}</div>
+      <div v-if="droppedFrames > 0" class="stat-warning">丢帧: {{ droppedFrames }}</div>
       <div v-if="jitter > 0">抖动: {{ jitter.toFixed(2) }}ms</div>
+      <div v-if="decoderStats && decoderStats.latency" class="stat-detail">
+        P95: {{ decoderStats.latency.p95.toFixed(1) }}ms
+      </div>
     </div>
   </div>
 </template>
@@ -113,10 +117,11 @@ import {
   UnifiedStats,
   TouchEvent,
 } from '@/utils/deviceConnection'
-import { FrameDecoder } from '@/utils/frameDecoder'
+import { FrameDecoder, SmartFrameBuffer, type FrameStats, type FrameDecoderConfig } from '@/utils/frameDecoder'
 import { VideoFrame } from '@/utils/websocket'
 import { useUserStore } from '@/stores/user'
 import { deviceApi, StreamSession } from '@/api/device'
+import { getLatencyTracker, type LatencyBreakdown } from '@/utils/latencyTracker'
 
 // Props
 interface Props {
@@ -173,6 +178,8 @@ const latency = ref(0)
 const jitter = ref(0)
 const frameCount = ref(0)
 const bytesReceived = ref(0)
+const droppedFrames = ref(0)  // 丢帧数
+const decoderStats = ref<FrameStats | null>(null)  // 解码器统计
 
 // 统一客户端
 let client: UnifiedDeviceClient | null = null
@@ -180,12 +187,24 @@ let client: UnifiedDeviceClient | null = null
 // 当前会话 ID (用于释放锁)
 let currentSessionId: string | null = null
 
-// 帧解码器 (用于 WebSocket)
+// 帧解码器 (用于 WebSocket) - 优化版本
 let frameDecoder: FrameDecoder | null = null
+let frameBuffer: SmartFrameBuffer | null = null
+
+// 延迟跟踪器
+const latencyTracker = getLatencyTracker({ enableLogging: false, maxSamples: 300 })
 
 // 帧率计算
 let fpsCounter = 0
 let fpsTimer: ReturnType<typeof setInterval> | null = null
+
+// 解码器配置
+const decoderConfig: FrameDecoderConfig = {
+  targetLatency: 30,
+  maxLatency: 50,
+  enableDropping: true,
+  monitorStats: true,
+}
 
 // Canvas 样式
 const canvasStyle = computed(() => ({
@@ -227,6 +246,24 @@ onMounted(() => {
   fpsTimer = setInterval(() => {
     fps.value = fpsCounter
     fpsCounter = 0
+
+    // 更新解码器统计
+    if (frameDecoder) {
+      const stats = frameDecoder.getStats()
+      decoderStats.value = stats
+      droppedFrames.value = stats.totalDropped
+
+      // 更新延迟
+      if (stats.latency) {
+        latency.value = Math.round(stats.latency.p95)
+      }
+    }
+
+    // 更新帧缓冲统计
+    if (frameBuffer && props.showStats) {
+      const bufferStats = frameBuffer.getStats()
+      // console.log('[FrameBuffer]', bufferStats)
+    }
   }, 1000)
 })
 
@@ -237,6 +274,9 @@ onUnmounted(() => {
   if (fpsTimer) {
     clearInterval(fpsTimer)
   }
+
+  // 停止延迟跟踪日志
+  latencyTracker.stopLogging()
 })
 
 // 监听设备变化
@@ -316,9 +356,16 @@ async function disconnect() {
   connected.value = false
   activeProtocol.value = null
 
+  // 销毁帧解码器
   if (frameDecoder) {
     frameDecoder.destroy()
     frameDecoder = null
+  }
+
+  // 清理帧缓冲
+  if (frameBuffer) {
+    frameBuffer.clear()
+    frameBuffer = null
   }
 
   // 释放设备锁
@@ -331,6 +378,10 @@ async function disconnect() {
     }
     currentSessionId = null
   }
+
+  // 重置统计
+  droppedFrames.value = 0
+  decoderStats.value = null
 }
 
 /**
@@ -353,9 +404,19 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
   emit('connect', protocol)
   emit('protocolChange', protocol)
 
-  // WebSocket 模式需要初始化帧解码器
+  // WebSocket 模式需要初始化帧解码器和智能缓冲
   if (protocol === 'websocket' && canvasRef.value) {
-    frameDecoder = new FrameDecoder(canvasRef.value)
+    // 创建优化后的帧解码器
+    frameDecoder = new FrameDecoder(canvasRef.value, decoderConfig)
+
+    // 创建智能帧缓冲
+    frameBuffer = new SmartFrameBuffer(
+      decoderConfig.targetLatency,
+      decoderConfig.maxLatency,
+      3 // 最大缓冲 3 帧
+    )
+
+    console.log('[DevicePlayer] Optimized frame decoder initialized')
   }
 
   console.log(`[DevicePlayer] Connected via ${protocol.toUpperCase()}`)
@@ -384,16 +445,22 @@ function handleError(error: Error) {
 function handleFrame(frame: VideoFrame) {
   if (activeProtocol.value !== 'websocket') return
 
+  // 使用延迟跟踪器标记接收时间
+  // 注意：这里使用 frameId 如果需要精确跟踪，可以添加到 VideoFrame 结构
+
   if (frameDecoder) {
+    // 解码器内部会处理丢帧策略
     frameDecoder.decode(frame)
   }
 
+  // 统计
   fpsCounter++
   frameCount.value++
   bytesReceived.value += frame.data.byteLength
 
-  // 更新延迟
-  latency.value = Math.round(Date.now() - frame.timestamp)
+  // 更新延迟（粗略估计）
+  const frameLatency = Date.now() - frame.timestamp
+  latency.value = Math.round(frameLatency)
 }
 
 /**
@@ -741,5 +808,14 @@ defineExpose({
   color: #fff;
   font-family: monospace;
   line-height: 1.6;
+}
+
+.stat-warning {
+  color: #ff9800;
+}
+
+.stat-detail {
+  color: #4caf50;
+  font-size: 11px;
 }
 </style>

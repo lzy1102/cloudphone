@@ -177,6 +177,10 @@
             <el-link type="primary" @click="$router.push('/proxies')">去添加</el-link>
           </div>
         </el-form-item>
+        <el-form-item label="自动启动">
+          <el-switch v-model="createForm.auto_start" />
+          <span class="form-tip">创建后自动启动设备</span>
+        </el-form-item>
         <el-form-item label="标签">
           <el-select v-model="createForm.tags" multiple placeholder="选择标签" style="width: 100%">
             <el-option label="测试" value="test" />
@@ -258,6 +262,7 @@ const createForm = reactive({
   tags: [] as string[],
   proxy_enabled: false,
   proxy_id: '',
+  auto_start: true, // 默认自动启动
 })
 const createRules: FormRules = {
   name: [
@@ -361,8 +366,11 @@ async function createDevice() {
       }
     }
 
+    // 添加自动启动选项
+    request.auto_start = createForm.auto_start
+
     await deviceApi.create(request)
-    ElMessage.success('设备创建成功')
+    ElMessage.success(createForm.auto_start ? '设备创建并启动成功' : '设备创建成功')
     createDialogVisible.value = false
     fetchDevices()
   } catch (error) {
@@ -542,6 +550,12 @@ onMounted(() => {
 
 .search-form {
   margin-bottom: 20px;
+}
+
+.form-tip {
+  margin-left: 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 .batch-actions {

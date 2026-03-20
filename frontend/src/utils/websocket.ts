@@ -66,6 +66,8 @@ export interface WebSocketClientOptions {
   onDisconnect?: () => void
   reconnectInterval?: number
   maxReconnectAttempts?: number
+  enableExponentialBackoff?: boolean // 启用指数退避
+  fastReconnect?: boolean // 快速重连（首次断线立即重连）
 }
 
 export class DeviceWebSocketClient {
@@ -75,6 +77,7 @@ export class DeviceWebSocketClient {
   private isConnecting = false
   private isIntentionallyClosed = false
   private pingInterval: ReturnType<typeof setInterval> | null = null
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private stats = {
     framesReceived: 0,
     bytesReceived: 0,
@@ -85,6 +88,8 @@ export class DeviceWebSocketClient {
     this.options = {
       reconnectInterval: 3000,
       maxReconnectAttempts: 5,
+      enableExponentialBackoff: true,
+      fastReconnect: true,
       ...options,
     }
   }
@@ -117,7 +122,7 @@ export class DeviceWebSocketClient {
 
       this.ws.onopen = () => {
         this.isConnecting = false
-        this.reconnectAttempts = 0
+        this.resetReconnectAttempts()
         console.log('[WebSocket] Connected to device:', this.options.deviceId)
 
         // 发送连接消息
@@ -169,11 +174,22 @@ export class DeviceWebSocketClient {
   disconnect(): void {
     this.isIntentionallyClosed = true
     this.stopPing()
+    this.clearReconnectTimer()
 
     if (this.ws) {
       this.send(MessageType.DISCONNECT, {})
       this.ws.close(1000, 'User disconnect')
       this.ws = null
+    }
+  }
+
+  /**
+   * 清除重连定时器
+   */
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
     }
   }
 
@@ -303,17 +319,42 @@ export class DeviceWebSocketClient {
    * 尝试重连
    */
   private attemptReconnect(): void {
-    if (this.reconnectAttempts >= (this.options.maxReconnectAttempts || 5)) {
+    const maxAttempts = this.options.maxReconnectAttempts || 5
+
+    if (this.reconnectAttempts >= maxAttempts) {
       console.error('[WebSocket] Max reconnect attempts reached')
+      this.options.onError?.(new Event('MaxReconnectAttemptsReached'))
       return
     }
 
     this.reconnectAttempts++
-    console.log(`[WebSocket] Reconnecting in ${this.options.reconnectInterval}ms (attempt ${this.reconnectAttempts})`)
+    this.clearReconnectTimer()
 
-    setTimeout(() => {
+    // 计算重连延迟
+    let delay = this.options.reconnectInterval || 3000
+
+    if (this.options.enableExponentialBackoff) {
+      // 指数退避：延迟 = 基础延迟 * 2^(重连次数-1)
+      delay = Math.min(delay * Math.pow(2, this.reconnectAttempts - 1), 30000) // 最大 30 秒
+    }
+
+    // 快速重连：首次断线立即重连
+    if (this.options.fastReconnect && this.reconnectAttempts === 1) {
+      delay = 0
+    }
+
+    console.log(`[WebSocket] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${maxAttempts})`)
+
+    this.reconnectTimer = setTimeout(() => {
       this.connect()
-    }, this.options.reconnectInterval)
+    }, delay)
+  }
+
+  /**
+   * 重置重连计数器（连接成功后调用）
+   */
+  private resetReconnectAttempts(): void {
+    this.reconnectAttempts = 0
   }
 }
 
