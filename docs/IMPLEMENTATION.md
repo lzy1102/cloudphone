@@ -386,14 +386,33 @@ chmod +x test_all.sh
 
 ### 5.3 Agent 配置
 
+**必需配置 (仅 3 项即可分布式部署):**
+
 | 变量名 | 说明 | 默认值 |
 |--------|------|--------|
 | AGENT_ID | Agent 唯一标识 | agent-001 |
-| AGENT_NAME | Agent 名称 | Agent Node 1 |
-| NATS_URL | NATS 连接串 | - |
-| MINIO_ENDPOINT | MinIO 端点 | minio:9000 |
-| MINIO_ACCESS_KEY | MinIO 访问密钥 | - |
-| MINIO_SECRET_KEY | MinIO 密钥 | - |
+| AGENT_HOST | Agent 外部访问地址 | - |
+| NATS_URL | NATS 连接串 | nats://localhost:4222 |
+
+**可选配置:**
+
+| 变量名 | 说明 | 默认值 |
+|--------|------|--------|
+| AGENT_NAME | Agent 名称 | (使用 AGENT_ID) |
+| MAX_DEVICES | 最大设备数 | 50 |
+| LOG_LEVEL | 日志级别 | INFO |
+
+> **注意**: Agent 是纯后台服务，不暴露 HTTP 端口。所有通信通过 NATS 进行。
+
+**代理配置 (可选):**
+
+| 变量名 | 说明 | 默认值 |
+|--------|------|--------|
+| PROXY_ENABLED | 是否启用代理 | false |
+| PROXY_URL | 代理地址 | - |
+| PROXY_DNS | DNS 服务器 | 8.8.8.8 |
+
+> ⚠️ **注意**: Agent 不再需要 MINIO 配置。存储操作使用预签名 URL，由 API Gateway 生成并通过命令传递。
 
 ### 5.4 Nginx 配置
 

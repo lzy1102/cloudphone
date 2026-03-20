@@ -44,8 +44,21 @@
                                     │  Vue 3 + WebCodecs + Canvas + WebSocket │
                                     └───────────────┬─────────────────────────┘
                                                     │
-                                                    │ WSS (视频流 + 控制指令)
+                                                    │ WebSocket (JWT session_key)
+                                                    ▼
+                                    ┌───────────────────────────────┐
+                                    │        Stream Server          │
+                                    │       (无状态中转服务)         │
+                                    │         :8081                 │
+                                    │                               │
+                                    │  - User WebSocket 接入        │
+                                    │  - Agent WebSocket 接入       │
+                                    │  - JWT session_key 验证       │
+                                    │  - 帧/控制消息中转            │
+                                    └───────────────┬───────────────┘
                                                     │
+                                                    │ WebSocket (JWT session_key)
+                                                    │ Agent 出站连接
                     ┌───────────────────────────────┼───────────────────────────────┐
                     │                               │                               │
                     ▼                               ▼                               ▼
@@ -53,18 +66,14 @@
             │    Agent-01   │               │    Agent-02   │               │    Agent-NN   │
             │    (Python)   │               │    (Python)   │               │    (Python)   │
             │               │               │               │               │               │
-            │ ┌───────────┐ │               │ ┌───────────┐ │               │ ┌───────────┐ │
-            │ │  scrcpy   │ │               │ │  scrcpy   │ │               │ │  scrcpy   │ │
-            │ │  推流模块  │ │               │ │  推流模块  │ │               │ │  推流模块  │ │
-            │ └───────────┘ │               │ └───────────┘ │               │ └───────────┘ │
-            │ ┌───────────┐ │               │ ┌───────────┐ │               │ ┌───────────┐ │
-            │ │ scrcpy    │ │               │ │ scrcpy    │ │               │ │ scrcpy    │ │
-            │ │ 控制模块  │ │               │ │ 控制模块  │ │               │ │ 控制模块  │ │
-            │ └───────────┘ │               │ └───────────┘ │               │ └───────────┘ │
-            │ ┌───────────┐ │               │ ┌───────────┐ │               │ ┌───────────┐ │
-            │ │  Airtest  │ │               │ │  Airtest  │ │               │ │  Airtest  │ │
-            │ │ 自动化引擎 │ │               │ │ 自动化引擎 │ │               │ │ 自动化引擎 │ │
-            │ └───────────┘ │               │ └───────────┘ │               │ └───────────┘ │
+            │ NATS-only:    │               │ NATS-only:    │               │ NATS-only:    │
+            │ - 命令订阅    │               │ - 命令订阅    │               │ - 命令订阅    │
+            │ - 事件发布    │               │ - 事件发布    │               │ - 事件发布    │
+            │ - 存储URL请求 │               │ - 存储URL请求 │               │ - 存储URL请求 │
+            │               │               │               │               │               │
+            │ WebSocket出站:│               │ WebSocket出站:│               │ WebSocket出站:│
+            │ - 视频推流    │               │ - 视频推流    │               │ - 视频推流    │
+            │ - 控制接收    │               │ - 控制接收    │               │ - 控制接收    │
             │               │               │               │               │               │
             │  ┌─────────┐  │               │  ┌─────────┐  │               │  ┌─────────┐  │
             │  │Android-1│  │               │  │Android-1│  │               │  │Android-1│  │
@@ -81,11 +90,12 @@
                                     ┌───────────────────────────────┐
                                     │         API Gateway           │
                                     │    (Golang + Gin + NATS)      │
+                                    │           :8080               │
                                     │                               │
-                                    │  ┌─────────────────────────┐  │
-                                    │  │   用户认证 / 设备管理    │  │
-                                    │  │   任务调度 / 备份管理    │  │
-                                    │  └─────────────────────────┘  │
+                                    │  - REST API                   │
+                                    │  - JWT 认证                   │
+                                    │  - Redis 分布式锁             │
+                                    │  - Presigned URL 生成         │
                                     └───────────────┬───────────────┘
                                                     │
                     ┌───────────────────────────────┼───────────────────────────────┐
@@ -97,15 +107,26 @@
             └───────────────┘               └───────────────┘               └───────────────┘
 ```
 
+### 2.1.1 数据流详解
+
+| 流向 | 路径 | 协议 |
+|------|------|------|
+| **控制命令** | Browser → API Gateway → NATS → Agent | REST + NATS |
+| **视频流** | Android → scrcpy → Agent → WebSocket → Stream Server → WebSocket → Browser | WebSocket |
+| **输入控制** | Browser → WebSocket → Stream Server → WebSocket → Agent → scrcpy control | WebSocket |
+| **Agent 注册** | Agent → NATS → Event Processor → MongoDB | NATS JetStream |
+| **存储操作** | Agent → NATS request → API Gateway → presigned URL → Agent → MinIO | NATS + HTTP |
+
 ### 2.2 低耦合设计原则
 
 系统采用低耦合架构，核心设计原则：
 
-1. **用户直连 Stream Server**: 视频流和控制指令通过 WebSocket 在用户浏览器和 Stream Server 之间传输，不直接连接 Agent
-2. **控制平面与数据平面分离**: NATS 用于控制信令和事件，WebSocket 用于实时数据传输
-3. **API 独立更新**: API Gateway 可以独立部署和更新，不影响正在使用云手机的用户
-4. **Agent NATS-Only**: Agent 只连接 NATS，不直接访问 MongoDB/Redis/MinIO，所有存储操作通过预签名 URL
-5. **Stream Server 无状态**: 使用 JWT session_key 验证，无需共享状态，可横向扩展
+1. **用户连接 Stream Server**: 用户通过 WebSocket 连接 Stream Server（不是直接连 Agent），Stream Server 作为无状态中转
+2. **Agent 出站 WebSocket**: Agent 主动发起 WebSocket 连接到 Stream Server，无需开放入站端口，可部署在 NAT/防火墙后
+3. **控制平面与数据平面分离**: NATS 用于控制信令和事件，WebSocket 用于实时视频/控制数据
+4. **API 独立更新**: API Gateway 可以独立部署和更新，不影响正在使用云手机的用户
+5. **Agent NATS-Only (控制平面)**: Agent 只通过 NATS 进行控制平面通信（命令订阅、事件发布、存储 URL 请求），不直接访问 MongoDB/Redis/MinIO
+6. **Stream Server 无状态**: 使用 JWT session_key 验证连接，无需共享状态，可横向扩展
 
 ---
 
@@ -116,11 +137,16 @@
 #### 3.1.1 技术方案
 
 ```
-┌──────────────┐    scrcpy-server     ┌──────────────┐    H.264 over     ┌──────────────┐
-│   Android    │ ─────────────────▶  │    Agent     │ ─────────────▶   │    Browser   │
-│  (redroid)   │    (H.264 流)        │   (Python)   │    WebSocket      │  (WebCodecs) │
-└──────────────┘                      └──────────────┘                   └──────────────┘
+┌──────────────┐    scrcpy-server     ┌──────────────┐    H.264 over     ┌──────────────┐    H.264 over     ┌──────────────┐
+│   Android    │ ─────────────────▶  │    Agent     │ ─────────────▶   │Stream Server │ ─────────────▶   │    Browser   │
+│  (redroid)   │    (H.264 流)        │   (Python)   │   WebSocket出站   │   (Go 中转)   │   WebSocket入站   │  (WebCodecs) │
+└──────────────┘                      └──────────────┘                   └──────────────┘                   └──────────────┘
 ```
+
+**关键点：**
+- Agent 主动发起 WebSocket 出站连接到 Stream Server
+- Stream Server 作为无状态中转，将帧转发给用户
+- 用户和 Agent 都使用 JWT session_key 进行认证
 
 #### 3.1.2 实现步骤
 
@@ -2629,6 +2655,61 @@ profiles:
 | 4580-4589 | Android 13 设备 |
 | 4590-4599 | Android 14 设备 |
 
+#### 3.8.5 KVM 硬件加速要求 (生产环境必需)
+
+**⚠️ 生产环境必须支持 KVM (Kernel-based Virtual Machine)**
+
+##### 为什么需要 KVM
+
+redroid 容器依赖 KVM 进行硬件加速虚拟化。没有 KVM 支持时：
+
+1. **网络崩溃**: Android 的 `netd` 服务在 QEMU 软件模拟模式下反复崩溃
+   - 症状: `init: Service 'netd' (pid XXXXX) received signal 6`
+   - 导致容器内网络完全不可用
+
+2. **性能极差**: QEMU 软件模拟性能无法满足实时交互需求 (>100ms 延迟)
+
+3. **稳定性问题**: 多个 Android 系统服务在模拟模式下不稳定
+
+##### KVM 检测
+
+```bash
+# 检查 KVM 支持
+ls -la /dev/kvm
+
+# 检查 CPU 虚拟化支持
+grep -E 'vmx|svm' /proc/cpuinfo
+
+# 检查 KVM 内核模块
+lsmod | grep kvm
+```
+
+##### Agent 自动处理
+
+Agent 启动时自动检测 KVM：
+
+```python
+# KVM 可用时
+INFO - KVM supported: /dev/kvm is accessible
+# 使用内部网络模式，容器间直接通信
+
+# KVM 不可用时
+WARNING - KVM not supported: /dev/kvm does not exist
+INFO - Using host network mode for device xxx (no KVM)
+# 自动切换到 host 网络模式 (仅用于开发测试)
+```
+
+##### 云服务器选择
+
+| 云服务商 | 支持 KVM 的实例类型 |
+|----------|---------------------|
+| AWS | 所有 EC2 实例 |
+| 阿里云 | 通用型 g7, 计算型 c7 |
+| 腾讯云 | 标准型 S5/S6, 计算型 C5/C6 |
+| 华为云 | 通用计算增强型 C6 |
+
+> **注意**: 某些 VPS 或容器化 PaaS 可能不支持嵌套虚拟化，无法运行 redroid。
+
 ---
 
 ## 4. 通信协议
@@ -4801,7 +4882,7 @@ cloudphone/
 │   └── go.mod
 │
 ├── agent/                       # Python Agent (NATS-Only 架构)
-│   ├── main.py                  # FastAPI 入口
+│   ├── main.py                  # asyncio 后台服务入口 (无 HTTP)
 │   ├── core/
 │   │   ├── nats_client.py       # NATS 客户端 (唯一外部通信)
 │   │   ├── command_handler.py   # NATS 命令处理

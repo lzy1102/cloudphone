@@ -24,7 +24,7 @@
 │                                                                                 │
 │     ┌───────────────────────────────────────────────────────────────────┐      │
 │     │                      控制平面 (Control Plane)                       │      │
-│     │                      中央机房 - 192.168.3.240                        │      │
+│     │                      中央机房 - 192.168.3.63                        │      │
 │     │                                                                       │      │
 │     │   ┌─────────┐   ┌─────────┐   ┌─────────┐   ┌─────────┐            │      │
 │     │   │  NATS   │   │ MongoDB │   │  Redis  │   │  MinIO  │            │      │
@@ -45,12 +45,12 @@
 │     ▼                              ▼                              ▼            │
 │     ┌───────────────────────────────────────────────────────────────────┐     │
 │     │                    数据平面 (Data Plane) - 可分布式部署             │     │
-│     │                    Agent 只需连接 NATS                             │     │
+│     │                    Agent 纯后台服务，只连 NATS                      │     │
 │     │                                                                     │     │
 │     │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐     │     │
 │     │  │    Agent        │  │    Agent        │  │    Agent        │     │     │
 │     │  │   北京 1.100     │  │   上海 2.100     │  │   广州 3.100     │     │     │
-│     │  │   :8082         │  │   :8082         │  │   :8082         │     │     │
+│     │  │  (无HTTP端口)    │  │  (无HTTP端口)    │  │  (无HTTP端口)    │     │     │
 │     │  │                 │  │                 │  │                 │     │     │
 │     │  │  ~50 Android    │  │  ~50 Android    │  │  ~50 Android    │     │     │
 │     │  │  容器           │  │  容器           │  │  容器           │     │     │
@@ -101,13 +101,14 @@
 | NATS | 4222 | 消息队列 (**对外** - Agent 连接) |
 | MinIO | 9000/9001 | 对象存储 |
 | API Gateway | 8080 | HTTP API |
-| Stream Server | 8081 | WebSocket |
-| Event Processor | 8083 | 事件处理 |
-| Scheduler | 8084 | 定时任务 |
-| Auth Service | 8085 | 认证服务 |
-| Device Service | 8086 | 设备服务 |
-| Session Service | 8087 | 会话服务 |
+| Stream Server | 8081 | WebSocket (**对外** - 用户连接) |
+| Event Processor | 8083 | 事件处理 (内部) |
+| Scheduler | 8084 | 定时任务 (内部) |
+| Auth Service | 8085 | 认证服务 (内部) |
+| Device Service | 8086 | 设备服务 (内部) |
+| Session Service | 8087 | 会话服务 (内部) |
 | Frontend | 80 | Nginx |
+| **Agent** | **无** | **纯后台服务，只连 NATS** |
 
 ---
 
@@ -233,8 +234,7 @@ event.stream.*          # 流事件
 | `docker-compose.api.yml` | API 服务 (Gateway, Frontend, Event Processor) |
 | `docker-compose.services.yml` | 微服务 (Auth, Device, Session, Event, Scheduler) |
 | `docker-compose.stream.yml` | **Stream Server (分布式部署)** |
-| `docker-compose.agent.yml` | Agent 集群模式 (同一 Docker 网络) |
-| `docker-compose.agent.standalone.yml` | **Agent 独立模式 (分布式部署)** |
+| `docker-compose.agent.yml` | **Agent (支持集群/独立模式)** |
 
 ### 4.2 Agent 分布式部署
 
@@ -244,7 +244,7 @@ event.stream.*          # 流事件
 |------|------|------|
 | `AGENT_ID` | Agent 唯一标识 | `agent-beijing-01` |
 | `AGENT_HOST` | Agent 外部地址 (可选) | `192.168.1.100` |
-| `NATS_URL` | NATS 服务器地址 | `nats://192.168.3.240:4222` |
+| `NATS_URL` | NATS 服务器地址 | `nats://192.168.3.63:4222` |
 
 **不需要的配置:**
 
@@ -257,30 +257,30 @@ event.stream.*          # 流事件
 **部署命令:**
 
 ```bash
-# 北京机房
+# 北京机房 - Agent (纯后台服务，无端口暴露)
 docker run -d \
   --name cloudphone-agent \
   --privileged \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-beijing-01 \
   -e AGENT_HOST=192.168.1.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.63:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  -p 8082:8080 \
   cloudphone-agent:latest
 
-# 上海机房
+# 上海机房 - Agent
 docker run -d \
   --name cloudphone-agent \
   --privileged \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-shanghai-01 \
   -e AGENT_HOST=192.168.2.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.63:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  -p 8082:8080 \
   cloudphone-agent:latest
 ```
+
+> **注意**: Agent 是纯后台服务，不暴露任何 HTTP 端口。所有通信通过 NATS 进行。
 
 ### 4.3 Stream Server 分布式部署
 
@@ -297,7 +297,7 @@ Stream Server 是**完全无状态**的推流服务，可横向扩展：
 docker run -d --name cloudphone-stream \
   -e SERVER_ID=stream-beijing-01 \
   -e ADVERTISE_HOST=192.168.1.200 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.63:4222' \
   -e JWT_SECRET=your-jwt-secret \
   -p 8081:8081 \
   cloudphone-stream:latest
@@ -306,15 +306,15 @@ docker run -d --name cloudphone-stream \
 docker run -d --name cloudphone-stream \
   -e SERVER_ID=stream-shanghai-01 \
   -e ADVERTISE_HOST=192.168.2.200 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.240:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@192.168.3.63:4222' \
   -e JWT_SECRET=your-jwt-secret \
   -p 8081:8081 \
   cloudphone-stream:latest
 
 # 或使用 docker-compose
 SERVER_ID=stream-1 \
-ADVERTISE_HOST=192.168.3.241 \
-NATS_URL=nats://192.168.3.240:4222 \
+ADVERTISE_HOST=192.168.3.63 \
+NATS_URL=nats://192.168.3.63:4222 \
 JWT_SECRET=your-jwt-secret \
 docker-compose -f docker-compose.stream.yml up -d
 ```
@@ -363,9 +363,9 @@ make build-core    # api/stream/frontend/agent
 make build-services  # auth/device/session/event-processor/scheduler
 
 # 部署
-make deploy DEPLOY_HOST=root@192.168.3.240
-make deploy-infra DEPLOY_HOST=root@192.168.3.240
-make deploy-api DEPLOY_HOST=root@192.168.3.240
+make deploy DEPLOY_HOST=root@192.168.3.63
+make deploy-infra DEPLOY_HOST=root@192.168.3.63
+make deploy-api DEPLOY_HOST=root@192.168.3.63
 ```
 
 **重要**: Go 服务使用静态链接，兼容 Alpine:
@@ -379,11 +379,11 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s -extldflags '-sta
 
 | 项目 | 值 |
 |------|-----|
-| 服务器 | 192.168.3.240 |
+| 服务器 | 192.168.3.63 |
 | SSH | root / Shenlan@123 |
 | 部署目录 | /opt/cloudphone |
-| 前端访问 | http://192.168.3.240/ |
-| API 访问 | http://192.168.3.240:8080/ |
+| 前端访问 | http://192.168.3.63/ |
+| API 访问 | http://192.168.3.63:8080/ |
 
 ---
 
@@ -398,14 +398,21 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s -extldflags '-sta
 - `api-gateway/pkg/events/` - 事件发布
 
 ### Agent (Python)
-- `agent/main.py` - 主入口
-- `agent/core/command_handler.py` - NATS 命令处理
-- `agent/stream/unified_stream.py` - 统一推流
-- `agent/stream/scrcpy.py` - scrcpy 客户端
+- `agent/main.py` - 主入口 (asyncio 后台服务，无 HTTP)
+- `agent/core/config.py` - 配置管理 (Pydantic Settings)
+- `agent/core/nats_client.py` - NATS 客户端 (唯一外部通信通道)
+- `agent/core/device_manager.py` - 设备管理器 (生命周期 + 状态上报)
+- `agent/core/command_handler.py` - NATS 命令处理器 (路由 + 响应)
+- `agent/container/android_manager.py` - Android 容器管理 (Docker + ADB)
+- `agent/container/runtime.py` - Docker 运行时抽象
+- `agent/container/port_manager.py` - 端口分配管理
+- `agent/stream/scrcpy.py` - scrcpy 屏幕捕获 + 低延迟控制 (~5ms)
+- `agent/stream/scrcpy_control.py` - scrcpy 控制协议实现 (628行)
+- `agent/stream/stream_client.py` - Stream Server 连接客户端
 
 ### 部署
 - `deploy/docker-compose.infra.yml` - 基础设施
-- `deploy/docker-compose.agent.standalone.yml` - 分布式 Agent
+- `deploy/docker-compose.agent.yml` - Agent (支持集群/独立模式)
 - `deploy/docs/distributed-deployment.md` - 分布式部署指南
 
 ---
@@ -455,7 +462,108 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s -extldflags '-sta
 
 ---
 
-## 9. 待测试验证
+## 9. 视频流与控制流程
+
+### 9.1 整体架构
+
+```mermaid
+flowchart TB
+    subgraph User["用户层"]
+        Browser["浏览器"]
+    end
+
+    subgraph StreamServer["Stream Server (Go)"]
+        WS_User["WebSocket (用户)"]
+        WS_Agent["WebSocket (Agent)"]
+        Hub["消息中转 Hub"]
+        WS_User <--> Hub
+        WS_Agent <--> Hub
+    end
+
+    subgraph Agent["Agent (Python)"]
+        StreamClient["StreamClient"]
+        ScrcpyClient["ScrcpyClient"]
+        InputController["InputController"]
+        StreamClient <--> ScrcpyClient
+        InputController <--> ScrcpyClient
+    end
+
+    subgraph Android["Android 容器"]
+        ScrcpyServer["scrcpy-server.jar"]
+        Redroid["Redroid"]
+        ScrcpyServer --> Redroid
+    end
+
+    Browser <-->|"视频帧 / 控制命令"| WS_User
+    WS_Agent <-->|"视频帧 / 控制命令"| StreamClient
+    ScrcpyClient <-->|"视频流 + 控制通道"| ScrcpyServer
+```
+
+### 9.2 屏幕捕获流程
+
+```mermaid
+sequenceDiagram
+    participant Agent
+    participant ADB
+    participant Android as Android 容器
+    participant Scrcpy as scrcpy-server
+    participant Stream as Stream Server
+    participant User as 浏览器
+
+    Agent->>ADB: 1. 推送 scrcpy-server.jar
+    Agent->>ADB: 2. 端口转发 tcp:27183 → localabstract:scrcpy
+    Agent->>ADB: 3. 启动 scrcpy server
+    ADB->>Android: app_process com.genymobile.scrcpy.Server
+    Android->>Scrcpy: 启动
+
+    Agent->>Agent: 4. 连接视频 socket
+    Agent->>Agent: 5. 连接控制 socket
+
+    loop 视频流
+        Scrcpy->>Agent: H264/H265 视频帧
+        Agent->>Stream: WebSocket 发送帧
+        Stream->>User: WebSocket 转发
+    end
+```
+
+### 9.3 控制命令流程
+
+```mermaid
+sequenceDiagram
+    participant User as 浏览器
+    participant Stream as Stream Server
+    participant Agent
+    participant Scrcpy as scrcpy-server
+    participant Android as Android
+
+    User->>Stream: tap(x=500, y=800)
+    Stream->>Agent: WebSocket 控制命令
+    Agent->>Agent: InputController.tap()
+
+    alt scrcpy 控制通道可用 (~5ms)
+        Agent->>Scrcpy: TouchMessage (DOWN)
+        Agent->>Scrcpy: TouchMessage (UP)
+    else 回退 ADB (~50ms)
+        Agent->>Android: adb shell input tap 500 800
+    end
+
+    Scrcpy->>Android: InputEvent
+    Android->>Android: 执行触摸
+```
+
+### 9.4 方式对比
+
+| 特性 | scrcpy 控制通道 | ADB input 命令 |
+|------|----------------|----------------|
+| 延迟 | **~5ms** | ~50ms |
+| 多点触控 | ✅ 支持 (pointer_id) | ❌ 不支持 |
+| 独立 down/up | ✅ 支持 | ❌ 只有完整操作 |
+| 原生滚动 | ✅ 支持 | ❌ 需用 swipe 模拟 |
+| 捏合缩放 | ✅ 支持 | ❌ 不支持 |
+
+---
+
+## 10. 待测试验证
 
 ### scrcpy 控制协议实际设备测试
 
@@ -466,7 +574,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s -extldflags '-sta
 
 ---
 
-## 10. 快速参考
+## 11. 快速参考
 
 ### 检查服务状态
 ```bash
@@ -483,13 +591,17 @@ docker logs cloudphone-agent-agent-beijing-01 -f
 ### 健康检查
 ```bash
 # API Gateway
-curl http://192.168.3.240:8080/health
+curl http://192.168.3.63:8080/health
 
 # Stream Server
-curl http://192.168.3.240:8081/health
+curl http://192.168.3.63:8081/health
 
-# Agent
-curl http://192.168.1.100:8082/health
+# Agent (进程检查)
+docker exec cloudphone-agent-agent-beijing-01 pgrep -f "python.*main.py"
+
+# Agent 状态 (通过 NATS 心跳)
+mongosh -u admin -p cloudphone123 --authenticationDatabase admin \
+  --eval "db.getSiblingDB('cloudphone').agents.findOne({agent_id: 'agent-beijing-01'})"
 ```
 
 ### 查看 Agent 注册
