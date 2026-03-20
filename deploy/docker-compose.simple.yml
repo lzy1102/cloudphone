@@ -6,11 +6,14 @@
 #   2. docker compose -f docker-compose.simple.yml up -d
 #
 # 对外端口:
-#   80    - Nginx (前端 + API)
-#   8081  - Stream Server (WebSocket)
+#   80    - Nginx (前端 + API 反代)
+#   8081  - Stream Server (WebSocket 直连)
 #   4222  - NATS (Agent 连接)
 #   9000  - MinIO (对象存储)
 #   9001  - MinIO Console
+#
+# 内部端口 (通过 Nginx 反代，不对外暴露):
+#   8080  - API Gateway
 
 version: '3.8'
 
@@ -176,7 +179,7 @@ services:
       - NATS_URL=nats://${NATS_USER:-admin}:${NATS_PASSWORD:-cloudphone123}@nats:4222
       - JWT_SECRET=${JWT_SECRET:-your-jwt-secret-change-in-production}
     ports:
-      - "8081:8081"
+      - "${STREAM_PORT:-8081}:8081"
     depends_on:
       redis:
         condition: service_healthy

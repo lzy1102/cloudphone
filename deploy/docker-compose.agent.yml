@@ -1,11 +1,19 @@
-# Agent 服务 - 分布式部署在设备上
-# 用法: docker-compose -f docker-compose.agent.yml up -d
-# 每个设备需要配置唯一的 AGENT_ID
+# CloudPhone Agent - 分布式边缘节点
 #
-# 架构说明:
-# - Agent 只连接 NATS，不直接访问 MongoDB/Redis/MinIO
-# - 存储操作通过命令中的预签名 URL 完成
-# - 所有通信通过 NATS 消息队列
+# Agent 是纯后台服务，只通过 NATS 通信，不暴露任何 HTTP 端口
+#
+# 使用方法:
+#   # 独立部署 (跨机房)
+#   AGENT_ID=agent-beijing-01 NATS_URL=nats://admin:password@192.168.3.63:4222 \
+#   docker-compose -f docker-compose.agent.yml up -d
+#
+#   # 集群部署 (同一 Docker 网络)
+#   AGENT_ID=agent-001 docker-compose -f docker-compose.agent.yml up -d
+#
+# 环境变量:
+#   AGENT_ID    - Agent 唯一标识 (必需)
+#   NATS_URL    - NATS 服务器地址 (独立部署时必需)
+#   AGENT_HOST  - Agent 外部地址 (可选)
 
 services:
   agent:
@@ -13,39 +21,40 @@ services:
       context: ./agent
       dockerfile: Dockerfile
     image: cloudphone-agent:latest
-    container_name: cloudphone-agent
+    container_name: cloudphone-agent-${AGENT_ID:-001}
     restart: unless-stopped
     privileged: true
     environment:
-      # Agent 标识 (每个设备必须唯一)
       - AGENT_ID=${AGENT_ID:-agent-001}
-      - AGENT_NAME=${AGENT_NAME:-CloudPhone Agent}
-      # Agent 主机地址 (可选，用于显示)
+      - AGENT_NAME=${AGENT_NAME:-}
       - AGENT_HOST=${AGENT_HOST:-}
-      # 服务配置
-      - SERVER_HOST=0.0.0.0
-      - SERVER_PORT=8080
-      # NATS (消息队列) - 唯一必需的外部连接
-      - NATS_URL=${NATS_URL:-nats://admin:cloudphone123@nats:4222}
-      # 日志
-      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - NATS_URL=${NATS_URL:-nats://${NATS_USER:-admin}:${NATS_PASSWORD:-Nats2024Secret}@nats:4222}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - ANDROID_MAX_DEVICES=${ANDROID_MAX_DEVICES:-50}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - agent_data:/data
-    ports:
-      - "${AGENT_PORT:-8082}:8080"
-    networks:
-      - cloudphone-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      test: ["CMD", "pgrep", "-f", "python.*main.py"]
       interval: 30s
       timeout: 10s
       retries: 3
+    # 网络配置: 需要同时加入两个网络
+    # - cloudphone-network: 和中央服务通信 (NATS, API Gateway 等)
+    # - bridge: 和 Android 容器通信 (当 KVM 不支持时， Android 容器在 bridge 网络)
+    networks:
+      - cloudphone-network
+      - bridge
 
+# 网络配置
 networks:
   cloudphone-network:
     external: true
     name: cloudphone_cloudphone-network
+  bridge:
+    driver: bridge
 
 volumes:
   agent_data:

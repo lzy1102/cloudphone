@@ -1,5 +1,8 @@
-# 微服务扩展配置
-# 包含 Auth Service, Device Service, Session Service, Event Processor, Scheduler
+# 微服务配置
+# 包含 Event Processor, Scheduler (正在使用)
+#
+# 注意: auth-service, device-service, session-service 代码存在但未被调用
+# API Gateway 内置了认证/设备/会话逻辑
 #
 # 使用方式:
 #   # 先启动基础设施
@@ -14,77 +17,14 @@
 version: '3.8'
 
 services:
-  # ==================== Auth Service ====================
-  auth-service:
-    build:
-      context: ./auth-service
-      dockerfile: Dockerfile
-    image: cloudphone/auth-service:latest
-    container_name: cloudphone-auth-service
-    restart: unless-stopped
-    environment:
-      - SERVER_PORT=8085
-      - MONGO_URI=${MONGO_URI:-mongodb://admin:cloudphone123@mongodb:27017/cloudphone?authSource=admin}
-      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
-      - NATS_URL=${NATS_URL:-nats://nats:4222}
-      - JWT_SECRET=${JWT_SECRET:-your-super-secret-key-change-in-production}
-      - JWT_EXPIRE_HOURS=24
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-    networks:
-      - cloudphone-network
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--timeout=2", "-O", "/dev/null", "http://localhost:8085/health"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
+  # ==================== 未使用服务 (已弃用) ====================
+  # API Gateway 内置了以下功能，无需独立服务
+  #
+  # auth-service:     认证逻辑已内置到 API Gateway
+  # device-service:   设备管理已内置到 API Gateway
+  # session-service:  会话管理已内置到 API Gateway
 
-  # ==================== Device Service ====================
-  device-service:
-    build:
-      context: ./device-service
-      dockerfile: Dockerfile
-    image: cloudphone/device-service:latest
-    container_name: cloudphone-device-service
-    restart: unless-stopped
-    environment:
-      - SERVER_PORT=8086
-      - MONGO_URI=${MONGO_URI:-mongodb://admin:cloudphone123@mongodb:27017/cloudphone?authSource=admin}
-      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
-      - NATS_URL=${NATS_URL:-nats://nats:4222}
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-    networks:
-      - cloudphone-network
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--timeout=2", "-O", "/dev/null", "http://localhost:8086/health"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-
-  # ==================== Session Service ====================
-  session-service:
-    build:
-      context: ./session-service
-      dockerfile: Dockerfile
-    image: cloudphone/session-service:latest
-    container_name: cloudphone-session-service
-    restart: unless-stopped
-    environment:
-      - SERVER_PORT=8087
-      - MONGO_URI=${MONGO_URI:-mongodb://admin:cloudphone123@mongodb:27017/cloudphone?authSource=admin}
-      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
-      - REDIS_ADDR=${REDIS_ADDR:-redis:6379}
-      - NATS_URL=${NATS_URL:-nats://nats:4222}
-      - JWT_SECRET=${JWT_SECRET:-your-super-secret-key-change-in-production}
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-    networks:
-      - cloudphone-network
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--timeout=2", "-O", "/dev/null", "http://localhost:8087/health"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-
-  # ==================== Event Processor ====================
+  # ==================== Event Processor (正在使用) ====================
   event-processor:
     build:
       context: ./event-processor

@@ -70,45 +70,23 @@ services:
       minio:
         condition: service_healthy
     # ports:
-    #   - "8081:8080"    # Agent HTTP 端口内部使用，不对外暴露
-    #   - "50051:50051"  # gRPC 端口内部使用，不对外暴露
+    #   - "8081:8080"    # Agent 无 HTTP 端口 (已移除)
+    #   - "50051:50051"  # gRPC 端口 (已移除)
 
-  # Agent 节点 2 (可选)
-  agent-2:
-    extends:
-      file: docker-compose.agent.yml
-      service: agent
-    container_name: cloudphone-agent-2
-    environment:
-      - AGENT_ID=agent-002
-      - AGENT_NAME=Agent Node 2
-      - SERVER_HOST=0.0.0.0
-      - SERVER_PORT=8080
-      - API_GATEWAY_URL=http://api-gateway:8080
-      - MONGO_URI=${MONGO_URI:-mongodb://admin:${MONGO_PASSWORD:-cloudphone123}@mongodb:27017/cloudphone?authSource=admin}
-      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
-      - REDIS_URL=${REDIS_URL:-redis://:${REDIS_PASSWORD:-cloudphone123}@redis:6379/0}
-      - NATS_URL=${NATS_URL:-nats://nats:4222}
-      - STORAGE_TYPE=${STORAGE_TYPE:-minio}
-      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
-      - MINIO_ACCESS_KEY=${MINIO_USER:-minioadmin}
-      - MINIO_SECRET_KEY=${MINIO_PASSWORD:-cloudphone123}
-      - ANDROID_ADB_PATH=/usr/bin/adb
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-    depends_on:
-      mongodb:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      nats:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-    # ports:
-    #   - "8082:8080"    # Agent HTTP 端口内部使用，不对外暴露
-    #   - "50052:50051"  # gRPC 端口内部使用，不对外暴露
-    profiles:
-      - scale
+  # Agent 节点 2 - 多 Agent 场景 (生产环境可选)
+  # 注意: 测试环境建议注释掉 agent-2，  # agent-2:
+  #   extends:
+  #     file: docker-compose.agent.yml
+  #     service: agent
+  #   container_name: cloudphone-agent-2
+  #   environment:
+  #     - AGENT_ID=agent-002
+  #     - AGENT_NAME=Agent Node 2
+  #     # ... (其他配置)
+  #   profiles:
+  #     - scale
+  #   # 默认禁用，注释后使用 docker-compose --profile scale agent-2 up -d 启动
+  # 或者直接注释掉整个 agent-2 配置块
 
   # ==================== 监控服务 (可选) ====================
 

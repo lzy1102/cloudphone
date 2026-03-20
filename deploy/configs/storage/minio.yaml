@@ -1,8 +1,0 @@
-# MinIO 存储配置 (自建)
-storage:
-  type: minio
-  endpoint: ${MINIO_ENDPOINT:minio:9000}
-  access_key: ${MINIO_ACCESS_KEY}
-  secret_key: ${MINIO_SECRET_KEY}
-  bucket: ${MINIO_BUCKET:cloudphone-backups}
-  use_ssl: ${MINIO_USE_SSL:false}

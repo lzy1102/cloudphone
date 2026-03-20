@@ -16,6 +16,7 @@ services:
     volumes:
       - mongodb_data:/data/db
       - mongodb_config:/data/configdb
+      - ./mongodb/init.js:/docker-entrypoint-initdb.d/init.js:ro
     # ports:
     #   - "${MONGO_PORT:-27017}:27017"  # 生产环境不对外暴露
     networks:
@@ -54,8 +55,8 @@ services:
       --cluster_name cloudphone
       --jetstream
       --store_dir /data
-      --user admin
-      --pass cloudphone123
+      --user ${NATS_USER:-admin}
+      --pass ${NATS_PASSWORD:-cloudphone123}
     volumes:
       - nats_data:/data
     ports:

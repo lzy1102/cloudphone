@@ -30,8 +30,8 @@ services:
     environment:
       - SERVER_ID=${SERVER_ID:-stream-1}
       - SERVER_PORT=${SERVER_PORT:-8081}
-      - REDIS_URL=${REDIS_URL:-redis://:cloudphone123@192.168.3.240:6379/0}
-      - NATS_URL=${NATS_URL:-nats://192.168.3.240:4222}
+      - REDIS_URL=${REDIS_URL:-redis://:cloudphone123@192.168.3.63:6379/0}
+      - NATS_URL=${NATS_URL:-nats://192.168.3.63:4222}
       - JWT_SECRET=${JWT_SECRET:-your-jwt-secret-change-in-production}
     ports:
       - "${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
