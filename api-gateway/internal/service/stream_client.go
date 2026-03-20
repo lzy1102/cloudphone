@@ -24,6 +24,12 @@ type StreamClient struct {
 	logger     *zap.Logger
 	sessionMgr *jwt.SessionManager
 	deviceLock *redispkg.DeviceLock
+	natsClient NatsPublisher // NATS 客户端用于发送命令到 Agent
+}
+
+// NatsPublisher NATS 发布接口
+type NatsPublisher interface {
+	PublishWithReply(ctx context.Context, subject string, data interface{}, timeout time.Duration) ([]byte, error)
 }
 
 // NewStreamClient 创建 Stream 客户端
@@ -57,6 +63,11 @@ func NewStreamClientWithRedis(
 		},
 		deviceLock: deviceLock,
 	}
+}
+
+// SetNatsClient 设置 NATS 客户端
+func (c *StreamClient) SetNatsClient(natsClient NatsPublisher) {
+	c.natsClient = natsClient
 }
 
 // SessionTokens 会话 token 对
@@ -193,6 +204,38 @@ func (c *StreamClient) GenerateSessionTokens(
 		zap.String("agent_id", agentID),
 		zap.String("server", server),
 	)
+
+	// 发送 stream.start 命令到 Agent
+	if c.natsClient != nil {
+		streamStartCmd := map[string]interface{}{
+			"device_id":    deviceID,
+			"stream_url":   agentWSURL + "?session_key=" + agentToken,
+			"session_key":  agentToken,
+			"fps":          30,
+			"bitrate":      4000000,
+			"command_id":   sessionID,
+		}
+
+		// 发送命令到 Agent: command.{agent_id}.stream.start
+		subject := fmt.Sprintf("command.%s.stream.start", agentID)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		_, err := c.natsClient.PublishWithReply(ctx, subject, streamStartCmd, 10*time.Second)
+		if err != nil {
+			c.logger.Warn("Failed to send stream.start command to Agent (stream will start when Agent connects)",
+				zap.String("agent_id", agentID),
+				zap.String("device_id", deviceID),
+				zap.Error(err),
+			)
+			// 不返回错误，允许用户连接，Agent 可能会自动连接
+		} else {
+			c.logger.Info("Sent stream.start command to Agent",
+				zap.String("agent_id", agentID),
+				zap.String("device_id", deviceID),
+			)
+		}
+	}
 
 	return &SessionTokens{
 		SessionID:  sessionID,

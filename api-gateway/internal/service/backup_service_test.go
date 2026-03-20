@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
+	"github.com/cloudphone/api-gateway/pkg/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -164,12 +165,12 @@ func (m *MockStorage) CopyObject(ctx context.Context, bucketName, srcObjectName,
 	return args.Error(0)
 }
 
-func (m *MockStorage) ListObjects(ctx context.Context, bucketName, prefix string) ([]interface{}, error) {
+func (m *MockStorage) ListObjects(ctx context.Context, bucketName, prefix string) ([]storage.ObjectInfo, error) {
 	args := m.Called(ctx, bucketName, prefix)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
-	return args.Get(0).([]interface{}), args.Error(1)
+	return args.Get(0).([]storage.ObjectInfo), args.Error(1)
 }
 
 func (m *MockStorage) GetPresignedURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error) {
@@ -177,9 +178,17 @@ func (m *MockStorage) GetPresignedURL(ctx context.Context, bucketName, objectNam
 	return args.String(0), args.Error(1)
 }
 
-func (m *MockStorage) GetObjectInfo(ctx context.Context, bucketName, objectName string) (interface{}, error) {
+func (m *MockStorage) GetPresignedUploadURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error) {
+	args := m.Called(ctx, bucketName, objectName, expiry)
+	return args.String(0), args.Error(1)
+}
+
+func (m *MockStorage) GetObjectInfo(ctx context.Context, bucketName, objectName string) (storage.ObjectInfo, error) {
 	args := m.Called(ctx, bucketName, objectName)
-	return args.Get(0), args.Error(1)
+	if args.Get(0) == nil {
+		return storage.ObjectInfo{}, args.Error(1)
+	}
+	return args.Get(0).(storage.ObjectInfo), args.Error(1)
 }
 
 // TestCreateBackup_FirstBackup 测试首次创建备份
@@ -207,7 +216,8 @@ func TestCreateBackup_FirstBackup(t *testing.T) {
 	mockBackupRepo.On("FindLatestByDeviceID", mock.Anything, deviceID).Return(nil, nil)
 
 	// 存储中没有 existing backup
-	mockStorage.On("ObjectExists", mock.Anything, "backups", mock.Anything).Return(false)
+	mockStorage.On("ObjectExists", mock.Anything, mock.Anything, mock.Anything).Return(false)
+	mockStorage.On("GetPresignedUploadURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("https://minio.example.com/upload", nil)
 
 	// 创建备份记录
 	mockBackupRepo.On("Create", mock.Anything, mock.Anything).Return(nil)
@@ -217,7 +227,7 @@ func TestCreateBackup_FirstBackup(t *testing.T) {
 		backupRepo:  mockBackupRepo,
 		deviceRepo:  mockDeviceRepo,
 		recycleRepo: mockRecycleRepo,
-		storage:     nil, // 不需要实际存储
+		storage:     mockStorage,
 		config:      &model.DefaultBackupConfig,
 	}
 
@@ -276,12 +286,12 @@ func TestCreateBackup_WithExistingLatest(t *testing.T) {
 	mockBackupRepo.On("FindLatestByDeviceID", mock.Anything, deviceID).Return(existingBackup, nil)
 
 	// 存储中存在 latest
-	mockStorage.On("ObjectExists", mock.Anything, "backups", mock.Anything).Return(true)
-	mockStorage.On("ObjectExists", mock.Anything, "backups", mock.MatchedBy(func(path string) bool {
-		return path == userID.Hex()+"/"+deviceID.Hex()+"/standby.tar.gz"
-	})).Return(false)
-	mockStorage.On("CopyObject", mock.Anything, "backups", mock.Anything, mock.Anything).Return(nil)
+	mockStorage.On("ObjectExists", mock.Anything, mock.Anything, mock.Anything).Return(true)
+	mockStorage.On("CopyObject", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockStorage.On("DeleteObject", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockStorage.On("GetPresignedUploadURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("https://minio.example.com/upload", nil)
 	mockBackupRepo.On("UpdateTypeAndStoragePath", mock.Anything, existingBackupID, model.BackupTypeStandby, mock.Anything).Return(nil)
+	mockBackupRepo.On("DeleteByDeviceIDAndType", mock.Anything, deviceID, model.BackupTypeStandby).Return(nil)
 
 	// 创建新备份记录
 	mockBackupRepo.On("Create", mock.Anything, mock.Anything).Return(nil)
@@ -291,7 +301,7 @@ func TestCreateBackup_WithExistingLatest(t *testing.T) {
 		backupRepo:  mockBackupRepo,
 		deviceRepo:  mockDeviceRepo,
 		recycleRepo: nil,
-		storage:     nil,
+		storage:     mockStorage,
 		config:      &model.DefaultBackupConfig,
 	}
 

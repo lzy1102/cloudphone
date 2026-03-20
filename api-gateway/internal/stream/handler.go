@@ -14,11 +14,13 @@ import (
 )
 
 var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024 * 1024, // 1MB
-	WriteBufferSize: 1024 * 1024, // 1MB
+	ReadBufferSize:  64 * 1024, // 64KB - 优化后，减少延迟
+	WriteBufferSize: 64 * 1024, // 64KB - 优化后，减少延迟
 	CheckOrigin: func(r *http.Request) bool {
 		return true // 允许所有来源
 	},
+	// 启用压缩（可选，根据网络情况决定）
+	// EnableCompression: true,
 }
 
 // Handler WebSocket 处理器
@@ -73,7 +75,7 @@ func (h *Handler) HandleUserConnect(c *gin.Context) {
 		ID:         generateConnID("user"),
 		UserID:     claims.UserID,
 		Conn:       &wsConnWrapper{conn: conn},
-		Send:       make(chan []byte, 256),
+		Send:       make(chan []byte, 3), // 优化: 256 -> 3，减少延迟
 		LastActive: time.Now(),
 	}
 
@@ -133,7 +135,7 @@ func (h *Handler) HandleAgentConnect(c *gin.Context) {
 		ID:         generateConnID("agent"),
 		AgentID:    claims.AgentID,
 		Conn:       &wsConnWrapper{conn: conn},
-		Send:       make(chan []byte, 1024),
+		Send:       make(chan []byte, 3), // 优化: 1024 -> 3，减少延迟
 		LastActive: time.Now(),
 	}
 

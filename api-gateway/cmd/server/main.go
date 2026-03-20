@@ -23,6 +23,7 @@ import (
 	"github.com/cloudphone/api-gateway/pkg/jwt"
 	"github.com/cloudphone/api-gateway/pkg/loadbalancer"
 	"github.com/cloudphone/api-gateway/pkg/logger"
+	"github.com/cloudphone/api-gateway/pkg/mq"
 	"github.com/cloudphone/api-gateway/pkg/redis"
 	"github.com/cloudphone/api-gateway/pkg/registry"
 	"github.com/cloudphone/api-gateway/pkg/storage"
@@ -154,6 +155,10 @@ func main() {
 	if bucketName != "" {
 		backupService.SetBucketName(bucketName)
 	}
+	// 设置 Agent 客户端用于备份/还原命令
+	if agentClient != nil {
+		backupService.SetAgentClient(agentClient)
+	}
 
 	recycleService := service.NewRecycleService(recycleRepo, deviceRepo, backupRepo, nil)
 	billingService := service.NewBillingService(transactionRepo, userRepo)
@@ -190,6 +195,19 @@ func main() {
 		streamClient = service.NewStreamClient(streamLB, cfg.JWT.Secret, log)
 		log.Info("StreamClient initialized without Redis (fallback mode)")
 	}
+
+	// 初始化 NATS 客户端用于发送命令到 Agent
+	natsClient, err := mq.NewNATSClient(&cfg.NATS)
+	if err != nil {
+		log.Warn("Failed to connect to NATS, stream commands will not be sent to Agent",
+			zap.Error(err),
+			zap.String("url", cfg.NATS.URL),
+		)
+	} else {
+		streamClient.SetNatsClient(natsClient)
+		log.Info("NATS client initialized for stream commands")
+	}
+
 	deviceService.SetStreamClient(streamClient) // 注入 StreamClient
 	deviceService.SetDefaultAndroidImage(cfg.Agent.DefaultAndroidImage) // 设置默认镜像
 
@@ -198,6 +216,7 @@ func main() {
 	// 初始化 Handler
 	authHandler := handler.NewAuthHandler(authService)
 	userHandler := handler.NewUserHandler(userService)
+	agentHandler := handler.NewAgentHandler(agentService, log)
 	deviceHandler := handler.NewDeviceHandler(deviceService, streamClient)
 	backupHandler := handler.NewBackupHandler(backupService)
 	recycleHandler := handler.NewRecycleHandler(recycleService)
@@ -224,6 +243,7 @@ func main() {
 	router.Setup(engine, &router.Handlers{
 		Auth:    authHandler,
 		User:    userHandler,
+		Agent:   agentHandler,
 		Device:  deviceHandler,
 		Backup:  backupHandler,
 		Billing: billingHandler,

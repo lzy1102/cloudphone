@@ -26,6 +26,12 @@ type Backup struct {
 	Size        int64  `bson:"size" json:"size"` // 字节数
 	Checksum    string `bson:"checksum,omitempty" json:"checksum,omitempty"`
 
+	// 设备配置快照 (用于跨 Agent 恢复)
+	DeviceConfig     *DeviceConfig `bson:"device_config,omitempty" json:"device_config,omitempty"`
+	DeviceProxy      *DeviceProxy  `bson:"device_proxy,omitempty" json:"device_proxy,omitempty"`
+	AndroidImage     string        `bson:"android_image,omitempty" json:"android_image,omitempty"`
+	OriginalAgentID  string        `bson:"original_agent_id,omitempty" json:"original_agent_id,omitempty"`
+
 	// 时间信息
 	CreatedAt time.Time `bson:"created_at" json:"created_at"`
 	UpdatedAt time.Time `bson:"updated_at" json:"updated_at"`

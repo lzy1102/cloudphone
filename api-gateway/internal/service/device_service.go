@@ -67,6 +67,7 @@ type CreateDeviceRequest struct {
     Config      model.DeviceConfig  `json:"config"`
     Proxy       *model.DeviceProxy  `json:"proxy,omitempty"`
     Tags        []string            `json:"tags,omitempty"`
+    AutoStart   bool                `json:"auto_start"` // 创建后自动启动
 }
 
 // CreateDevice 创建设备
@@ -191,6 +192,19 @@ func (s *DeviceService) CreateDevice(ctx context.Context, userID primitive.Objec
         }
     }
 
+    // 自动启动设备
+    if req.AutoStart {
+        if err := s.startDeviceInternal(ctx, device, user); err != nil {
+            // 自动启动失败不回滚创建，但记录日志
+            fmt.Printf("auto start device failed: %v\n", err)
+        } else {
+            // 更新返回的设备状态
+            device.Status = model.DeviceStatusRunning
+            now := time.Now()
+            device.StartedAt = &now
+        }
+    }
+
     return device, nil
 }
 
@@ -288,6 +302,42 @@ func (s *DeviceService) StartDevice(ctx context.Context, id, userID primitive.Ob
 
     // 检查运行设备数量限制
     runningCount, err := s.deviceRepo.CountRunningByUserID(ctx, userID)
+    if err != nil {
+        return err
+    }
+
+    if runningCount >= int64(user.Quota.MaxRunningDevices) {
+        return apperrors.ErrRunningLimitExceeded
+    }
+
+    // 发送启动命令到 Agent
+    if _, err := s.agentMgr.Client().StartDevice(ctx, device.AgentID, device.DeviceID); err != nil {
+        return apperrors.ErrAgentUnavailable
+    }
+
+    // 更新设备状态
+    device.Status = model.DeviceStatusRunning
+    now := time.Now()
+    device.StartedAt = &now
+    device.UpdatedAt = time.Now()
+
+    return s.deviceRepo.Update(ctx, device)
+}
+
+// startDeviceInternal 内部启动设备方法（复用已获取的 device 和 user）
+func (s *DeviceService) startDeviceInternal(ctx context.Context, device *model.Device, user *model.User) error {
+    // 检查设备状态
+    if device.Status == model.DeviceStatusRunning {
+        return apperrors.ErrDeviceAlreadyRunning
+    }
+
+    // 检查用户余额
+    if user.Balance.Minutes <= 0 {
+        return apperrors.ErrInsufficientBalance
+    }
+
+    // 检查运行设备数量限制
+    runningCount, err := s.deviceRepo.CountRunningByUserID(ctx, device.UserID)
     if err != nil {
         return err
     }

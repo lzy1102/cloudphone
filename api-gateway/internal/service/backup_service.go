@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
+	"github.com/cloudphone/api-gateway/pkg/agent"
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
 	"github.com/cloudphone/api-gateway/pkg/storage"
 	"go.mongodb.org/mongo-driver/bson"
@@ -53,6 +54,12 @@ type MessageQueue interface {
 	Publish(ctx context.Context, subject string, data interface{}) error
 }
 
+// AgentClient Agent 客户端接口
+type AgentClient interface {
+	CreateBackup(ctx context.Context, agentID string, req *agent.BackupCreateRequest) (*agent.BackupCreateResponse, error)
+	RestoreBackup(ctx context.Context, agentID string, req *agent.BackupRestoreRequest) (*agent.BackupRestoreResponse, error)
+}
+
 // BackupService 备份服务
 type BackupService struct {
 	backupRepo  BackupRepository
@@ -61,6 +68,7 @@ type BackupService struct {
 	mq          MessageQueue
 	storage     storage.Storage
 	config      *model.BackupConfig
+	agentClient AgentClient
 }
 
 // NewBackupService 创建备份服务
@@ -109,6 +117,11 @@ func (s *BackupService) SetStorage(stg storage.Storage) {
 // SetMessageQueue 设置消息队列
 func (s *BackupService) SetMessageQueue(mq MessageQueue) {
 	s.mq = mq
+}
+
+// SetAgentClient 设置 Agent 客户端
+func (s *BackupService) SetAgentClient(client AgentClient) {
+	s.agentClient = client
 }
 
 // CreateBackupRequest 创建备份请求
@@ -205,8 +218,27 @@ func (s *BackupService) CreateBackup(ctx context.Context, userID primitive.Objec
 		return nil, err
 	}
 
-	// 7. 发送备份任务到 Agent
-	if s.mq != nil {
+	// 7. 生成预签名上传 URL
+	uploadURL, err := s.storage.GetPresignedUploadURL(ctx, s.config.BackupBucketName, latestPath, time.Hour)
+	if err != nil {
+		return nil, apperrors.ErrInternal.WithError(err)
+	}
+
+	// 8. 发送备份命令到 Agent
+	if s.agentClient != nil {
+		_, err = s.agentClient.CreateBackup(ctx, device.AgentID, &agent.BackupCreateRequest{
+			DeviceID:      device.DeviceID,
+			BackupID:      backup.BackupID,
+			UploadURL:     uploadURL,
+			UploadHeaders: map[string]string{"Content-Type": "application/octet-stream"},
+			Timeout:       600,
+		})
+		if err != nil {
+			// 记录错误但不失败，Agent 会重试
+			fmt.Printf("Failed to send backup command to agent: %v\n", err)
+		}
+	} else if s.mq != nil {
+		// 兼容旧的消息队列方式（不推荐）
 		s.mq.Publish(ctx, "backup.task.create", map[string]interface{}{
 			"backup_id":    backup.BackupID,
 			"device_id":    device.DeviceID,
@@ -241,14 +273,34 @@ func (s *BackupService) RestoreBackup(ctx context.Context, userID, deviceID prim
 	// 4. 更新备份状态
 	s.backupRepo.UpdateStatus(ctx, backup.ID, model.BackupStatusRestoring)
 
-	// 5. 发送恢复任务
-	if s.mq != nil {
+	// 5. 生成预签名下载 URL
+	downloadURL, err := s.storage.GetPresignedURL(ctx, s.config.BackupBucketName, backup.StoragePath, time.Hour)
+	if err != nil {
+		return apperrors.ErrInternal.WithError(err)
+	}
+
+	// 6. 发送恢复命令到 Agent
+	if s.agentClient != nil {
+		_, err = s.agentClient.RestoreBackup(ctx, device.AgentID, &agent.BackupRestoreRequest{
+			DeviceID:        device.DeviceID,
+			BackupID:        backup.BackupID,
+			DownloadURL:     downloadURL,
+			DownloadHeaders: map[string]string{"Accept": "application/octet-stream"},
+			Timeout:         600,
+		})
+		if err != nil {
+			// 记录错误但不失败，Agent 会重试
+			fmt.Printf("Failed to send restore command to agent: %v\n", err)
+		}
+	} else if s.mq != nil {
+		// 兼容旧的消息队列方式（不推荐）
 		s.mq.Publish(ctx, "backup.task.restore", map[string]interface{}{
 			"backup_id":    backup.BackupID,
 			"device_id":    device.DeviceID,
 			"agent_id":     device.AgentID,
 			"storage_path": backup.StoragePath,
 			"bucket":       s.config.BackupBucketName,
+			"download_url": downloadURL,
 		})
 	}
 

@@ -43,9 +43,14 @@ func NewMongoDB(cfg *config.DatabaseConfig) (*MongoDB, error) {
 		return nil, fmt.Errorf("failed to ping MongoDB: %w", err)
 	}
 
+	db := client.Database(cfg.Database)
+
+	// 注意：索引创建已移至 deploy/mongodb/init.js
+	// 这样可以集中管理数据库初始化，便于运维
+
 	return &MongoDB{
 		Client:   client,
-		Database: client.Database(cfg.Database),
+		Database: db,
 	}, nil
 }
 

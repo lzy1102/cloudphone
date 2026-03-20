@@ -314,6 +314,57 @@ func (c *Client) DisconnectStream(ctx context.Context, agentID, deviceID string)
 	return c.SendCommand(ctx, agentID, "stream.disconnect", map[string]string{"device_id": deviceID}, nil)
 }
 
+// BackupCreateRequest 备份创建请求
+type BackupCreateRequest struct {
+	DeviceID      string            `json:"device_id"`
+	BackupID      string            `json:"backup_id"`
+	UploadURL     string            `json:"upload_url"`
+	UploadHeaders map[string]string `json:"upload_headers,omitempty"`
+	Timeout       int               `json:"timeout,omitempty"`
+}
+
+// BackupCreateResponse 备份创建响应
+type BackupCreateResponse struct {
+	Success bool   `json:"success"`
+	Error   string `json:"error,omitempty"`
+	Size    int    `json:"size,omitempty"`
+}
+
+// CreateBackup 创建备份
+func (c *Client) CreateBackup(ctx context.Context, agentID string, req *BackupCreateRequest) (*BackupCreateResponse, error) {
+	var resp BackupCreateResponse
+	err := c.SendCommand(ctx, agentID, "backup.create", req, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// BackupRestoreRequest 备份恢复请求
+type BackupRestoreRequest struct {
+	DeviceID      string            `json:"device_id"`
+	BackupID      string            `json:"backup_id"`
+	DownloadURL   string            `json:"download_url"`
+	DownloadHeaders map[string]string `json:"download_headers,omitempty"`
+	Timeout       int               `json:"timeout,omitempty"`
+}
+
+// BackupRestoreResponse 备份恢复响应
+type BackupRestoreResponse struct {
+	Success bool   `json:"success"`
+	Error   string `json:"error,omitempty"`
+}
+
+// RestoreBackup 恢复备份
+func (c *Client) RestoreBackup(ctx context.Context, agentID string, req *BackupRestoreRequest) (*BackupRestoreResponse, error) {
+	var resp BackupRestoreResponse
+	err := c.SendCommand(ctx, agentID, "backup.restore", req, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 // Manager Agent 管理器
 type Manager struct {
 	client *Client

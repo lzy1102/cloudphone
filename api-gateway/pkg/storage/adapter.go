@@ -93,6 +93,7 @@ type Storage interface {
 	CopyObject(ctx context.Context, bucketName, srcObjectName, destObjectName string) error
 	ListObjects(ctx context.Context, bucketName, prefix string) ([]ObjectInfo, error)
 	GetPresignedURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error)
+	GetPresignedUploadURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error)
 	GetObjectInfo(ctx context.Context, bucketName, objectName string) (ObjectInfo, error)
 }
 
@@ -147,6 +148,11 @@ func (a *StorageAdapter) ListObjects(ctx context.Context, bucketName, prefix str
 // GetPresignedURL 获取预签名 URL
 func (a *StorageAdapter) GetPresignedURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error) {
 	return a.client.GetPresignedURL(ctx, bucketName, objectName, expiry)
+}
+
+// GetPresignedUploadURL 获取上传预签名 URL
+func (a *StorageAdapter) GetPresignedUploadURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error) {
+	return a.client.GetPresignedUploadURL(ctx, bucketName, objectName, expiry)
 }
 
 // GetObjectInfo 获取对象信息

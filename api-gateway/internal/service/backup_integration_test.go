@@ -43,13 +43,19 @@ func TestBackupWorkflow_Complete(t *testing.T) {
 	// Step 1: 首次创建备份
 	t.Log("=== Step 1: 首次创建备份 ===")
 
+	mockStorage := NewMockStorage()
 	deviceRepo.On("FindByIDAndUserID", mock.Anything, deviceID, userID).Return(device, nil)
 	backupRepo.On("FindLatestByDeviceID", mock.Anything, deviceID).Return(nil, nil)
 	backupRepo.On("Create", mock.Anything, mock.Anything).Return(nil)
 
+	// 模拟存储操作 - Step 1 没有现有备份，ObjectExists 返回 false
+	mockStorage.On("ObjectExists", mock.Anything, mock.Anything, mock.Anything).Return(false)
+	mockStorage.On("GetPresignedUploadURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("https://minio.example.com/upload", nil)
+
 	service := &BackupService{
 		backupRepo: backupRepo,
 		deviceRepo: deviceRepo,
+		storage:    mockStorage,
 		config:     &model.DefaultBackupConfig,
 	}
 
@@ -73,6 +79,7 @@ func TestBackupWorkflow_Complete(t *testing.T) {
 	// 重置 mock 并设置新的行为
 	backupRepo2 := NewMockBackupRepository()
 	deviceRepo2 := new(MockDeviceRepository)
+	mockStorage2 := NewMockStorage()
 
 	deviceRepo2.On("FindByIDAndUserID", mock.Anything, deviceID, userID).Return(device, nil)
 
@@ -89,6 +96,13 @@ func TestBackupWorkflow_Complete(t *testing.T) {
 		CreatedAt:   time.Now().Add(-1 * time.Hour),
 	}
 	backupRepo2.On("FindLatestByDeviceID", mock.Anything, deviceID).Return(latestBackup, nil)
+
+	// 模拟存储操作 - 使用 mock.Anything 匹配任意 bucket 名称
+	mockStorage2.On("ObjectExists", mock.Anything, mock.Anything, mock.Anything).Return(true)
+	mockStorage2.On("CopyObject", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockStorage2.On("DeleteObject", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockStorage2.On("GetPresignedUploadURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("https://minio.example.com/upload", nil)
+
 	backupRepo2.On("DeleteByDeviceIDAndType", mock.Anything, deviceID, model.BackupTypeStandby).Return(nil)
 	backupRepo2.On("UpdateTypeAndStoragePath", mock.Anything, latestBackup.ID, model.BackupTypeStandby, mock.Anything).Return(nil)
 	backupRepo2.On("Create", mock.Anything, mock.Anything).Return(nil)
@@ -96,6 +110,7 @@ func TestBackupWorkflow_Complete(t *testing.T) {
 	service2 := &BackupService{
 		backupRepo: backupRepo2,
 		deviceRepo: deviceRepo2,
+		storage:    mockStorage2,
 		config:     &model.DefaultBackupConfig,
 	}
 
@@ -510,14 +525,18 @@ func testScenario1_FirstBackup(t *testing.T, ctx context.Context, userID primiti
 
 	backupRepo := NewMockBackupRepository()
 	deviceRepo := new(MockDeviceRepository)
+	mockStorage := NewMockStorage()
 
 	deviceRepo.On("FindByIDAndUserID", mock.Anything, deviceID, userID).Return(device, nil)
 	backupRepo.On("FindLatestByDeviceID", mock.Anything, deviceID).Return(nil, nil)
 	backupRepo.On("Create", mock.Anything, mock.Anything).Return(nil)
+	mockStorage.On("ObjectExists", mock.Anything, mock.Anything, mock.Anything).Return(false)
+	mockStorage.On("GetPresignedUploadURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("https://minio.example.com/upload", nil)
 
 	service := &BackupService{
 		backupRepo: backupRepo,
 		deviceRepo: deviceRepo,
+		storage:    mockStorage,
 		config:     &model.DefaultBackupConfig,
 	}
 
@@ -559,9 +578,17 @@ func testScenario2_MultipleBackups(t *testing.T, ctx context.Context, userID pri
 
 	backupRepo := NewMockBackupRepository()
 	deviceRepo := new(MockDeviceRepository)
+	mockStorage := NewMockStorage()
 
 	deviceRepo.On("FindByIDAndUserID", mock.Anything, deviceID, userID).Return(device, nil)
 	backupRepo.On("FindLatestByDeviceID", mock.Anything, deviceID).Return(existingBackup, nil)
+
+	// 模拟存储操作
+	mockStorage.On("ObjectExists", mock.Anything, mock.Anything, mock.Anything).Return(true)
+	mockStorage.On("CopyObject", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockStorage.On("DeleteObject", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockStorage.On("GetPresignedUploadURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("https://minio.example.com/upload", nil)
+
 	backupRepo.On("DeleteByDeviceIDAndType", mock.Anything, deviceID, model.BackupTypeStandby).Return(nil)
 	backupRepo.On("UpdateTypeAndStoragePath", mock.Anything, existingBackup.ID, model.BackupTypeStandby, mock.Anything).Return(nil)
 	backupRepo.On("Create", mock.Anything, mock.Anything).Return(nil)
@@ -569,6 +596,7 @@ func testScenario2_MultipleBackups(t *testing.T, ctx context.Context, userID pri
 	service := &BackupService{
 		backupRepo: backupRepo,
 		deviceRepo: deviceRepo,
+		storage:    mockStorage,
 		config:     &model.DefaultBackupConfig,
 	}
 
