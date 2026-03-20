@@ -857,6 +857,214 @@ func StartCleanupScheduler() {
 }
 ```
 
+## 9. 存储配额管理
+
+### 9.1 配额模型
+
+```go
+// UserQuota 用户配额
+type UserQuota struct {
+    MaxDevices         int `bson:"max_devices" json:"max_devices"`
+    MaxRunningDevices  int `bson:"max_running_devices" json:"max_running_devices"`
+    MaxBackups         int `bson:"max_backups" json:"max_backups"`
+    MaxStorageGB       int `bson:"max_backup_storage_gb" json:"max_backup_storage_gb"`
+    MaxDailyBackups    int `bson:"max_daily_backups" json:"max_daily_backups"`
+    MaxProxies         int `bson:"max_proxies" json:"max_proxies"`
+    MaxScripts         int `bson:"max_scripts" json:"max_scripts"`
+    MaxTeamMembers     int `bson:"max_team_members" json:"max_team_members"`
+    MaxConcurrentTasks int `bson:"max_concurrent_tasks" json:"max_concurrent_tasks"`
+}
+
+// UserUsage 用户使用量
+type UserUsage struct {
+    Devices        int       `bson:"devices" json:"devices"`
+    RunningDevices int       `bson:"running_devices" json:"running_devices"`
+    Backups        int       `bson:"backups" json:"backups"`
+    StorageGB      float64   `bson:"backup_storage_gb" json:"backup_storage_gb"`
+    DailyBackups   int       `bson:"daily_backups" json:"daily_backups"`
+    Proxies        int       `bson:"proxies" json:"proxies"`
+    Scripts        int       `bson:"scripts" json:"scripts"`
+    TeamMembers    int       `bson:"team_members" json:"team_members"`
+    RunningTasks   int       `bson:"running_tasks" json:"running_tasks"`
+    DailyBackupsAt time.Time `bson:"daily_backups_reset" json:"daily_backups_reset"`
+}
+```
+
+### 9.2 配额检查流程
+
+创建备份时检查配额：
+
+```go
+func (s *BackupService) CreateBackup(ctx context.Context, userID primitive.ObjectID, req *CreateBackupRequest) (*model.Backup, error) {
+    // 1. 验证设备
+    device, err := s.deviceRepo.FindByIDAndUserID(ctx, req.DeviceID, userID)
+    if err != nil {
+        return nil, errors.ErrDeviceNotFound
+    }
+
+    // 2. 检查存储配额
+    user, err := s.userRepo.FindByID(ctx, userID)
+    if err != nil {
+        return nil, err
+    }
+
+    // 获取当前已使用存储空间
+    usedBytes, err := s.backupRepo.GetTotalSizeByUserID(ctx, userID)
+    if err != nil {
+        return nil, err
+    }
+    usedGB := usedBytes / (1024 * 1024 * 1024)
+
+    // 检查是否超出配额
+    if usedGB >= int64(user.Quota.MaxStorageGB) {
+        return nil, errors.ErrStorageFull.WithMessage("存储空间不足，请删除旧备份或购买更多空间")
+    }
+
+    // 检查备份数量限制
+    backupCount, err := s.backupRepo.CountActiveByUserID(ctx, userID)
+    if err != nil {
+        return nil, err
+    }
+    if backupCount >= int64(user.Quota.MaxBackups) {
+        return nil, errors.ErrBackupLimitReached
+    }
+
+    // ... 继续创建备份
+}
+```
+
+### 9.3 使用量更新
+
+备份完成时更新使用量：
+
+```go
+func (s *BackupService) HandleBackupCompleted(ctx context.Context, backupID string, size int64, checksum string) error {
+    backup, err := s.backupRepo.FindByBackupID(ctx, backupID)
+    if err != nil {
+        return err
+    }
+
+    // 更新备份状态
+    err = s.backupRepo.UpdateStatusAndInfo(ctx, backupID, model.BackupStatusCompleted, size, checksum)
+    if err != nil {
+        return err
+    }
+
+    // 更新用户存储使用量
+    sizeGB := float64(size) / (1024 * 1024 * 1024)
+    return s.userRepo.IncrementStorageUsage(ctx, backup.UserID, sizeGB)
+}
+```
+
+删除备份时释放空间：
+
+```go
+func (s *BackupService) DeleteBackup(ctx context.Context, backupID string, userID primitive.ObjectID) error {
+    backup, err := s.backupRepo.FindByBackupID(ctx, backupID)
+    if err != nil {
+        return errors.ErrBackupNotFound
+    }
+
+    // 删除存储文件
+    if s.storage != nil && backup.StoragePath != "" {
+        s.storage.DeleteObject(ctx, s.config.BackupBucketName, backup.StoragePath)
+    }
+
+    // 释放存储空间配额
+    if backup.Size > 0 {
+        sizeGB := float64(backup.Size) / (1024 * 1024 * 1024)
+        s.userRepo.DecrementStorageUsage(ctx, userID, sizeGB)
+    }
+
+    // 删除备份记录
+    return s.backupRepo.Delete(ctx, backup.ID)
+}
+```
+
+### 9.4 配额购买
+
+用户可以通过账户余额购买额外的存储配额：
+
+```go
+// 配额价格表（分钟）
+var quotaPrices = map[string]int{
+    "storage_10":  100,  // 10GB = 100分钟
+    "storage_50":  400,  // 50GB = 400分钟
+    "storage_100": 700,  // 100GB = 700分钟
+    "backups_5":   50,   // 5个备份位 = 50分钟
+    "backups_10":  90,   // 10个备份位 = 90分钟
+}
+
+func (s *BillingService) PurchaseQuota(ctx context.Context, userID primitive.ObjectID, req *QuotaPurchaseRequest) (*QuotaPurchaseResponse, error) {
+    // 1. 计算费用
+    priceKey := fmt.Sprintf("%s_%d", req.Type, req.Quantity)
+    costMinutes, ok := quotaPrices[priceKey]
+    if !ok {
+        return nil, errors.ErrBadRequest.WithMessage("无效的配额类型")
+    }
+
+    // 2. 检查余额
+    user, err := s.userRepo.FindByID(ctx, userID)
+    if err != nil {
+        return nil, err
+    }
+    if user.Balance.Minutes < costMinutes {
+        return nil, errors.ErrInsufficientBalance
+    }
+
+    // 3. 扣除余额
+    if err := s.userRepo.UpdateBalance(ctx, userID, -costMinutes); err != nil {
+        return nil, err
+    }
+
+    // 4. 增加配额
+    if err := s.userRepo.IncrementQuota(ctx, userID, req.Type, req.Quantity); err != nil {
+        // 回滚余额
+        s.userRepo.UpdateBalance(ctx, userID, costMinutes)
+        return nil, err
+    }
+
+    // 5. 创建交易记录
+    s.createTransaction(ctx, userID, -costMinutes, "quota_purchase", fmt.Sprintf("购买%s配额+%d", req.Type, req.Quantity))
+
+    return &QuotaPurchaseResponse{
+        QuotaType:   req.Type,
+        Added:       req.Quantity,
+        CostMinutes: costMinutes,
+    }, nil
+}
+```
+
+### 9.5 API 接口
+
+```yaml
+# 获取配额价格表
+GET /api/v1/billing/quota/prices
+Response:
+  [
+    { "type": "storage", "quantity": 10, "cost_minutes": 100, "description": "10GB 存储空间" },
+    { "type": "storage", "quantity": 50, "cost_minutes": 400, "description": "50GB 存储空间" },
+    { "type": "backups", "quantity": 10, "cost_minutes": 90, "description": "10个备份位" }
+  ]
+
+# 购买配额
+POST /api/v1/billing/quota/purchase
+Request:
+  { "type": "storage", "quantity": 10 }
+Response:
+  {
+    "quota_type": "storage",
+    "added": 10,
+    "new_limit": 60,
+    "cost_minutes": 100
+  }
+
+# 删除备份（释放空间）
+DELETE /api/v1/backups/{id}
+Response:
+  { "message": "备份已删除" }
+```
+
 ## 9. 流程示例
 
 ### 9.1 用户备份流程

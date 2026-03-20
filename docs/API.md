@@ -2662,10 +2662,17 @@ Authorization: Bearer <token>
 **POST** `/backups`
 
 创建备份会同时：
-1. 在 MongoDB 创建记录（status: creating）
-2. 执行备份流程
-3. 上传到 MinIO
-4. 更新 MongoDB 记录（status: completed）
+1. **配额检查**: 检查存储空间和备份数量限制
+2. 在 MongoDB 创建记录（status: creating）
+3. 执行备份流程
+4. 上传到 MinIO
+5. 更新 MongoDB 记录（status: completed）
+6. **更新使用量**: 增加用户存储使用量
+
+**配额检查**:
+- 存储空间：已使用空间 + 新备份大小不能超过 `quota.max_backup_storage_gb`
+- 备份数量：当前备份数不能超过 `quota.max_backups`
+- 超出配额时返回错误码 4003（存储空间不足）或 4002（备份数量超限）
 
 **请求头**:
 ```
@@ -4760,6 +4767,69 @@ Authorization: Bearer <token>
     "notify_on_low_balance": true
 }
 ```
+
+### 16.6 获取配额价格表
+
+**GET** `/billing/quota/prices`
+
+获取可购买的配额类型和价格。
+
+**响应**:
+```json
+{
+    "code": 0,
+    "message": "success",
+    "data": [
+        { "type": "storage", "quantity": 10, "cost_minutes": 100, "description": "10GB 存储空间" },
+        { "type": "storage", "quantity": 50, "cost_minutes": 400, "description": "50GB 存储空间" },
+        { "type": "storage", "quantity": 100, "cost_minutes": 700, "description": "100GB 存储空间" },
+        { "type": "backups", "quantity": 5, "cost_minutes": 50, "description": "5个备份位" },
+        { "type": "backups", "quantity": 10, "cost_minutes": 90, "description": "10个备份位" },
+        { "type": "backups", "quantity": 50, "cost_minutes": 400, "description": "50个备份位" },
+        { "type": "devices", "quantity": 5, "cost_minutes": 200, "description": "5个设备位" },
+        { "type": "devices", "quantity": 10, "cost_minutes": 350, "description": "10个设备位" }
+    ]
+}
+```
+
+### 16.7 购买配额
+
+**POST** `/billing/quota/purchase`
+
+使用账户余额购买额外的配额。
+
+**请求体**:
+```json
+{
+    "type": "storage",
+    "quantity": 10
+}
+```
+
+| 参数 | 类型 | 必填 | 说明 |
+|-----|------|-----|------|
+| type | string | 是 | 配额类型: storage, backups, devices |
+| quantity | int | 是 | 购买数量（必须匹配价格表中的选项） |
+
+**响应**:
+```json
+{
+    "code": 0,
+    "message": "success",
+    "data": {
+        "quota_type": "storage",
+        "added": 10,
+        "new_limit": 60,
+        "cost_minutes": 100
+    }
+}
+```
+
+**错误码**:
+| 错误码 | 说明 |
+|-------|------|
+| 5001 | 余额不足 |
+| 1004 | 无效的配额类型或数量 |
 
 ---
 
