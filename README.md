@@ -19,14 +19,15 @@
 | 组件 | 技术 |
 |-----|------|
 | 前端 | Vue 3 + TypeScript + WebCodecs |
-| 后端 | Golang + Gin + gRPC |
+| 后端 | Golang + Gin + NATS |
 | Agent | Python 3.11+ + asyncio + Airtest |
 | 数据库 | MongoDB |
+| 缓存/锁 | Redis |
 | 存储 | MinIO (S3 兼容) |
-| 消息队列 | NATS |
-| Android 容器 | redroid (Android 12) |
+| 消息队列 | NATS JetStream |
+| Android 容器 | redroid (Android 10-14) |
 | 推流 | scrcpy-server + WebSocket |
-| 控制 | minitouch |
+| 控制 | scrcpy control protocol |
 
 ## 快速开始
 
@@ -37,6 +38,9 @@
 - 8+ 核 CPU
 - 32+ GB 内存
 - Linux 内核 5.0+ (推荐 5.10+)
+- **KVM 支持** (生产环境必需) - 用于 Android 容器硬件加速
+
+> **⚠️ KVM 说明**: 生产环境必须支持 KVM (`/dev/kvm` 存在且可访问)。没有 KVM 时，Android 网络服务会崩溃，仅能用于功能测试。详见 [分布式部署文档](deploy/docs/distributed-deployment.md#生产环境要求)。
 
 ### 支持的 Android 版本
 
@@ -111,41 +115,59 @@ curl -X POST http://localhost:8080/api/v1/devices \
 ```
 cloudphone/
 ├── frontend/           # Vue 3 前端
-├── api-gateway/        # Golang 后端
-├── agent/              # Python Agent
+├── api-gateway/        # Go 后端
+│   ├── cmd/server/     # API Gateway (:8080)
+│   ├── cmd/stream/     # Stream Server (:8081)
+│   └── internal/       # 业务逻辑
+├── agent/              # Python Agent (NATS-only, 无HTTP)
 │   ├── stream/         # scrcpy 推流
-│   ├── control/        # minitouch 控制 + 文字输入
-│   ├── clipboard/      # 剪贴板同步
-│   ├── proxy/          # 代理管理
-│   ├── automation/     # Airtest 自动化
-│   └── backup/         # 备份管理
+│   ├── control/        # 输入控制
+│   ├── container/      # Android 容器管理
+│   └── core/           # NATS 通信、配置
+├── event-processor/    # 事件处理服务 (:8083)
+├── scheduler/          # 定时任务服务 (:8084)
 ├── docs/               # 文档
-│   ├── ARCHITECTURE.md # 架构文档
-│   ├── API.md          # API 文档
-│   └── DEPLOYMENT.md   # 部署文档
-├── docker-compose.yml
-└── android-vm.yaml     # redroid 配置
+└── deploy/             # 部署配置
+    └── docker-compose.*.yml
 ```
 
 ## 架构图
 
 ```
-┌─────────────┐     WebSocket      ┌─────────────┐
-│   Browser   │◄──────────────────►│    Agent    │
-│  (Vue 3)    │   视频 + 控制       │  (Python)   │
-└─────────────┘                    └──────┬──────┘
-                                          │ gRPC
-                                          ▼
-                                   ┌─────────────┐
-                                   │ API Gateway │
-                                   │  (Golang)   │
-                                   └──────┬──────┘
-                                          │
-                    ┌─────────────────────┼─────────────────────┐
-                    ▼                     ▼                     ▼
-             ┌──────────┐          ┌──────────┐          ┌──────────┐
-             │ MongoDB  │          │  MinIO   │          │   NATS   │
-             └──────────┘          └──────────┘          └──────────┘
+┌─────────────┐                                          ┌─────────────────────────────┐
+│   Browser   │                                          │      中央服务集群            │
+│  (Vue 3)    │                                          │  ┌───────┐   ┌───────────┐  │
+└──────┬──────┘                                          │  │ NATS  │   │API Gateway│  │
+       │                                                 │  │:4222 │   │  :8080    │  │
+       │ WebSocket                                       │  └───┬──┘   └─────┬─────┘  │
+       │ (JWT session_key)                               │      │            │        │
+       ▼                                                 │      │            │        │
+┌──────────────────┐                                     │      │  REST API  │        │
+│  Stream Server   │                                     │      ▼            ▼        │
+│    :8081         │◄────────────────────────────────────┤  ┌─────────────────────┐   │
+│ (无状态中转)     │       NATS (注册/心跳/命令)          │  │   Agent Node        │   │
+└────────┬─────────┘                                     │  │   (分布式部署)       │   │
+         │                                               │  │   - NATS: 命令订阅   │   │
+         │ WebSocket                                     │  │   - 无 HTTP 服务     │   │
+         │ (JWT session_key)                             │  │   - WebSocket 出站   │   │
+         ▼                                               │  └─────────────────────┘   │
+┌──────────────────┐                                     │                            │
+│  Agent Node      │                                     │  ┌──────┐ ┌──────┐ ┌─────┐ │
+│  (Python)        │◄────── NATS 命令                    │  │MongoDB│ │Redis │ │MinIO│ │
+│  - scrcpy 采集   │                                      │  └──────┘ └──────┘ └─────┘ │
+│  - WebSocket 出站│                                      └─────────────────────────────┘
+└────────┬─────────┘
+         │ Docker API
+         ▼
+┌──────────────────┐
+│  redroid 容器    │
+│  (Android)       │
+└──────────────────┘
+
+数据流:
+- 控制命令: Browser → API Gateway → NATS → Agent
+- 视频流: Android → Agent → Stream Server → Browser
+- 输入: Browser → Stream Server → Agent → Android
 ```
 
 ## 代理配置

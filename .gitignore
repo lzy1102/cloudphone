@@ -2,11 +2,29 @@
 # API Gateway 二进制文件
 api-gateway/cloudphone-server
 api-gateway/api-gateway
+api-gateway/server
+api-gateway/stream-server
 api-gateway/bin/
 api-gateway/*.exe
 
 # Stream Server 二进制文件
 api-gateway/cmd/stream/stream-server
+
+# Microservices 二进制文件
+event-processor/event-processor
+scheduler/scheduler
+session-service/session-service
+device-service/device-service
+auth-service/auth-service
+
+# Deploy 目录二进制文件
+deploy/api-gateway/server
+deploy/api-gateway/stream-server
+deploy/event-processor/event-processor
+deploy/scheduler/scheduler
+deploy/session-service/session-service
+deploy/device-service/device-service
+deploy/auth-service/auth-service
 
 # Go 通用
 *.exe
@@ -130,6 +148,9 @@ secrets/
 *.sublime-project
 *.sublime-workspace
 
+# .trae
+.trae/
+
 # ==================== 系统文件 ====================
 # macOS
 .DS_Store
@@ -167,6 +188,8 @@ temp/
 *.backup
 *.orig
 *.swp
+teams.txt
+docs/test-results/
 
 # ==================== 测试覆盖率 ====================
 coverage/

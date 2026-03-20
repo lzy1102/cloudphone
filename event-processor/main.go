@@ -123,6 +123,18 @@ func NewEventProcessor(cfg *Config, log *zap.Logger) (*EventProcessor, error) {
 		log.Warn("Failed to create EVENTS stream", zap.Error(err))
 	}
 
+	// 确保 AGENTS 流存在 (用于 agent.* 主题)
+	agentStreamConfig := &nats.StreamConfig{
+		Name:     "AGENTS",
+		Subjects: []string{"agent.>"},
+		Storage:  nats.FileStorage,
+		MaxAge:   3 * 24 * time.Hour,
+	}
+	_, err = js.AddStream(agentStreamConfig)
+	if err != nil && !isStreamExistsError(err) {
+		log.Warn("Failed to create AGENTS stream", zap.Error(err))
+	}
+
 	// 连接 MongoDB
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
