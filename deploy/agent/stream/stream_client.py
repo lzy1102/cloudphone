@@ -1,0 +1,639 @@
+"""
+Stream Server Client
+Agent connects to Stream Server to forward video frames using scrcpy
+"""
+import asyncio
+import json
+import time
+from typing import Dict, Optional, Callable
+from dataclasses import dataclass, field
+
+from loguru import logger
+import aiohttp
+
+from stream.scrcpy import (
+    ScrcpyManager,
+    ScrcpyConfig,
+    ScrcpyCodec,
+    VideoFrame,
+    get_scrcpy_manager,
+)
+from stream.scrcpy_control import TouchAction
+
+
+@dataclass
+class StreamConnection:
+    """Stream connection state - 低延迟优化版本"""
+    device_id: str
+    stream_url: str
+    session_key: str
+    websocket: Optional[aiohttp.ClientWebSocketResponse] = None
+    fps: int = 60  # 优化: 30 -> 60fps
+    bitrate: int = 2000000  # 优化: 4Mbps -> 2Mbps
+    connected: bool = False
+    frames_sent: int = 0
+    bytes_sent: int = 0
+    last_frame_time: float = 0
+    _task: Optional[asyncio.Task] = None
+    _stop_event: asyncio.Event = field(default_factory=asyncio.Event)
+    _scrcpy_started: bool = False
+
+    # 新增低延迟优化参数
+    max_latency_ms: int = 50  # 最大可接受延迟
+    drop_late_frames: bool = True  # 是否丢弃延迟帧
+
+    # 背压控制参数
+    max_pending_frames: int = 5  # 最大待发送帧数 (背压阈值)
+    _pending_frame_count: int = 0  # 当前待发送帧计数
+    _pending_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _dropped_frames: int = 0  # 统计丢弃的帧数
+
+    # 重连参数
+    _retry_count: int = 0  # 当前重试次数
+    _monitor_task: Optional[asyncio.Task] = None  # 连接监控任务
+
+
+class StreamServerClient:
+    """
+    Stream Server Client
+    Connects Agent to Stream Server and forwards video frames using scrcpy
+    """
+
+    def __init__(self):
+        self._connections: Dict[str, StreamConnection] = {}
+        self._session: Optional[aiohttp.ClientSession] = None
+        self._lock = asyncio.Lock()
+        self._scrcpy_manager: Optional[ScrcpyManager] = None
+
+        # 自动重连配置
+        self._reconnect_enabled: bool = True
+        self._max_retries: int = 5
+        self._base_retry_delay: float = 1.0  # 基础重试延迟(秒)
+        self._max_retry_delay: float = 30.0  # 最大重试延迟(秒)
+        self._reconnect_tasks: Dict[str, asyncio.Task] = {}
+
+    async def _ensure_session(self) -> aiohttp.ClientSession:
+        """Ensure aiohttp session exists"""
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=60),
+            )
+        return self._session
+
+    def _get_scrcpy_manager(self) -> ScrcpyManager:
+        """Get or create scrcpy manager"""
+        if self._scrcpy_manager is None:
+            self._scrcpy_manager = get_scrcpy_manager()
+        return self._scrcpy_manager
+
+    async def connect(
+        self,
+        device_id: str,
+        stream_url: str,
+        session_key: str,
+        fps: int = 30,
+        bitrate: int = 4000000,
+    ) -> bool:
+        """
+        Connect to Stream Server
+
+        Args:
+            device_id: Device ID
+            stream_url: Stream Server WebSocket URL (e.g., ws://host:8081/ws/agent)
+            session_key: JWT session key for authentication
+            fps: Target frame rate
+            bitrate: Target bitrate
+
+        Returns:
+            Whether connection was successful
+        """
+        logger.info(f"[WS_CONNECT] ====== 开始连接 Stream Server ======")
+        logger.info(f"[WS_CONNECT] device_id: {device_id}")
+        logger.info(f"[WS_CONNECT] stream_url: {stream_url}")
+        logger.info(f"[WS_CONNECT] session_key (前50字符): {session_key[:50] if session_key else 'None'}...")
+        logger.info(f"[WS_CONNECT] fps: {fps}, bitrate: {bitrate}")
+
+        async with self._lock:
+            # Check if already connected
+            if device_id in self._connections:
+                conn = self._connections[device_id]
+                if conn.connected:
+                    logger.warning(f"[WS_CONNECT] 设备 {device_id} 已连接，跳过")
+                    return True
+                else:
+                    # Clean up old connection
+                    logger.info(f"[WS_CONNECT] 清理旧连接: {device_id}")
+                    await self._cleanup_connection(device_id)
+
+            # Build WebSocket URL
+            # stream_url from API Gateway already contains session_key
+            ws_url = stream_url
+            logger.info(f"[WS_CONNECT] WebSocket URL: {ws_url[:150]}...")
+
+            try:
+                session = await self._ensure_session()
+                logger.info(f"[WS_CONNECT] 正在连接 WebSocket...")
+                websocket = await session.ws_connect(
+                    ws_url,
+                    max_msg_size=10 * 1024 * 1024,  # 10MB
+                    heartbeat=30,  # Ping every 30 seconds
+                )
+
+                logger.info(f"[WS_CONNECT] ✓ WebSocket 连接成功！")
+
+                # Create connection state
+                conn = StreamConnection(
+                    device_id=device_id,
+                    stream_url=stream_url,
+                    session_key=session_key,
+                    websocket=websocket,
+                    fps=fps,
+                    bitrate=bitrate,
+                    connected=True,
+                )
+                self._connections[device_id] = conn
+
+                logger.info(f"[WS_CONNECT] ✓ 已创建连接状态，device_id: {device_id}")
+
+                # Start scrcpy capture
+                logger.info(f"[WS_CONNECT] 启动 scrcpy 视频采集任务...")
+                capture_task = asyncio.create_task(self._start_scrcpy_capture(conn, fps, bitrate))
+                conn._task = capture_task
+
+                # 启动连接监控任务
+                monitor_task = asyncio.create_task(self._monitor_connection(conn, fps, bitrate))
+                # 将监控任务保存到连接对象
+                conn._monitor_task = monitor_task
+
+                logger.info(f"[WS_CONNECT] ====== Stream Server 连接完成 ======")
+                return True
+
+            except Exception as e:
+                logger.error(f"[WS_CONNECT] ✗ WebSocket 连接失败: {e}")
+                import traceback
+                logger.error(f"[WS_CONNECT] 堆栈跟踪:\n{traceback.format_exc()}")
+                return False
+
+    async def _start_scrcpy_capture(
+        self,
+        conn: StreamConnection,
+        fps: int,
+        bitrate: int,
+    ) -> None:
+        """Start scrcpy capture and forward frames to Stream Server"""
+        from core.config import get_settings
+        from container import get_android_manager
+
+        logger.info(f"[SCRCPY] ====== 开始 scrcpy 视频采集 ======")
+        logger.info(f"[SCRCPY] device_id: {conn.device_id}")
+        logger.info(f"[SCRCPY] fps: {fps}, bitrate: {bitrate}")
+
+        settings = get_settings()
+        android_manager = get_android_manager()
+        scrcpy_manager = self._get_scrcpy_manager()
+
+        # Wait for device to be ready
+        logger.info(f"[SCRCPY] 等待设备就绪...")
+        max_wait = 30
+        adb_serial = None
+
+        for i in range(max_wait):
+            device_info = await android_manager.get_device(conn.device_id)
+            logger.debug(f"[SCRCPY] 设备信息 ({i+1}s): {device_info}")
+            if device_info and device_info.status.value == "running":
+                adb_serial = device_info.adb_serial
+                logger.info(f"[SCRCPY] ✓ 设备就绪，adb_serial={adb_serial}")
+                break
+            else:
+                logger.info(f"[SCRCPY] 设备未就绪，等待中... ({i+1}s)")
+                await asyncio.sleep(1)
+
+        if not adb_serial:
+            logger.error(f"[SCRCPY] ✗ 设备 {max_wait} 秒后仍未就绪")
+            conn.connected = False
+            return
+
+        # Create scrcpy config - 低延迟优化版本
+        config = ScrcpyConfig(
+            max_size=720,  # 优化: 降低分辨率减少数据量
+            bit_rate=bitrate,
+            max_fps=fps,
+            codec=ScrcpyCodec.H264,
+            control=True,  # Enable control channel for input
+        )
+        logger.info(f"[SCRCPY] 配置: max_size=720, bit_rate={bitrate}, max_fps={fps}, codec=H264")
+
+        # Define frame callback - 低延迟优化版本 + 背压控制
+        frame_count = 0
+        dropped_frames = 0
+        backpressure_drops = 0  # 因背压丢弃的帧数
+
+        async def frame_callback(frame: VideoFrame):
+            """Handle video frame from scrcpy with latency optimization and backpressure control"""
+            nonlocal frame_count, dropped_frames, backpressure_drops
+            if not conn.connected or not conn.websocket or conn.websocket.closed:
+                return
+
+            try:
+                # 背压控制：检查待发送帧数
+                async with conn._pending_lock:
+                    if conn._pending_frame_count >= conn.max_pending_frames:
+                        # 队列已满，丢弃非关键帧
+                        if not frame.is_keyframe:
+                            backpressure_drops += 1
+                            conn._dropped_frames += 1
+                            if backpressure_drops <= 5 or backpressure_drops % 50 == 0:
+                                logger.warning(f"[BACKPRESSURE] 背压丢帧 #{backpressure_drops} "
+                                             f"(队列深度: {conn._pending_frame_count})")
+                            return
+                        # 关键帧必须发送，但清空部分队列
+                        elif conn._pending_frame_count > conn.max_pending_frames * 2:
+                            logger.warning(f"[BACKPRESSURE] 队列过深 ({conn._pending_frame_count}), "
+                                         f"强制清空非关键帧位置")
+                            # 等待队列排空
+                            for _ in range(min(conn._pending_frame_count // 2, 10)):
+                                await asyncio.sleep(0.001)
+
+                    # 增加待发送计数
+                    conn._pending_frame_count += 1
+
+                current_time = time.time()
+                frame_count += 1
+
+                # 降低日志频率
+                if frame_count <= 5 or frame_count % 500 == 0:
+                    logger.info(f"[FRAME] 设备 {conn.device_id} 帧 #{frame_count}: "
+                               f"类型={'关键帧' if frame.is_keyframe else 'P帧'}, "
+                               f"大小={len(frame.data)} bytes, "
+                               f"丢帧={dropped_frames + backpressure_drops}")
+
+                # Build frame header - 添加时间戳用于延迟跟踪
+                header = {
+                    "type": "video_frame",
+                    "frame_type": "keyframe" if frame.is_keyframe else "delta",
+                    "timestamp": current_time,  # 使用当前时间作为服务器时间戳
+                    "codec": frame.codec.value,
+                    "size": len(frame.data),
+                    "width": frame.width,
+                    "height": frame.height,
+                    "pts": frame.pts,
+                }
+                header_bytes = json.dumps(header).encode() + b"\n"
+                header_len = len(header_bytes).to_bytes(4, "big")
+
+                # Send: [header_len(4)][header][frame_data]
+                message = header_len + header_bytes + frame.data
+
+                # 非阻塞发送
+                await conn.websocket.send_bytes(message)
+
+                # 发送成功，减少待发送计数
+                async with conn._pending_lock:
+                    conn._pending_frame_count = max(0, conn._pending_frame_count - 1)
+
+                conn.frames_sent += 1
+                conn.bytes_sent += len(message)
+                conn.last_frame_time = current_time
+
+            except aiohttp.ClientError as e:
+                logger.error(f"[FRAME] WebSocket 错误: {e}")
+                conn.connected = False
+                # 发送失败，减少待发送计数
+                async with conn._pending_lock:
+                    conn._pending_frame_count = max(0, conn._pending_frame_count - 1)
+            except Exception as e:
+                logger.error(f"[FRAME] 帧发送错误: {e}")
+                dropped_frames += 1
+                async with conn._pending_lock:
+                    conn._pending_frame_count = max(0, conn._pending_frame_count - 1)
+
+        # Start scrcpy capture
+        try:
+            logger.info(f"[SCRCPY] 启动 scrcpy capture...")
+            success = await scrcpy_manager.start_capture(
+                device_id=conn.device_id,
+                device_serial=adb_serial,
+                frame_callback=frame_callback,
+                config=config,
+            )
+
+            if success:
+                conn._scrcpy_started = True
+                logger.info(f"[SCRCPY] ✓ scrcpy 视频采集已启动，device_id: {conn.device_id}")
+
+                # Wait for connection to close
+                logger.info(f"[SCRCPY] 开始推流循环，等待连接关闭...")
+                while conn.connected and not conn._stop_event.is_set():
+                    await asyncio.sleep(0.5)
+                logger.info(f"[SCRCPY] 推流循环结束，connected={conn.connected}")
+            else:
+                logger.error(f"[SCRCPY] ✗ scrcpy 启动失败")
+                conn.connected = False
+
+        except Exception as e:
+            logger.error(f"[SCRCPY] ✗ scrcpy 采集错误: {e}")
+            import traceback
+            logger.error(f"[SCRCPY] 堆栈跟踪:\n{traceback.format_exc()}")
+            conn.connected = False
+        finally:
+            # Stop scrcpy capture
+            if conn._scrcpy_started:
+                logger.info(f"[SCRCPY] 停止 scrcpy 采集...")
+                await scrcpy_manager.stop_capture(conn.device_id, adb_serial)
+                conn._scrcpy_started = False
+                logger.info(f"[SCRCPY] ✓ scrcpy 已停止")
+            logger.info(f"[SCRCPY] ====== scrcpy 采集结束 ======")
+
+    async def _monitor_connection(
+        self,
+        conn: StreamConnection,
+        fps: int,
+        bitrate: int,
+    ) -> None:
+        """
+        监控 WebSocket 连接状态，断线时自动重连
+
+        Args:
+            conn: 连接对象
+            fps: 目标帧率
+            bitrate: 目标码率
+        """
+        device_id = conn.device_id
+        logger.info(f"[MONITOR] 开始监控设备 {device_id} 的连接状态")
+
+        try:
+            while not conn._stop_event.is_set():
+                await asyncio.sleep(2)  # 每2秒检查一次
+
+                # 检查连接是否仍然有效
+                if not conn.connected:
+                    logger.warning(f"[MONITOR] 检测到设备 {device_id} 连接断开")
+                    break
+
+                if conn.websocket and conn.websocket.closed:
+                    logger.warning(f"[MONITOR] 设备 {device_id} 的 WebSocket 已关闭")
+                    conn.connected = False
+                    break
+
+                # 检查是否有超时未收到帧
+                if conn.last_frame_time > 0:
+                    idle_time = time.time() - conn.last_frame_time
+                    if idle_time > 10:  # 10秒无帧
+                        logger.warning(f"[MONITOR] 设备 {device_id} 超过 {idle_time:.1f}s 未收到帧")
+                        # 这里不立即断开，可能是设备静止
+
+        except asyncio.CancelledError:
+            logger.info(f"[MONITOR] 设备 {device_id} 监控任务被取消")
+            return
+
+        # 连接断开，触发重连
+        if self._reconnect_enabled and not conn._stop_event.is_set():
+            logger.info(f"[MONITOR] 启动设备 {device_id} 的自动重连")
+            await self._reconnect(conn, fps, bitrate)
+        else:
+            logger.info(f"[MONITOR] 设备 {device_id} 不重连（已禁用或已停止）")
+
+    async def _reconnect(
+        self,
+        conn: StreamConnection,
+        fps: int,
+        bitrate: int,
+    ) -> None:
+        """
+        自动重连逻辑（指数退避）
+
+        Args:
+            conn: 连接对象
+            fps: 目标帧率
+            bitrate: 目标码率
+        """
+        device_id = conn.device_id
+        retry_count = 0
+
+        while retry_count < self._max_retries and not conn._stop_event.is_set():
+            retry_count += 1
+            conn._retry_count = retry_count
+
+            # 计算退避延迟：指数增长，但不超过最大值
+            delay = min(
+                self._base_retry_delay * (2 ** (retry_count - 1)),
+                self._max_retry_delay
+            )
+
+            logger.info(f"[RECONNECT] 设备 {device_id} 第 {retry_count}/{self._max_retries} 次重连 "
+                       f"将在 {delay:.1f}s 后尝试...")
+
+            await asyncio.sleep(delay)
+
+            # 清理旧连接
+            await self._cleanup_connection(device_id)
+
+            # 尝试重新连接
+            logger.info(f"[RECONNECT] 设备 {device_id} 开始重连...")
+            success = await self.connect(
+                device_id=device_id,
+                stream_url=conn.stream_url,
+                session_key=conn.session_key,
+                fps=fps,
+                bitrate=bitrate,
+            )
+
+            if success:
+                logger.info(f"[RECONNECT] ✓ 设备 {device_id} 重连成功！")
+                # 重置重试计数
+                conn._retry_count = 0
+                return
+            else:
+                logger.warning(f"[RECONNECT] ✗ 设备 {device_id} 第 {retry_count} 次重连失败")
+
+        # 所有重试都失败
+        logger.error(f"[RECONNECT] 设备 {device_id} 重连失败，已达最大重试次数 ({self._max_retries})")
+
+    async def disconnect(self, device_id: str) -> None:
+        """Disconnect from Stream Server"""
+        async with self._lock:
+            await self._cleanup_connection(device_id)
+
+    async def _cleanup_connection(self, device_id: str) -> None:
+        """Clean up connection resources"""
+        conn = self._connections.pop(device_id, None)
+        if conn is None:
+            return
+
+        # Signal stop
+        conn._stop_event.set()
+        conn.connected = False
+
+        # 取消监控任务
+        if conn._monitor_task and not conn._monitor_task.done():
+            conn._monitor_task.cancel()
+            try:
+                await conn._monitor_task
+            except asyncio.CancelledError:
+                pass
+
+        # Stop scrcpy capture
+        if conn._scrcpy_started:
+            from container import get_android_manager
+            android_manager = get_android_manager()
+            device_info = await android_manager.get_device(device_id)
+            if device_info:
+                scrcpy_manager = self._get_scrcpy_manager()
+                await scrcpy_manager.stop_capture(device_id, device_info.adb_serial)
+            conn._scrcpy_started = False
+
+        # Close WebSocket
+        if conn.websocket and not conn.websocket.closed:
+            await conn.websocket.close()
+
+        logger.info(
+            f"Disconnected from Stream Server for device {device_id}, "
+            f"frames_sent={conn.frames_sent}, bytes_sent={conn.bytes_sent}, "
+            f"dropped_frames={conn._dropped_frames}"
+        )
+
+    async def send_input(self, device_id: str, input_type: str, data: dict) -> bool:
+        """
+        Send input command to device via scrcpy control channel
+
+        Args:
+            device_id: Device ID
+            input_type: Input type (tap, swipe, key, text)
+            data: Input data
+
+        Returns:
+            Whether command was sent successfully
+        """
+        scrcpy_manager = self._get_scrcpy_manager()
+
+        try:
+            if input_type == "touch":
+                action = data.get("action", "tap")
+                x = data.get("x", 0)
+                y = data.get("y", 0)
+
+                if action == "tap":
+                    return await scrcpy_manager.send_tap(device_id, x, y)
+                elif action == "long_press":
+                    duration = data.get("duration", 500)
+                    return await scrcpy_manager.send_long_press(device_id, x, y, duration)
+                elif action == "down":
+                    client = scrcpy_manager.get_client(device_id)
+                    if client:
+                        return await client.send_touch(x, y, TouchAction.DOWN)
+                elif action == "up":
+                    client = scrcpy_manager.get_client(device_id)
+                    if client:
+                        return await client.send_touch(x, y, TouchAction.UP)
+                elif action == "move":
+                    client = scrcpy_manager.get_client(device_id)
+                    if client:
+                        return await client.send_touch(x, y, TouchAction.MOVE)
+
+            elif input_type == "swipe":
+                x1 = data.get("x1", 0)
+                y1 = data.get("y1", 0)
+                x2 = data.get("x2", 0)
+                y2 = data.get("y2", 0)
+                duration = data.get("duration", 300)
+                return await scrcpy_manager.send_swipe(device_id, x1, y1, x2, y2, duration)
+
+            elif input_type == "key":
+                keycode = data.get("keycode", 0)
+                return await scrcpy_manager.send_key_press(device_id, keycode)
+
+            elif input_type == "text":
+                text = data.get("text", "")
+                return await scrcpy_manager.send_text(device_id, text)
+
+            elif input_type == "scroll":
+                x = data.get("x", 0)
+                y = data.get("y", 0)
+                dx = data.get("dx", 0)
+                dy = data.get("dy", 0)
+                return await scrcpy_manager.send_scroll(device_id, x, y, dx, dy)
+
+            elif input_type == "pinch":
+                center_x = data.get("center_x", 0)
+                center_y = data.get("center_y", 0)
+                start_distance = data.get("start_distance", 100)
+                end_distance = data.get("end_distance", 50)
+                duration = data.get("duration", 300)
+                return await scrcpy_manager.send_pinch(
+                    device_id, center_x, center_y, start_distance, end_distance, duration
+                )
+
+            else:
+                logger.warning(f"Unknown input type: {input_type}")
+                return False
+
+        except Exception as e:
+            logger.error(f"Failed to send input command: {e}")
+            return False
+
+        return False
+
+    async def send_input_ack(self, device_id: str, message: dict) -> bool:
+        """Send acknowledgment for input events"""
+        conn = self._connections.get(device_id)
+        if not conn or not conn.connected or not conn.websocket:
+            return False
+
+        try:
+            await conn.websocket.send_json(message)
+            return True
+        except Exception as e:
+            logger.error(f"Failed to send input ack: {e}")
+            return False
+
+    def is_connected(self, device_id: str) -> bool:
+        """Check if connected for a device"""
+        conn = self._connections.get(device_id)
+        return conn.connected if conn else False
+
+    def get_stats(self, device_id: str = None) -> dict:
+        """Get connection statistics"""
+        if device_id:
+            conn = self._connections.get(device_id)
+            if conn:
+                return {
+                    "device_id": device_id,
+                    "connected": conn.connected,
+                    "frames_sent": conn.frames_sent,
+                    "bytes_sent": conn.bytes_sent,
+                    "fps": conn.fps,
+                    "bitrate": conn.bitrate,
+                    "last_frame_time": conn.last_frame_time,
+                    "scrcpy_started": conn._scrcpy_started,
+                    # 新增背压统计
+                    "pending_frames": conn._pending_frame_count,
+                    "dropped_frames": conn._dropped_frames,
+                }
+            return {"device_id": device_id, "connected": False}
+
+        return {
+            "total_connections": len(self._connections),
+            "connections": [
+                self.get_stats(device_id)
+                for device_id in self._connections
+            ],
+        }
+
+    async def close_all(self) -> None:
+        """Close all connections"""
+        device_ids = list(self._connections.keys())
+        for device_id in device_ids:
+            await self.disconnect(device_id)
+
+        # Close aiohttp session
+        if self._session and not self._session.closed:
+            await self._session.close()
+            self._session = None
+
+        # Stop all scrcpy captures
+        if self._scrcpy_manager:
+            await self._scrcpy_manager.stop_all()
+
+
+# Global instance
+stream_client = StreamServerClient()

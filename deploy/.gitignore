@@ -1,0 +1,18 @@
+# 环境变量
+.env
+
+# 二进制文件
+api-gateway/cloudphone-server
+api-gateway/server
+stream-server/stream-server
+event-processor/event-processor
+auth-service/auth-service
+device-service/device-service
+session-service/session-service
+scheduler/scheduler
+
+# 日志
+*.log
+
+# 测试结果
+tests/results/
