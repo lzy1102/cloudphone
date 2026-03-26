@@ -1,5 +1,18 @@
 <template>
-  <div class="preview-player" ref="containerRef">
+  <div
+    class="preview-player"
+    ref="containerRef"
+    @mousedown="onMouseDown"
+    @mousemove="onMouseMove"
+    @mouseup="onMouseUp"
+    @mouseleave="onMouseUp"
+    @touchstart.prevent="onTouchStart"
+    @touchmove.prevent="onTouchMove"
+    @touchend.prevent="onTouchEnd"
+    tabindex="0"
+    @keydown="onKeyDown"
+    @keyup="onKeyUp"
+  >
     <!-- WebRTC 视频元素 -->
     <video
       ref="videoRef"
@@ -64,6 +77,9 @@ interface Props {
   session: StreamSession
   width?: number
   height?: number
+  // 设备实际分辨率（用于坐标转换）
+  deviceWidth?: number
+  deviceHeight?: number
   showStats?: boolean
   autoConnect?: boolean
   protocol?: 'auto' | 'webrtc' | 'websocket'
@@ -73,6 +89,8 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   width: 240,
   height: 426,
+  deviceWidth: 720,
+  deviceHeight: 1280,
   showStats: false,
   autoConnect: true,
   protocol: 'auto',
@@ -85,6 +103,9 @@ const emit = defineEmits<{
   (e: 'disconnect', deviceId: string): void
   (e: 'error', deviceId: string, error: Error): void
   (e: 'click', deviceId: string): void
+  (e: 'touch', deviceId: string, event: any): void
+  (e: 'swipe', deviceId: string, event: any): void
+  (e: 'key', deviceId: string, event: any): void
 }>()
 
 // Refs
@@ -110,6 +131,30 @@ let frameBuffer: SmartFrameBuffer | null = null
 // FPS counter
 let fpsCounter = 0
 let fpsTimer: ReturnType<typeof setInterval> | null = null
+
+// Input state for swipe detection
+interface InputState {
+  isDown: boolean
+  startX: number
+  startY: number
+  startTime: number
+  lastX: number
+  lastY: number
+}
+
+const inputState: InputState = {
+  isDown: false,
+  startX: 0,
+  startY: 0,
+  startTime: 0,
+  lastX: 0,
+  lastY: 0,
+}
+
+// Swipe threshold
+const SWIPE_THRESHOLD = 10 // pixels
+const SWIPE_MIN_DURATION = 50 // ms
+const SWIPE_MAX_DURATION = 1000 // ms
 
 // Decoder config
 const decoderConfig: FrameDecoderConfig = {
@@ -287,6 +332,176 @@ function handleClick() {
   emit('click', props.deviceId)
 }
 
+// Handle touch event
+function handleTouchEvent(event: any) {
+  emit('touch', props.deviceId, event)
+  if (client && connected.value) {
+    client.sendTouchEvent(event)
+  }
+}
+
+// Handle swipe event
+function handleSwipeEvent(event: any) {
+  emit('swipe', props.deviceId, event)
+  if (client && connected.value) {
+    client.sendSwipeEvent(event)
+  }
+}
+
+// Handle key event
+function handleKeyEvent(event: any) {
+  emit('key', props.deviceId, event)
+  if (client && connected.value) {
+    client.sendKeyEvent(event)
+  }
+}
+
+// Convert screen coordinates to device coordinates
+function screenToDeviceCoords(screenX: number, screenY: number) {
+  if (!containerRef.value) return { x: 0, y: 0 }
+
+  const rect = containerRef.value.getBoundingClientRect()
+  const containerWidth = rect.width
+  const containerHeight = rect.height
+
+  // Calculate relative position (0-1)
+  const relX = (screenX - rect.left) / containerWidth
+  const relY = (screenY - rect.top) / containerHeight
+
+  // Clamp to 0-1 range
+  const clampedX = Math.max(0, Math.min(1, relX))
+  const clampedY = Math.max(0, Math.min(1, relY))
+
+  // Convert to device coordinates
+  const deviceX = Math.round(clampedX * props.deviceWidth)
+  const deviceY = Math.round(clampedY * props.deviceHeight)
+
+  return { x: deviceX, y: deviceY }
+}
+
+// Mouse event handlers
+function onMouseDown(e: MouseEvent) {
+  if (!connected.value) return
+
+  const coords = screenToDeviceCoords(e.clientX, e.clientY)
+  inputState.isDown = true
+  inputState.startX = coords.x
+  inputState.startY = coords.y
+  inputState.startTime = Date.now()
+  inputState.lastX = coords.x
+  inputState.lastY = coords.y
+
+  // Send touch event
+  handleTouchEvent({ x: coords.x, y: coords.y })
+}
+
+function onMouseMove(e: MouseEvent) {
+  if (!inputState.isDown || !connected.value) return
+
+  const coords = screenToDeviceCoords(e.clientX, e.clientY)
+  inputState.lastX = coords.x
+  inputState.lastY = coords.y
+}
+
+function onMouseUp(e: MouseEvent) {
+  if (!inputState.isDown || !connected.value) return
+
+  const coords = screenToDeviceCoords(e.clientX, e.clientY)
+  const duration = Date.now() - inputState.startTime
+  const deltaX = coords.x - inputState.startX
+  const deltaY = coords.y - inputState.startY
+  const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY)
+
+  // Check if it's a swipe
+  if (distance >= SWIPE_THRESHOLD && duration >= SWIPE_MIN_DURATION && duration <= SWIPE_MAX_DURATION) {
+    handleSwipeEvent({
+      x1: inputState.startX,
+      y1: inputState.startY,
+      x2: coords.x,
+      y2: coords.y,
+      duration: duration,
+    })
+  }
+
+  inputState.isDown = false
+}
+
+// Touch event handlers
+function onTouchStart(e: TouchEvent) {
+  if (!connected.value || e.touches.length === 0) return
+
+  const touch = e.touches[0]
+  const coords = screenToDeviceCoords(touch.clientX, touch.clientY)
+
+  inputState.isDown = true
+  inputState.startX = coords.x
+  inputState.startY = coords.y
+  inputState.startTime = Date.now()
+  inputState.lastX = coords.x
+  inputState.lastY = coords.y
+
+  // Send touch event
+  handleTouchEvent({ x: coords.x, y: coords.y })
+}
+
+function onTouchMove(e: TouchEvent) {
+  if (!inputState.isDown || !connected.value || e.touches.length === 0) return
+
+  const touch = e.touches[0]
+  const coords = screenToDeviceCoords(touch.clientX, touch.clientY)
+
+  inputState.lastX = coords.x
+  inputState.lastY = coords.y
+}
+
+function onTouchEnd(e: TouchEvent) {
+  if (!inputState.isDown || !connected.value) return
+
+  const duration = Date.now() - inputState.startTime
+  const deltaX = inputState.lastX - inputState.startX
+  const deltaY = inputState.lastY - inputState.startY
+  const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY)
+
+  // Check if it's a swipe
+  if (distance >= SWIPE_THRESHOLD && duration >= SWIPE_MIN_DURATION && duration <= SWIPE_MAX_DURATION) {
+    handleSwipeEvent({
+      x1: inputState.startX,
+      y1: inputState.startY,
+      x2: inputState.lastX,
+      y2: inputState.lastY,
+      duration: duration,
+    })
+  }
+
+  inputState.isDown = false
+}
+
+// Keyboard event handlers
+function onKeyDown(e: KeyboardEvent) {
+  if (!connected.value) return
+
+  // Prevent default for some keys
+  if (['Backspace', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+    e.preventDefault()
+  }
+
+  handleKeyEvent({
+    keyCode: e.keyCode,
+    key: e.key,
+    action: 'down',
+  })
+}
+
+function onKeyUp(e: KeyboardEvent) {
+  if (!connected.value) return
+
+  handleKeyEvent({
+    keyCode: e.keyCode,
+    key: e.key,
+    action: 'up',
+  })
+}
+
 // Expose methods
 defineExpose({
   connect,
@@ -299,11 +514,19 @@ defineExpose({
       client.sendTouchEvent(event)
     }
   },
+  sendSwipeEvent: (event: any) => {
+    if (client && connected.value) {
+      client.sendSwipeEvent(event)
+    }
+  },
   sendKeyEvent: (event: any) => {
     if (client && connected.value) {
       client.sendKeyEvent(event)
     }
   },
+  handleTouchEvent,
+  handleSwipeEvent,
+  handleKeyEvent,
 })
 </script>
 

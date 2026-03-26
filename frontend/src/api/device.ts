@@ -1,11 +1,14 @@
 import { request, ApiResponse, PageResponse } from './request'
 
 // 类型定义
+export type DevicePlatform = 'android' | 'ios'
+
 export interface Device {
   id: string
   device_id: string
   name: string
   status: DeviceStatus
+  platform: DevicePlatform
   config: DeviceConfig
   group_id?: string
   tags: string[]
@@ -24,7 +27,8 @@ export interface DeviceConfig {
   height: number
   dpi: number
   fps: number
-  android_version: string
+  android_version?: string
+  ios_version?: string
 }
 
 export interface DeviceGroup {
@@ -75,6 +79,7 @@ export interface CreateDeviceRequest {
 export interface ListDevicesParams {
   page?: number
   page_size?: number
+  platform?: DevicePlatform
   status?: DeviceStatus
   group_id?: string
   tag?: string
@@ -143,6 +148,21 @@ export const deviceApi = {
     return request.post('/devices/batch/delete', { ids })
   },
 
+  // 批量重启
+  batchRestart(ids: string[]): Promise<ApiResponse<null>> {
+    return request.post('/devices/batch/restart', { ids })
+  },
+
+  // 截图
+  capture(deviceId: string): Promise<ApiResponse<{ url: string }>> {
+    return request.post(`/devices/${deviceId}/screenshot`)
+  },
+
+  // 批量截图
+  batchCapture(ids: string[]): Promise<ApiResponse<Record<string, string>>> {
+    return request.post('/devices/batch/capture', { ids })
+  },
+
   // 获取设备指标
   getMetrics(deviceId: string): Promise<ApiResponse<DeviceMetrics>> {
     return request.get(`/devices/${deviceId}/metrics`)
@@ -181,6 +201,24 @@ export const deviceApi = {
   // 释放设备会话（释放设备锁)
   releaseSession(deviceId: string, sessionId: string): Promise<ApiResponse<null>> {
     return request.post(`/devices/${deviceId}/release-session`, { session_id: sessionId })
+  },
+
+  // 批量控制设备
+  batchControl(data: {
+    device_ids: string[]
+    control_type: 'touch' | 'swipe' | 'key' | 'text'
+    x?: number
+    y?: number
+    x2?: number
+    y2?: number
+    duration?: number
+    text?: string
+    key_code?: number
+  }): Promise<ApiResponse<{
+    results: Record<string, string>
+    errors: Record<string, string>
+  }>> {
+    return request.post('/devices/batch/control', data)
   },
 
   // 列出文件

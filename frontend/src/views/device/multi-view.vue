@@ -11,6 +11,21 @@
           <el-icon><Minus /></el-icon>
           移除选中
         </el-button>
+        <el-dropdown @command="handleBatchCommand" :disabled="selectedDevices.size === 0">
+          <el-button>
+            批量操作
+            <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="start">启动</el-dropdown-item>
+              <el-dropdown-item command="stop">停止</el-dropdown-item>
+              <el-dropdown-item command="restart">重启</el-dropdown-item>
+              <el-dropdown-item command="capture">截图</el-dropdown-item>
+              <el-dropdown-item command="installApp">安装应用</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
       <div class="toolbar-center">
         <el-radio-group v-model="gridSize" size="small">
@@ -20,6 +35,12 @@
         </el-radio-group>
       </div>
       <div class="toolbar-right">
+        <el-switch
+          v-model="syncControlEnabled"
+          active-text="同步控制"
+          inactive-text="同步控制"
+          :disabled="!baseDeviceId || selectedDevices.size <= 1"
+        />
         <el-button @click="refreshAll" :loading="refreshing">
           <el-icon><Refresh /></el-icon>
           刷新
@@ -37,7 +58,11 @@
         v-for="[deviceId, state] in deviceStates"
         :key="deviceId"
         class="device-cell"
-        :class="{ selected: selectedDevices.has(deviceId), error: state.status === 'error' }"
+        :class="{ 
+          selected: selectedDevices.has(deviceId), 
+          error: state.status === 'error',
+          'base-device': deviceId === baseDeviceId
+        }"
         @click="handleDeviceClick(deviceId)"
       >
         <div class="device-header">
@@ -46,10 +71,25 @@
             :value="deviceId"
             @click.stop
           />
+          <el-icon class="platform-icon-mini" :class="`platform-${state.platform || 'android'}`">
+            <Monitor v-if="state.platform !== 'ios'" />
+            <Iphone v-else />
+          </el-icon>
           <span class="device-name">{{ state.name || deviceId }}</span>
+          <el-tag v-if="deviceId === baseDeviceId" type="primary" size="small">
+            基准
+          </el-tag>
           <el-tag :type="getStatusTagType(state.status)" size="small">
             {{ getStatusText(state.status) }}
           </el-tag>
+          <el-button
+            v-if="selectedDevices.has(deviceId)"
+            size="small"
+            @click.stop="setBaseDevice(deviceId)"
+            :type="deviceId === baseDeviceId ? 'primary' : 'default'"
+          >
+            {{ deviceId === baseDeviceId ? '基准设备' : '设为基准' }}
+          </el-button>
         </div>
         <div class="device-preview">
           <DevicePreviewPlayer
@@ -64,6 +104,9 @@
             @disconnect="handleDeviceDisconnect"
             @error="handleDeviceError"
             @click="handlePreviewClick"
+            @touch="handleDeviceTouch"
+            @swipe="handleDeviceSwipe"
+            @key="handleDeviceKey"
           />
           <div v-else class="preview-placeholder">
             <el-icon :size="32"><VideoCamera /></el-icon>
@@ -105,7 +148,20 @@
           max-height="400"
         >
           <el-table-column type="selection" width="50" />
-          <el-table-column prop="name" label="设备名称" min-width="150" />
+          <el-table-column prop="name" label="设备名称" min-width="150">
+            <template #default="{ row }">
+              <div class="device-name-with-platform">
+                <el-icon class="platform-icon" :class="`platform-${row.platform || 'android'}`">
+                  <Monitor v-if="row.platform !== 'ios'" />
+                  <Iphone v-else />
+                </el-icon>
+                <span>{{ row.name }}</span>
+                <el-tag size="small" :type="getPlatformTagType(row.platform)" class="platform-tag">
+                  {{ getPlatformText(row.platform) }}
+                </el-tag>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column prop="status" label="状态" width="100">
             <template #default="{ row }">
               <el-tag :type="getStatusTagType(row.status)" size="small">
@@ -167,7 +223,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
-  Plus, Minus, Refresh, FullScreen, VideoCamera
+  Plus, Minus, Refresh, FullScreen, VideoCamera, ArrowDown, Monitor, Iphone
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device, type StreamSession } from '@/api/device'
 import DevicePreviewPlayer from './components/DevicePreviewPlayer.vue'
@@ -177,6 +233,7 @@ import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
 interface DeviceState {
   deviceId: string
   name: string
+  platform?: string
   status: 'connecting' | 'connected' | 'disconnected' | 'error'
   session?: StreamSession
   error?: string
@@ -191,6 +248,12 @@ const deviceStates = reactive<Map<string, DeviceState>>(new Map())
 
 // Selected devices for batch operations
 const selectedDevices = ref<Set<string>>(new Set())
+
+// Base device for sync control
+const baseDeviceId = ref<string>('')
+
+// Sync control enabled
+const syncControlEnabled = ref(false)
 
 // Refreshing
 const refreshing = ref(false)
@@ -278,6 +341,7 @@ async function confirmAddDevices(){
         deviceStates.set(device.id, {
           deviceId: device.device_id,
           name: device.name,
+          platform: device.platform,
           status: 'connecting',
           session: {
             session_id: session.session_id,
@@ -291,6 +355,7 @@ async function confirmAddDevices(){
         deviceStates.set(device.id, {
           deviceId: device.device_id,
           name: device.name,
+          platform: device.platform,
           status: 'error',
           error: errorMsg,
         })
@@ -312,6 +377,10 @@ async function confirmAddDevices(){
 function removeSelectedDevices(){
   for (const deviceId of selectedDevices.value){
     deviceStates.delete(deviceId)
+    if (baseDeviceId.value === deviceId) {
+      baseDeviceId.value = ''
+      syncControlEnabled.value = false
+    }
   }
   selectedDevices.value = new Set()
 }
@@ -320,9 +389,19 @@ function removeSelectedDevices(){
 function handleDeviceClick(deviceId: string){
   if (selectedDevices.value.has(deviceId)){
     selectedDevices.value.delete(deviceId)
+    if (baseDeviceId.value === deviceId) {
+      baseDeviceId.value = ''
+      syncControlEnabled.value = false
+    }
   } else{
     selectedDevices.value.add(deviceId)
   }
+}
+
+// Set base device
+function setBaseDevice(deviceId: string){
+  baseDeviceId.value = deviceId
+  ElMessage.success(`已设置 ${deviceStates.get(deviceId)?.name || deviceId} 为基准设备`)
 }
 
 // Handle preview click ( expand)
@@ -372,6 +451,68 @@ function handleExpandedDisconnect(deviceId: string){
 // Handle expanded error
 function handleExpandedError(deviceId: string, error: Error){
   console.error('Expanded device error:', deviceId, error)
+}
+
+// Handle device touch event
+async function handleDeviceTouch(deviceId: string, event: any){
+  if (syncControlEnabled.value && deviceId === baseDeviceId.value) {
+    // Get target devices (excluding base device)
+    const targetDeviceIds = Array.from(selectedDevices.value).filter(id => id !== baseDeviceId.value)
+    if (targetDeviceIds.length > 0) {
+      try {
+        await deviceApi.batchControl({
+          device_ids: targetDeviceIds,
+          control_type: 'touch',
+          x: event.x,
+          y: event.y
+        })
+      } catch (error) {
+        console.error('Failed to sync touch event:', error)
+      }
+    }
+  }
+}
+
+// Handle device swipe event
+async function handleDeviceSwipe(deviceId: string, event: any){
+  if (syncControlEnabled.value && deviceId === baseDeviceId.value) {
+    // Get target devices (excluding base device)
+    const targetDeviceIds = Array.from(selectedDevices.value).filter(id => id !== baseDeviceId.value)
+    if (targetDeviceIds.length > 0) {
+      try {
+        await deviceApi.batchControl({
+          device_ids: targetDeviceIds,
+          control_type: 'swipe',
+          x: event.x1,
+          y: event.y1,
+          x2: event.x2,
+          y2: event.y2,
+          duration: event.duration || 500
+        })
+      } catch (error) {
+        console.error('Failed to sync swipe event:', error)
+      }
+    }
+  }
+}
+
+// Handle device key event
+async function handleDeviceKey(deviceId: string, event: any){
+  if (syncControlEnabled.value && deviceId === baseDeviceId.value) {
+    // Get target devices (excluding base device)
+    const targetDeviceIds = Array.from(selectedDevices.value).filter(id => id !== baseDeviceId.value)
+    if (targetDeviceIds.length > 0) {
+      try {
+        await deviceApi.batchControl({
+          device_ids: targetDeviceIds,
+          control_type: 'key',
+          key_code: event.keyCode
+        })
+      } catch (error) {
+        console.error('Failed to sync key event:', error)
+      }
+    }
+  }
 }
 
 // Refresh all devices
@@ -458,6 +599,18 @@ function getPlaceholderText(status: string): string{
   return map[status] || '等待连接'
 }
 
+// Platform helper functions
+function getPlatformText(platform?: string): string {
+  if (platform === 'ios') return 'iOS'
+  if (platform === 'android') return 'Android'
+  return 'Android'
+}
+
+function getPlatformTagType(platform?: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
+  if (platform === 'ios') return 'primary'
+  return 'success'
+}
+
 // Cleanup on unmount
 onUnmounted(() => {
   // Release all sessions
@@ -467,6 +620,46 @@ onUnmounted(() => {
     }
   }
 })
+
+// Handle batch commands
+async function handleBatchCommand(command: string){
+  const selectedIds = Array.from(selectedDevices.value)
+  if (selectedIds.length === 0) return
+
+  try {
+    switch (command) {
+      case 'start':
+        await deviceApi.batchStart(selectedIds)
+        break
+      case 'stop':
+        await deviceApi.batchStop(selectedIds)
+        break
+      case 'restart':
+        await deviceApi.batchRestart(selectedIds)
+        break
+      case 'capture':
+        const result = await deviceApi.batchCapture(selectedIds)
+        ElMessage.success(`成功截取 ${Object.keys(result.data).length} 个设备的截图`)
+        break
+      case 'installApp':
+        // 这里可以添加安装应用的逻辑，例如弹出文件选择对话框
+        ElMessage.info('请在弹出的对话框中选择应用文件')
+        break
+      default:
+        ElMessage.warning('未知命令')
+        return
+    }
+    ElMessage.success('批量操作成功')
+    
+    // 刷新设备状态
+    setTimeout(() => {
+      refreshAll()
+    }, 1000)
+  } catch (error) {
+    ElMessage.error('批量操作失败')
+    console.error('批量操作失败:', error)
+  }
+}
 </script>
 
 <style scoped>
@@ -535,12 +728,18 @@ onUnmounted(() => {
   border-color: var(--el-color-danger);
 }
 
+.device-cell.base-device{
+  border-color: var(--el-color-success);
+  box-shadow: 0 0 0 2px var(--el-color-success-light);
+}
+
 .device-header{
   display: flex;
   align-items: center;
   padding: 8px 12px;
   background: #f5f7fa;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .device-name{
@@ -549,6 +748,18 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.platform-icon-mini {
+  font-size: 14px;
+}
+
+.platform-icon-mini.platform-android {
+  color: #67C23A;
+}
+
+.platform-icon-mini.platform-ios {
+  color: #409EFF;
 }
 
 .device-preview{
@@ -604,5 +815,27 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: #000;
+}
+
+.device-name-with-platform {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.platform-icon {
+  font-size: 16px;
+}
+
+.platform-icon.platform-android {
+  color: #67C23A;
+}
+
+.platform-icon.platform-ios {
+  color: #409EFF;
+}
+
+.platform-tag {
+  margin-left: 4px;
 }
 </style>

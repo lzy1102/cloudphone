@@ -17,6 +17,7 @@ type Device struct {
 	TemplateID  string             `bson:"template_id,omitempty" json:"template_id,omitempty"`
 	Tags        []string           `bson:"tags,omitempty" json:"tags,omitempty"`
 	Status      string             `bson:"status" json:"status"`
+	Platform    string             `bson:"platform" json:"platform"` // android, ios
 	Config      *DeviceConfig      `bson:"config" json:"config"`
 	Proxy       *DeviceProxy       `bson:"proxy,omitempty" json:"proxy,omitempty"`
 	Automation  *DeviceAutomation  `bson:"automation,omitempty" json:"automation,omitempty"`
@@ -53,7 +54,8 @@ type DeviceConfig struct {
 	Height         int    `bson:"height" json:"height"`
 	DPI            int    `bson:"dpi" json:"dpi"`
 	FPS            int    `bson:"fps" json:"fps"`
-	AndroidVersion string `bson:"android_version" json:"android_version"`
+	AndroidVersion string `bson:"android_version,omitempty" json:"android_version,omitempty"` // Android 版本 (Android 设备)
+	OSVersion      string `bson:"os_version,omitempty" json:"os_version,omitempty"`           // 通用 OS 版本 (iOS/Android)
 	Locale         string `bson:"locale,omitempty" json:"locale,omitempty"`
 	Timezone       string `bson:"timezone,omitempty" json:"timezone,omitempty"`
 }
@@ -254,6 +256,12 @@ type AgentResources struct {
 	DiskPercent    float64 `bson:"disk_percent,omitempty" json:"disk_percent,omitempty"`
 }
 
+// 设备平台常量
+const (
+	PlatformAndroid = "android"
+	PlatformIOS     = "ios"
+)
+
 // 设备状态常量
 const (
 	DeviceStatusCreating = "creating"
@@ -276,6 +284,7 @@ func (d *Device) ToBSON() bson.M {
 		"template_id":    d.TemplateID,
 		"tags":           d.Tags,
 		"status":         d.Status,
+		"platform":       d.Platform,
 		"config":         d.Config,
 		"proxy":          d.Proxy,
 		"automation":     d.Automation,
@@ -300,7 +309,24 @@ func DefaultDeviceConfig() *DeviceConfig {
 		DPI:            443,
 		FPS:            60,
 		AndroidVersion: "12",
+		OSVersion:      "12",
 		Locale:         "zh_CN",
 		Timezone:       "Asia/Shanghai",
+	}
+}
+
+// DefaultIOSDeviceConfig 默认 iOS 设备配置
+func DefaultIOSDeviceConfig() *DeviceConfig {
+	return &DeviceConfig{
+		CPU:       4,
+		Memory:    4096,
+		Storage:   16384,
+		Width:     390,
+		Height:    844,
+		DPI:       460,
+		FPS:       60,
+		OSVersion: "17.0",
+		Locale:    "zh_CN",
+		Timezone:  "Asia/Shanghai",
 	}
 }

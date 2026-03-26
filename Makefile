@@ -2,6 +2,7 @@
 .PHONY: deploy-api deploy-agent deploy-infra deploy-stream deploy-services
 .PHONY: auth-service device-service session-service event-processor scheduler
 .PHONY: tidy tidy-services tidy-all check-deps
+.PHONY: ios-agent ios-vm-manager
 
 # 默认目标
 .DEFAULT_GOAL := build
@@ -22,6 +23,9 @@ DEVICE_SERVICE_DIR := device-service
 SESSION_SERVICE_DIR := session-service
 EVENT_PROCESSOR_DIR := event-processor
 SCHEDULER_DIR := scheduler
+
+# iOS 相关目录
+IOS_VM_MANAGER_DIR := ios-vm-manager
 
 # ==================== 构建参数 ====================
 # Alpine 兼容: 禁用 CGO 生成静态链接二进制文件
@@ -60,6 +64,10 @@ help:
 	@echo "  make session-service   - 构建会话服务"
 	@echo "  make event-processor   - 构建事件处理器"
 	@echo "  make scheduler         - 构建调度器"
+	@echo ""
+	@echo "$(BLUE)单独构建 - iOS (实验性):$(NC)"
+	@echo "  make ios-vm-manager    - 构建 iOS VM Manager (需要 Apple Silicon)"
+	@echo "  make ios-agent         - 构建 iOS Agent"
 	@echo ""
 	@echo "$(BLUE)部署命令:$(NC)"
 	@echo "  make deploy            - 部署到服务器 (需要 DEPLOY_HOST)"
@@ -381,3 +389,27 @@ docker-build-all:
 docker-build-services:
 	@echo "$(GREEN)[INFO]$(NC) 构建微服务 Docker 镜像..."
 	cd $(DEPLOY_DIR) && docker-compose -f docker-compose.services.yml build
+
+# ==================== iOS 构建 (实验性) ====================
+
+# iOS VM Manager (需要 Apple Silicon Mac)
+ios-vm-manager:
+	@echo "$(GREEN)[INFO]$(NC) 构建 iOS VM Manager..."
+	@if [ "$$(uname -m)" != "arm64" ]; then \
+		echo "$(YELLOW)[WARN]$(NC) iOS VM Manager 需要 Apple Silicon Mac"; \
+	fi
+	@if [ "$$(uname)" != "Darwin" ]; then \
+		echo "$(YELLOW)[WARN]$(NC) iOS VM Manager 只能在 macOS 上构建"; \
+	fi
+	@cd $(IOS_VM_MANAGER_DIR) && swift build -c release
+	@mkdir -p $(DEPLOY_DIR)/ios-vm-manager
+	@cp $(IOS_VM_MANAGER_DIR)/.build/release/ios-vm-manager $(DEPLOY_DIR)/ios-vm-manager/ 2>/dev/null || true
+	@echo "$(GREEN)[SUCCESS]$(NC) iOS VM Manager 构建完成"
+
+# iOS Agent
+ios-agent:
+	@echo "$(GREEN)[INFO]$(NC) 构建 iOS Agent..."
+	@mkdir -p $(DEPLOY_DIR)/ios-agent
+	@cp -r $(AGENT_DIR)/ios $(DEPLOY_DIR)/ios-agent/
+	@rm -rf $(DEPLOY_DIR)/ios-agent/__pycache__ $(DEPLOY_DIR)/ios-agent/*/__pycache__ 2>/dev/null || true
+	@echo "$(GREEN)[SUCCESS]$(NC) iOS Agent 构建完成"

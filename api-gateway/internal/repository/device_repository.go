@@ -107,6 +107,15 @@ func (r *DeviceRepository) List(ctx context.Context, filter bson.M, page, pageSi
 	return devices, total, nil
 }
 
+// ListByPlatform 列出指定平台的设备
+func (r *DeviceRepository) ListByPlatform(ctx context.Context, userID primitive.ObjectID, platform string, page, pageSize int64) ([]*model.Device, int64, error) {
+	filter := bson.M{
+		"user_id":  userID,
+		"platform": platform,
+	}
+	return r.List(ctx, filter, page, pageSize)
+}
+
 // FindByUserID 查找用户的所有设备
 func (r *DeviceRepository) FindByUserID(ctx context.Context, userID primitive.ObjectID) ([]*model.Device, error) {
 	cursor, err := r.collection.Find(ctx, bson.M{"user_id": userID})
@@ -322,6 +331,16 @@ func (r *DeviceRepository) CountByGroupID(ctx context.Context, groupID primitive
 func (r *DeviceRepository) FindByDeviceID(ctx context.Context, deviceID string) (*model.Device, error) {
 	var device model.Device
 	err := r.collection.FindOne(ctx, bson.M{"device_id": deviceID}).Decode(&device)
+	if err != nil {
+		return nil, err
+	}
+	return &device, nil
+}
+
+// FindByDeviceIDAndUserID 根据 device_id 和 user_id 查找设备
+func (r *DeviceRepository) FindByDeviceIDAndUserID(ctx context.Context, deviceID string, userID primitive.ObjectID) (*model.Device, error) {
+	var device model.Device
+	err := r.collection.FindOne(ctx, bson.M{"device_id": deviceID, "user_id": userID}).Decode(&device)
 	if err != nil {
 		return nil, err
 	}

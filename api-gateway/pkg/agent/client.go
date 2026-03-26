@@ -76,6 +76,7 @@ type DeviceRequest struct {
 	DeviceID string                 `json:"device_id"`
 	UserID   string                 `json:"user_id"`
 	Name     string                 `json:"name"`
+	Platform string                 `json:"platform,omitempty"` // android, ios
 	Config   map[string]interface{} `json:"config"`
 }
 

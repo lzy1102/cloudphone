@@ -10,13 +10,21 @@ import (
 
 // Handlers 所有 Handler 的集合
 type Handlers struct {
-	Auth    *handler.AuthHandler
-	User    *handler.UserHandler
-	Device  *handler.DeviceHandler
-	Backup  *handler.BackupHandler
-	Billing *handler.BillingHandler
-	Recycle *handler.RecycleHandler
-	Agent   *handler.AgentHandler
+	Auth          *handler.AuthHandler
+	User          *handler.UserHandler
+	Device        *handler.DeviceHandler
+	StreamSession *handler.StreamSessionHandler
+	DeviceGroup   *handler.DeviceGroupHandler
+	Automation    *handler.AutomationHandler
+	Proxy         *handler.ProxyHandler
+	AppMarket     *handler.AppMarketHandler
+	Notification  *handler.NotificationHandler
+	APIKey        *handler.APIKeyHandler
+	Security      *handler.SecurityHandler
+	Backup        *handler.BackupHandler
+	Billing       *handler.BillingHandler
+	Recycle       *handler.RecycleHandler
+	Agent         *handler.AgentHandler
 }
 
 // WebSocketHandler WebSocket 处理器接口
@@ -90,12 +98,15 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				// 批量操作
 				devices.POST("/batch/start", handlers.Device.BatchStart)
 				devices.POST("/batch/stop", handlers.Device.BatchStop)
+				devices.POST("/batch/restart", handlers.Device.BatchRestart)
 				devices.POST("/batch/delete", handlers.Device.BatchDelete)
 				devices.POST("/batch/move", handlers.Device.BatchMoveToGroup)
 				devices.POST("/batch/tags", handlers.Device.BatchAddTags)
+				devices.POST("/batch/capture", handlers.Device.BatchCapture)
+				devices.POST("/batch/control", handlers.Device.BatchControl)
 
 				// 批量流会话 (多屏预览)
-				devices.POST("/stream-sessions/batch", handlers.Device.BatchStreamSessions)
+				devices.POST("/stream-sessions/batch", handlers.StreamSession.BatchStreamSessions)
 
 				// 设备监控
 				devices.GET("/:id/metrics", handlers.Device.GetMetrics)
@@ -105,13 +116,13 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				devices.GET("/:id/recordings", handlers.Device.GetRecordings)
 
 				// 流会话 (JWT session token)
-				devices.GET("/:id/stream-session", handlers.Device.GetStreamSession)
-				devices.POST("/:id/release-session", handlers.Device.ReleaseSession)
+				devices.GET("/:id/stream-session", handlers.StreamSession.GetStreamSession)
+				devices.POST("/:id/release-session", handlers.StreamSession.ReleaseSession)
 
 				// 设备定时任务
-				devices.POST("/:id/schedule", handlers.Device.CreateSchedule)
-				devices.GET("/:id/schedule", handlers.Device.GetSchedule)
-				devices.DELETE("/:id/schedule", handlers.Device.DeleteSchedule)
+				devices.POST("/:id/schedule", handlers.Automation.CreateSchedule)
+				devices.GET("/:id/schedule", handlers.Automation.GetSchedule)
+				devices.DELETE("/:id/schedule", handlers.Automation.DeleteSchedule)
 
 				// 文件传输
 				devices.POST("/:id/files/upload", handlers.Device.UploadFile)
@@ -123,14 +134,14 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 			// ==================== 设备分组接口 ====================
 			groups := authGroup.Group("/device-groups")
 			{
-				groups.GET("", handlers.Device.ListGroups)
-				groups.POST("", handlers.Device.CreateGroup)
-				groups.GET("/tree", handlers.Device.GetGroupTree)
-				groups.GET("/:id", handlers.Device.GetGroup)
-				groups.PUT("/:id", handlers.Device.UpdateGroup)
-				groups.DELETE("/:id", handlers.Device.DeleteGroup)
-				groups.POST("/:id/move", handlers.Device.MoveGroup)
-				groups.GET("/:id/devices", handlers.Device.GetGroupDevices)
+				groups.GET("", handlers.DeviceGroup.ListGroups)
+				groups.POST("", handlers.DeviceGroup.CreateGroup)
+				groups.GET("/tree", handlers.DeviceGroup.GetGroupTree)
+				groups.GET("/:id", handlers.DeviceGroup.GetGroup)
+				groups.PUT("/:id", handlers.DeviceGroup.UpdateGroup)
+				groups.DELETE("/:id", handlers.DeviceGroup.DeleteGroup)
+				groups.POST("/:id/move", handlers.DeviceGroup.MoveGroup)
+				groups.GET("/:id/devices", handlers.DeviceGroup.GetGroupDevices)
 			}
 
 			// ==================== 备份接口 ====================
@@ -172,89 +183,89 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 			// ==================== 自动化接口 ====================
 			scripts := authGroup.Group("/scripts")
 			{
-				scripts.GET("", handlers.Device.ListScripts)
-				scripts.POST("", handlers.Device.CreateScript)
-				scripts.GET("/:id", handlers.Device.GetScript)
-				scripts.PUT("/:id", handlers.Device.UpdateScript)
-				scripts.DELETE("/:id", handlers.Device.DeleteScript)
+				scripts.GET("", handlers.Automation.ListScripts)
+				scripts.POST("", handlers.Automation.CreateScript)
+				scripts.GET("/:id", handlers.Automation.GetScript)
+				scripts.PUT("/:id", handlers.Automation.UpdateScript)
+				scripts.DELETE("/:id", handlers.Automation.DeleteScript)
 			}
 
 			tasks := authGroup.Group("/automation")
 			{
-				tasks.GET("/tasks", handlers.Device.ListTasks)
-				tasks.POST("/tasks", handlers.Device.CreateTask)
-				tasks.GET("/tasks/:id", handlers.Device.GetTask)
-				tasks.POST("/tasks/:id/cancel", handlers.Device.CancelTask)
-				tasks.POST("/tasks/:id/retry", handlers.Device.RetryTask)
+				tasks.GET("/tasks", handlers.Automation.ListTasks)
+				tasks.POST("/tasks", handlers.Automation.CreateTask)
+				tasks.GET("/tasks/:id", handlers.Automation.GetTask)
+				tasks.POST("/tasks/:id/cancel", handlers.Automation.CancelTask)
+				tasks.POST("/tasks/:id/retry", handlers.Automation.RetryTask)
 
 				// 定时任务计划
-				tasks.GET("/schedules", handlers.Device.ListSchedules)
-				tasks.POST("/schedules", handlers.Device.CreateSchedule)
-				tasks.GET("/schedules/:id", handlers.Device.GetSchedule)
-				tasks.PUT("/schedules/:id", handlers.Device.UpdateSchedule)
-				tasks.DELETE("/schedules/:id", handlers.Device.DeleteSchedule)
-				tasks.POST("/schedules/:id/trigger", handlers.Device.TriggerSchedule)
-				tasks.POST("/schedules/:id/pause", handlers.Device.PauseSchedule)
-				tasks.POST("/schedules/:id/resume", handlers.Device.ResumeSchedule)
+				tasks.GET("/schedules", handlers.Automation.ListSchedules)
+				tasks.POST("/schedules", handlers.Automation.CreateScheduleTask)
+				tasks.GET("/schedules/:id", handlers.Automation.GetSchedule)
+				tasks.PUT("/schedules/:id", handlers.Automation.UpdateSchedule)
+				tasks.DELETE("/schedules/:id", handlers.Automation.DeleteScheduleTask)
+				tasks.POST("/schedules/:id/trigger", handlers.Automation.TriggerSchedule)
+				tasks.POST("/schedules/:id/pause", handlers.Automation.PauseSchedule)
+				tasks.POST("/schedules/:id/resume", handlers.Automation.ResumeSchedule)
 			}
 
 			// ==================== 代理接口 ====================
 			proxies := authGroup.Group("/proxies")
 			{
-				proxies.GET("", handlers.Device.ListProxies)
-				proxies.POST("", handlers.Device.CreateProxy)
-				proxies.POST("/import", handlers.Device.ImportProxies)
-				proxies.GET("/:id", handlers.Device.GetProxy)
-				proxies.PUT("/:id", handlers.Device.UpdateProxy)
-				proxies.DELETE("/:id", handlers.Device.DeleteProxy)
-				proxies.POST("/:id/test", handlers.Device.TestProxy)
-				proxies.POST("/batch/test", handlers.Device.BatchTestProxies)
+				proxies.GET("", handlers.Proxy.ListProxies)
+				proxies.POST("", handlers.Proxy.CreateProxy)
+				proxies.POST("/import", handlers.Proxy.ImportProxies)
+				proxies.GET("/:id", handlers.Proxy.GetProxy)
+				proxies.PUT("/:id", handlers.Proxy.UpdateProxy)
+				proxies.DELETE("/:id", handlers.Proxy.DeleteProxy)
+				proxies.POST("/:id/test", handlers.Proxy.TestProxy)
+				proxies.POST("/batch/test", handlers.Proxy.BatchTestProxies)
 			}
 
 			// ==================== 应用市场接口 ====================
 			apps := authGroup.Group("/apps")
 			{
-				apps.GET("/categories", handlers.Device.GetAppCategories)
-				apps.GET("", handlers.Device.ListApps)
-				apps.GET("/:id", handlers.Device.GetApp)
-				apps.POST("/:id/install", handlers.Device.InstallApp)
-				apps.POST("/batch/install", handlers.Device.BatchInstallApps)
-				apps.GET("/installed", handlers.Device.GetInstalledApps)
-				apps.DELETE("/installed/:id", handlers.Device.UninstallApp)
-				apps.POST("/upload", handlers.Device.UploadApp)
-				apps.GET("/search", handlers.Device.SearchApps)
+				apps.GET("/categories", handlers.AppMarket.GetAppCategories)
+				apps.GET("", handlers.AppMarket.ListApps)
+				apps.GET("/:id", handlers.AppMarket.GetApp)
+				apps.POST("/:id/install", handlers.AppMarket.InstallApp)
+				apps.POST("/batch/install", handlers.AppMarket.BatchInstallApps)
+				apps.GET("/installed", handlers.AppMarket.GetInstalledApps)
+				apps.DELETE("/installed/:id", handlers.AppMarket.UninstallApp)
+				apps.POST("/upload", handlers.AppMarket.UploadApp)
+				apps.GET("/search", handlers.AppMarket.SearchApps)
 			}
 
 			// ==================== 通知接口 ====================
 			notifications := authGroup.Group("/notifications")
 			{
-				notifications.GET("", handlers.Device.GetNotifications)
-				notifications.POST("/read", handlers.Device.MarkNotificationsRead)
-				notifications.POST("/read-all", handlers.Device.MarkAllNotificationsRead)
-				notifications.DELETE("/:id", handlers.Device.DeleteNotification)
-				notifications.GET("/settings", handlers.Device.GetNotificationSettings)
-				notifications.PUT("/settings", handlers.Device.UpdateNotificationSettings)
+				notifications.GET("", handlers.Notification.GetNotifications)
+				notifications.POST("/read", handlers.Notification.MarkNotificationsRead)
+				notifications.POST("/read-all", handlers.Notification.MarkAllNotificationsRead)
+				notifications.DELETE("/:id", handlers.Notification.DeleteNotification)
+				notifications.GET("/settings", handlers.Notification.GetNotificationSettings)
+				notifications.PUT("/settings", handlers.Notification.UpdateNotificationSettings)
 			}
 
 			// ==================== API Key 接口 ====================
 			apiKeys := authGroup.Group("/api-keys")
 			{
-				apiKeys.GET("", handlers.Device.ListAPIKeys)
-				apiKeys.POST("", handlers.Device.CreateAPIKey)
-				apiKeys.PUT("/:id", handlers.Device.UpdateAPIKey)
-				apiKeys.DELETE("/:id", handlers.Device.DeleteAPIKey)
-				apiKeys.POST("/:id/regenerate", handlers.Device.RegenerateAPIKey)
+				apiKeys.GET("", handlers.APIKey.ListAPIKeys)
+				apiKeys.POST("", handlers.APIKey.CreateAPIKey)
+				apiKeys.PUT("/:id", handlers.APIKey.UpdateAPIKey)
+				apiKeys.DELETE("/:id", handlers.APIKey.DeleteAPIKey)
+				apiKeys.POST("/:id/regenerate", handlers.APIKey.RegenerateAPIKey)
 			}
 
 			// ==================== 安全接口 ====================
 			security := authGroup.Group("/security")
 			{
-				security.GET("/login-history", handlers.Device.GetLoginHistory)
-				security.GET("/audit-logs", handlers.Device.GetAuditLogs)
-				security.GET("/ip-whitelist", handlers.Device.GetIPWhitelist)
-				security.POST("/ip-whitelist", handlers.Device.AddIPWhitelist)
-				security.DELETE("/ip-whitelist/:id", handlers.Device.DeleteIPWhitelist)
-				security.PUT("/ip-whitelist/toggle", handlers.Device.ToggleIPWhitelist)
+				security.GET("/login-history", handlers.Security.GetLoginHistory)
+				security.GET("/audit-logs", handlers.Security.GetAuditLogs)
+				security.GET("/ip-whitelist", handlers.Security.GetIPWhitelist)
+				security.POST("/ip-whitelist", handlers.Security.AddIPWhitelist)
+				security.DELETE("/ip-whitelist/:id", handlers.Security.DeleteIPWhitelist)
+				security.PUT("/ip-whitelist/toggle", handlers.Security.ToggleIPWhitelist)
 			}
 		}
 

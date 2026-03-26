@@ -81,6 +81,11 @@ func (h *DeviceHandler) Create(c *gin.Context) {
 		return
 	}
 
+	// 设置默认平台为 android
+	if req.Platform == "" {
+		req.Platform = "android"
+	}
+
 	device, err := h.deviceService.CreateDevice(c.Request.Context(), userID, &req)
 	if err != nil {
 		response.Error(c, err)
@@ -301,6 +306,63 @@ func (h *DeviceHandler) BatchDelete(c *gin.Context) {
 	response.Success(c, nil)
 }
 
+// BatchRestart 批量重启
+func (h *DeviceHandler) BatchRestart(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+
+	var req struct {
+		IDs []string `json:"ids" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	ids := make([]primitive.ObjectID, 0, len(req.IDs))
+	for _, idStr := range req.IDs {
+		if id, err := primitive.ObjectIDFromHex(idStr); err == nil {
+			ids = append(ids, id)
+		}
+	}
+
+	if err := h.deviceService.BatchRestart(c.Request.Context(), userID, ids); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{
+		"message": "批量重启中",
+	})
+}
+
+// BatchCapture 批量截图
+func (h *DeviceHandler) BatchCapture(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+
+	var req struct {
+		IDs []string `json:"ids" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	ids := make([]primitive.ObjectID, 0, len(req.IDs))
+	for _, idStr := range req.IDs {
+		if id, err := primitive.ObjectIDFromHex(idStr); err == nil {
+			ids = append(ids, id)
+		}
+	}
+
+	urls, err := h.deviceService.BatchCapture(c.Request.Context(), userID, ids)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, urls)
+}
+
 // BatchMoveToGroup 批量移动到分组
 func (h *DeviceHandler) BatchMoveToGroup(c *gin.Context) {
 	userID := middleware.GetUserID(c)
@@ -447,10 +509,10 @@ func (h *DeviceHandler) GetStreamSession(c *gin.Context) {
 	}
 
 	response.Success(c, gin.H{
-		"session_id":    tokens.SessionID,
-		"user_token":    tokens.UserToken,
-		"user_ws_url":   tokens.UserWSURL,
-		"expires_at":    tokens.ExpiresAt,
+		"session_id":  tokens.SessionID,
+		"user_token":  tokens.UserToken,
+		"user_ws_url": tokens.UserWSURL,
+		"expires_at":  tokens.ExpiresAt,
 	})
 }
 
@@ -1756,4 +1818,23 @@ func (h *DeviceHandler) ListAgents(c *gin.Context) {
 		return
 	}
 	response.Success(c, agents)
+}
+
+// BatchControl 批量控制设备
+func (h *DeviceHandler) BatchControl(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+
+	var req service.BatchControlRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	result, err := h.deviceService.BatchControl(c.Request.Context(), userID, &req)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, result)
 }

@@ -123,6 +123,11 @@
           </template>
           <el-descriptions :column="1" border>
             <el-descriptions-item label="设备ID">{{ device?.device_id }}</el-descriptions-item>
+            <el-descriptions-item label="平台">
+              <el-tag :type="getPlatformTagType(device?.platform)" size="small">
+                {{ getPlatformText(device?.platform) }}
+              </el-tag>
+            </el-descriptions-item>
             <el-descriptions-item label="状态">
               <el-tag :type="getStatusType(device?.status)" size="small">
                 {{ getStatusText(device?.status) }}
@@ -130,7 +135,9 @@
             </el-descriptions-item>
             <el-descriptions-item label="内存">{{ device?.config?.memory || 2048 }} MB</el-descriptions-item>
             <el-descriptions-item label="存储">{{ device?.config?.storage || 16 }} GB</el-descriptions-item>
-            <el-descriptions-item label="Android">{{ device?.config?.android_version || '12' }}</el-descriptions-item>
+            <el-descriptions-item label="系统版本">
+              {{ device?.config?.android_version || device?.config?.ios_version || '-' }}
+            </el-descriptions-item>
             <el-descriptions-item label="节点">{{ device?.agent_id || '未分配' }}</el-descriptions-item>
             <el-descriptions-item label="创建时间">{{ formatDate(device?.created_at) }}</el-descriptions-item>
           </el-descriptions>
@@ -378,6 +385,19 @@ function getStatusText(status?: string) {
 function formatDate(date?: string) {
   if (!date) return '-'
   return new Date(date).toLocaleString('zh-CN')
+}
+
+// 平台文本
+function getPlatformText(platform?: string): string {
+  if (platform === 'ios') return 'iOS'
+  if (platform === 'android') return 'Android'
+  return 'Android'
+}
+
+// 平台标签类型
+function getPlatformTagType(platform?: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
+  if (platform === 'ios') return 'primary'
+  return 'success'
 }
 
 // 大小格式化

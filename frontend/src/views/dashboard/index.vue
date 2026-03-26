@@ -84,7 +84,16 @@
         </div>
       </template>
       <el-table :data="recentDevices" style="width: 100%">
-        <el-table-column prop="name" label="设备名称" min-width="150" />
+        <el-table-column prop="name" label="设备名称" min-width="150">
+          <template #default="{ row }">
+            <div class="device-name-cell">
+              <span>{{ row.name }}</span>
+              <el-tag size="small" :type="getPlatformTagType(row.platform)" class="ml-2">
+                {{ getPlatformText(row.platform) }}
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
             <el-tag :type="getStatusType(row.status)">
@@ -377,6 +386,18 @@ function getStatusText(status: string): string {
   return map[status] || status
 }
 
+// Platform helper functions
+function getPlatformText(platform?: string): string {
+  if (platform === 'ios') return 'iOS'
+  if (platform === 'android') return 'Android'
+  return 'Android'
+}
+
+function getPlatformTagType(platform?: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
+  if (platform === 'ios') return 'primary'
+  return 'success'
+}
+
 function handleAction(action: any) {
   switch (action.action) {
     case 'create':
@@ -583,6 +604,12 @@ function viewDevice(device: any) {
       font-size: 12px;
       color: #909399;
     }
+  }
+
+  .device-name-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 }
 </style>

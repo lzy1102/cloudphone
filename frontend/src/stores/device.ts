@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { deviceApi, deviceGroupApi, type Device, type DeviceGroup, type DeviceStatus } from '@/api'
+import { deviceApi, deviceGroupApi, type Device, type DeviceGroup, type DeviceStatus, type DevicePlatform } from '@/api'
 
 export const useDeviceStore = defineStore('device', () => {
   // 状态
@@ -14,6 +14,7 @@ export const useDeviceStore = defineStore('device', () => {
   const filters = ref({
     page: 1,
     page_size: 20,
+    platform: '' as DevicePlatform | '',
     status: '' as DeviceStatus | '',
     group_id: '',
     search: '',
@@ -33,6 +34,7 @@ export const useDeviceStore = defineStore('device', () => {
       const res = await deviceApi.list({
         page: filters.value.page,
         page_size: filters.value.page_size,
+        platform: filters.value.platform || undefined,
         status: filters.value.status || undefined,
         group_id: filters.value.group_id || undefined,
         search: filters.value.search || undefined,
@@ -153,6 +155,7 @@ export const useDeviceStore = defineStore('device', () => {
     filters.value = {
       page: 1,
       page_size: 20,
+      platform: '',
       status: '',
       group_id: '',
       search: '',

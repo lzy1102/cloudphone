@@ -5,7 +5,7 @@ export { authApi } from './auth'
 export type { User, LoginRequest, LoginResponse, RegisterRequest } from './auth'
 
 export { deviceApi, deviceGroupApi } from './device'
-export type { Device, DeviceStatus, DeviceConfig, DeviceGroup, DeviceMetrics } from './device'
+export type { Device, DeviceStatus, DevicePlatform, DeviceConfig, DeviceGroup, DeviceMetrics } from './device'
 
 export { billingApi, resellerApi, adminBillingApi } from './billing'
 export type { Balance, Transaction, UsageStats, BillingOverview } from './billing'

@@ -16,6 +16,12 @@
         <el-form-item label="设备名称">
           <el-input v-model="searchForm.name" placeholder="请输入设备名称" clearable />
         </el-form-item>
+        <el-form-item label="平台">
+          <el-select v-model="searchForm.platform" placeholder="请选择平台" clearable>
+            <el-option label="Android" value="android" />
+            <el-option label="iOS" value="ios" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="searchForm.status" placeholder="请选择状态" clearable>
             <el-option label="运行中" value="running" />
@@ -56,6 +62,9 @@
           <template #default="{ row }">
             <div class="device-name">
               <el-link type="primary" @click="goToDetail(row)">{{ row.name }}</el-link>
+              <el-tag size="small" class="ml-2" :type="getPlatformTagType(row.platform)">
+                {{ getPlatformText(row.platform) }}
+              </el-tag>
               <el-tag v-if="row.tags?.length" size="small" class="ml-2">
                 {{ row.tags[0] }}
               </el-tag>
@@ -235,6 +244,7 @@ const router = useRouter()
 // 搜索表单
 const searchForm = reactive({
   name: '',
+  platform: '',
   status: '',
   tags: '',
 })
@@ -293,6 +303,7 @@ async function fetchDevices() {
       page: pagination.page,
       page_size: pagination.pageSize,
       name: searchForm.name || undefined,
+      platform: searchForm.platform || undefined,
       status: searchForm.status || undefined,
       tags: searchForm.tags || undefined,
     })
@@ -308,6 +319,7 @@ async function fetchDevices() {
 // 重置搜索
 function resetSearch() {
   searchForm.name = ''
+  searchForm.platform = ''
   searchForm.status = ''
   searchForm.tags = ''
   fetchDevices()
@@ -529,6 +541,18 @@ function getStatusText(status: string) {
 function formatDate(date: string) {
   if (!date) return '-'
   return new Date(date).toLocaleString('zh-CN')
+}
+
+// 平台相关函数
+function getPlatformText(platform?: string): string {
+  if (platform === 'ios') return 'iOS'
+  if (platform === 'android') return 'Android'
+  return 'Android'
+}
+
+function getPlatformTagType(platform?: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
+  if (platform === 'ios') return 'primary'
+  return 'success'
 }
 
 onMounted(() => {
