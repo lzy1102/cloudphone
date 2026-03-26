@@ -11,9 +11,10 @@
 #   AGENT_ID=agent-001 docker-compose -f docker-compose.agent.yml up -d
 #
 # 环境变量:
-#   AGENT_ID    - Agent 唯一标识 (必需)
-#   NATS_URL    - NATS 服务器地址 (独立部署时必需)
-#   AGENT_HOST  - Agent 外部地址 (可选)
+#   AGENT_ID       - Agent 唯一标识 (必需)
+#   NATS_URL       - NATS 服务器地址 (独立部署时必需)
+#   AGENT_HOST     - Agent 外部地址 (可选)
+#   AGENT_PLATFORM - 平台类型: android/ios (可选, 默认自动检测)
 
 services:
   agent:
@@ -21,14 +22,15 @@ services:
       context: ./agent
       dockerfile: Dockerfile
     image: cloudphone-agent:latest
-    container_name: cloudphone-agent-${AGENT_ID:-001}
+    container_name: ${AGENT_ID:-agent-001}
     restart: unless-stopped
     privileged: true
     environment:
       - AGENT_ID=${AGENT_ID:-agent-001}
       - AGENT_NAME=${AGENT_NAME:-}
       - AGENT_HOST=${AGENT_HOST:-}
-      - NATS_URL=${NATS_URL:-nats://${NATS_USER:-admin}:${NATS_PASSWORD:-Nats2024Secret}@nats:4222}
+      - AGENT_PLATFORM=${AGENT_PLATFORM:-android}
+      - NATS_URL=${NATS_URL:-nats://admin:cloudphone123@nats:4222}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - ANDROID_MAX_DEVICES=${ANDROID_MAX_DEVICES:-50}
     volumes:
@@ -41,21 +43,16 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-    # 网络配置: 需要同时加入两个网络
-    # - cloudphone-network: 和中央服务通信 (NATS, API Gateway 等)
-    # - bridge: 和 Android 容器通信 (当 KVM 不支持时， Android 容器在 bridge 网络)
+    # 网络配置: 只使用 cloudphone-network
+    # Android 容器也使用相同的网络，确保 Agent 可以直接访问
     networks:
       - cloudphone-network
-      - bridge
 
 # 网络配置
 networks:
   cloudphone-network:
+    name: cloudphone
     external: true
-    name: cloudphone_cloudphone-network
-  bridge:
-    driver: bridge
 
 volumes:
   agent_data:
-    driver: local

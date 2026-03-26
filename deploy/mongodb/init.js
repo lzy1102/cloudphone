@@ -585,53 +585,38 @@ defaultUsers.forEach(function(user) {
   }
 });
 
-// ==================== 默认 Agent 创建 ====================
-// 注意: labels 字段必须包含 platform，否则调度器无法选择 Agent
+// ==================== Agent Labels 修复 ====================
+// Agent 通过 NATS 自己注册，labels 由 Agent 上报
+// 这里只修复历史数据：为没有 labels 的 Agent 添加默认 platform 标签
 
-var defaultAgents = [
-  {
-    _id: ObjectId("000000000000000000000010"),
-    agent_id: "agent-001",
-    name: "Agent Node 1",
-    host: "",
-    port: 0,
-    status: "offline",
-    version: "1.0.0",
-    max_devices: 50,
-    device_count: 0,
-    running_count: 0,
-    labels: {
-      platform: "android",
-      region: "default",
-      priority: "normal"
-    },
-    resources: {
-      cpu_percent: 0,
-      memory_percent: 0,
-      disk_percent: 0
-    },
-    capabilities: ["stream", "input", "screenshot", "backup", "automation"],
-    last_heartbeat: null,
-    created_at: new Date(),
-    updated_at: new Date()
-  }
-];
+var agentsWithoutLabels = db.agents.find({
+  $or: [
+    { labels: { $exists: false } },
+    { labels: null },
+    { labels: {} }
+  ]
+}).toArray();
 
-defaultAgents.forEach(function(agent) {
-  var existing = db.agents.findOne({ agent_id: agent.agent_id });
-  if (!existing) {
-    db.agents.insertOne(agent);
-    print('Created agent: ' + agent.agent_id + ' (platform: ' + agent.labels.platform + ')');
-  } else {
-    // 如果 Agent 存在但没有 labels，更新它
-    if (!existing.labels || Object.keys(existing.labels).length === 0) {
-      db.agents.updateOne(
-        { agent_id: agent.agent_id },
-        { $set: { labels: agent.labels, updated_at: new Date() } }
-      );
-      print('Updated agent labels: ' + agent.agent_id);
-    } else {
-      print('Agent already exists: ' + agent.agent_id);
+if (agentsWithoutLabels.length > 0) {
+  agentsWithoutLabels.forEach(function(agent) {
+    // 根据Agent ID 或其他特征推断平台类型
+    var platform = "android";  // 默认为 android
+    if (agent.agent_id && agent.agent_id.toLowerCase().indexOf("ios") !== -1) {
+      platform = "ios";
+    }
+
+    db.agents.updateOne(
+      { _id: agent._id },
+      { $set: { labels: { platform: platform }, updated_at: new Date() } }
+    );
+    print('Fixed agent labels: ' + agent.agent_id + ' (platform: ' + platform + ')');
+  });
+} else {
+  print('All agents have labels, no fix needed');
+}
+
+// 注意: Agent 会通过 NATS 自己注册并上报 labels
+// 不需要在这里预创建 Agent 记录
     }
   }
 });
@@ -887,8 +872,9 @@ print('  - professional: 专业版 (¥299/月)');
 print('  - enterprise: 企业版 (¥999/月)');
 print('  - reseller: 代理版 (¥2999/月)');
 print('');
-print('Default agents:');
-print('  - agent-001 (platform: android)');
+print('Agents: Auto-registered via NATS');
+print('  - Agent will report platform type automatically');
+print('  - Set AGENT_PLATFORM=android/ios to override');
 print('');
 print('Example scripts: 4 templates');
 print('App categories: 8 categories');
