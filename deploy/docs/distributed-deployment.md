@@ -340,3 +340,101 @@ INFO - Using host network mode for device xxx (no KVM)
 - ADB 通过 `host.docker.internal:5555` 连接
 - 功能受限，仅用于功能测试，不适用于生产
 
+## 常见问题排查
+
+### 1. Agent NATS 认证失败
+
+**症状**: Agent 日志显示 `nats: 'Authorization Violation'`
+
+**原因**: NATS_URL 没有包含正确的认证信息
+
+**解决方案**:
+```bash
+# 错误配置
+NATS_URL=nats://nats:4222
+
+# 正确配置 (必须包含用户名密码)
+NATS_URL=nats://admin:cloudphone123@nats:4222
+```
+
+### 2. 创建设备时 "Agent 不可用"
+
+**症状**: API 返回 `{"code": 3007, "message": "Agent 不可用"}`
+
+**原因**: Agent 数据库记录缺少 `labels.platform` 字段
+
+**解决方案**:
+```bash
+# 检查 Agent labels
+docker exec mongodb mongo cloudphone -u admin -p cloudphone123 --authenticationDatabase admin \
+  --quiet --eval 'db.agents.find({}, {agent_id: 1, labels: 1}).pretty()'
+
+# 如果 labels 为空，手动更新
+docker exec mongodb mongo cloudphone -u admin -p cloudphone123 --authenticationDatabase admin \
+  --quiet --eval 'db.agents.updateMany({}, {$set: {labels: {platform: "android"}}})'
+```
+
+**永久解决**: 使用更新后的 `deploy/mongodb/init.js`，会自动创建带 labels 的 Agent 记录。
+
+### 3. 登录 API 返回 "参数错误"
+
+**症状**: 登录时返回 `Key: 'LoginRequest.Email' Error:Field validation for 'Email' failed on the 'required' tag`
+
+**原因**: 使用了 `username` 字段而不是 `email`
+
+**正确请求**:
+```bash
+# 正确 ✅
+curl -X POST http://localhost/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@cloudphone.local","password":"Admin@123"}'
+
+# 错误 ❌
+curl -X POST http://localhost/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"Admin@123"}'
+```
+
+### 4. Android 容器启动导致服务器崩溃
+
+**症状**: 启动 Android 设备时服务器无响应/重启
+
+**可能原因**:
+1. 内存不足 - Android 容器启动时内存峰值可达 4-6GB
+2. 资源限制未设置 - 没有限制并发设备数
+3. redroid 镜像不存在 - Docker 拉取失败
+
+**预防措施**:
+
+```bash
+# 1. 根据 RAM 计算最大设备数
+# 公式: RAM_GB / 4GB = 设备数 (保守)
+# 例如: 16GB RAM -> 3 设备
+
+# 2. 设置环境变量
+ANDROID_MAX_DEVICES=3
+
+# 3. 增加 Swap (至少 8GB)
+fallocate -l 8G /swap.img
+chmod 600 /swap.img
+mkswap /swap.img
+swapon /swap.img
+
+# 4. 添加内存监控 cron
+echo '*/5 * * * * /usr/local/bin/memory_monitor.sh' | crontab -
+```
+
+### 5. 默认账户信息
+
+MongoDB init.js 会创建以下默认账户:
+
+| 用户名 | 邮箱 | 密码 | 角色 |
+|--------|------|------|------|
+| admin | admin@cloudphone.local | Admin@123 | super_admin |
+| operator | operator@cloudphone.local | Admin@123 | admin |
+| user | user@cloudphone.local | Admin@123 | user |
+| trial | trial@cloudphone.local | Admin@123 | trial |
+
+> **注意**: 生产环境请务必修改这些默认密码！
+
+
