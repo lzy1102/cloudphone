@@ -1,5 +1,18 @@
 # iOS 虚拟化技术方案
 
+> **⚠️ 开发中状态**
+>
+> iOS 虚拟化功能目前正在开发中，不建议在生产环境使用。
+> 当前 CloudPhone 主要支持 Android 云手机，iOS 支持将在后续版本中完善。
+>
+> 主要限制：
+> - Swift VM Manager HTTP 服务器未实现
+> - iOS 虚拟化使用占位符实现
+> - 屏幕采集返回测试图案
+> - 输入注入未实现
+>
+> 如需使用云手机功能，请使用 Android 设备。
+
 ## 1. 概述
 
 CloudPhone iOS 虚拟化模块允许在 Apple Silicon Mac 上运行 iOS 虚拟机，通过统一的 CloudPhone 架构提供 iOS 设备的远程控制能力。

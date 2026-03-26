@@ -217,8 +217,8 @@ See `deploy/docs/distributed-deployment.md` for full details.
 | Event Processor | `event-processor/main.go` | 8083 | ✅ NATS订阅 |
 | Scheduler | `scheduler/main.go` | 8084 | ✅ NATS订阅 |
 | Android Agent | `agent/main.py` | 无 (NATS-only) | ✅ 使用中 |
-| iOS Agent | `agent/ios/agent_main.py` | 无 (NATS-only) | 🆕 实验性 |
-| iOS VM Manager | `ios-vm-manager/Sources/iOSVMManager/main.swift` | 8090 | 🆕 实验性 |
+| iOS Agent | `agent/ios/agent_main.py` | 无 (NATS-only) | 🚧 开发中 |
+| iOS VM Manager | `ios-vm-manager/Sources/iOSVMManager/main.swift` | 8090 | 🚧 开发中 |
 | Frontend | `frontend/src/main.ts` | 80 (Nginx) | ✅ 使用中 |
 
 > **注意**:

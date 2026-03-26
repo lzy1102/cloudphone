@@ -1,5 +1,7 @@
 # iOS Agent Module
 
+> **⚠️ 开发中 - 此功能正在开发中，暂不可用**
+
 iOS 虚拟化 Agent 模块，在 Apple Silicon Mac 上运行 iOS 虚拟机。
 
 ## 架构
