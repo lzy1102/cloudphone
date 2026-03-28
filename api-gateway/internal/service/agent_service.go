@@ -210,11 +210,21 @@ func (s *AgentService) SelectBestAgentWithLabels(ctx context.Context, labels map
 	// 获取所有在线 Agent
 	agents, err := s.repo.FindAll(ctx, bson.M{"status": "online"})
 	if err != nil {
+		s.logger.Error("Failed to find agents", zap.Error(err))
 		return nil, err
 	}
 
+	s.logger.Info("SelectBestAgentWithLabels: found agents from DB",
+		zap.Int("count", len(agents)),
+		zap.Any("labels", labels),
+	)
+
 	// 转换为调度器格式
 	agentInfos := s.toSchedulerAgents(agents)
+
+	s.logger.Info("SelectBestAgentWithLabels: converted to scheduler format",
+		zap.Int("agent_infos_count", len(agentInfos)),
+	)
 
 	// 构建选择请求
 	req := &scheduler.SelectRequest{
@@ -224,6 +234,7 @@ func (s *AgentService) SelectBestAgentWithLabels(ctx context.Context, labels map
 	// 使用调度器选择
 	result, err := s.scheduler.Select(agentInfos, req)
 	if err != nil {
+		s.logger.Error("Scheduler select failed", zap.Error(err))
 		return nil, err
 	}
 

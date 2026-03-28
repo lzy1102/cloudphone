@@ -39,12 +39,3 @@ services:
       - prometheus
 
 networks:
-  cloudphone-network:
-    external: true
-    name: cloudphone-network
-
-volumes:
-  prometheus_data:
-    driver: local
-  grafana_data:
-    driver: local

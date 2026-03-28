@@ -3,6 +3,7 @@ Agent 配置管理
 Agent 作为边缘节点，只通过 NATS 进行外部通信
 不暴露任何 HTTP 服务，纯后台进程
 """
+import os
 from functools import lru_cache
 from typing import Optional, Dict, Any
 
@@ -35,6 +36,9 @@ class AndroidConfig(BaseSettings):
     default_storage: int = Field(default=8192, description="默认存储 MB")
     network: str = Field(default="cloudphone_cloudphone-network", description="Docker 网络")
     internal_network: bool = Field(default=True, description="使用内部网络模式 (不映射端口到宿主机)")
+    # KVM 配置
+    use_kvm: bool = Field(default=True, description="是否使用 KVM 硬件加速 (需要在 BIOS 中启用 VT-x/AMD-V)")
+    kvm_auto_detect: bool = Field(default=True, description="自动检测 KVM 支持，如果不可用则自动禁用")
 
 
 class StreamConfig(BaseSettings):
@@ -98,7 +102,8 @@ class Settings(BaseSettings):
     agent_id: str = Field(default="agent-001", description="Agent ID")
     agent_name: str = Field(default="", description="Agent 名称 (默认使用 agent_id)")
     agent_host: str = Field(default="", description="Agent 主机地址")
-    agent_labels: Dict[str, Any] = Field(default_factory=dict, description="Agent 标签")
+    agent_platform: str = Field(default="", description="Agent 平台类型 (android/ios), 留空自动检测")
+    agent_labels: Dict[str, Any] = Field(default_factory=dict, description="Agent 额外标签")
 
     # 资源限制
     max_devices: int = Field(default=50, description="最大设备数")
@@ -115,6 +120,68 @@ class Settings(BaseSettings):
     control: ControlConfig = Field(default_factory=ControlConfig)
     log: LogConfig = Field(default_factory=LogConfig)
     proxy: ProxyConfig = Field(default_factory=ProxyConfig)
+
+    def get_platform(self) -> str:
+        """
+        获取平台类型，优先级：
+        1. agent_platform 环境变量
+        2. 自动检测 (iOS VM Manager 或 Android)
+        """
+        if self.agent_platform:
+            return self.agent_platform.lower()
+
+        # 自动检测平台
+        # iOS: 检查是否存在 iOS VM Manager
+        ios_manager_url = os.environ.get("IOS_VM_MANAGER_URL", "http://localhost:8090")
+        if self._check_ios_manager(ios_manager_url):
+            return "ios"
+
+        # 默认为 Android
+        return "android"
+
+    def _check_ios_manager(self, url: str) -> bool:
+        """检查 iOS VM Manager 是否可用"""
+        try:
+            import requests
+            resp = requests.get(f"{url}/health", timeout=2)
+            return resp.status_code == 200
+        except Exception:
+            return False
+
+    def get_labels(self) -> Dict[str, Any]:
+        """
+        获取完整标签，包含平台标签和 KVM 支持状态
+        合并 platform 和用户自定义标签
+        """
+        labels = {
+            "platform": self.get_platform(),
+            "kvm_supported": self._check_kvm_support(),
+        }
+        # 合并用户自定义标签（允许覆盖 platform 和 kvm_supported）
+        labels.update(self.agent_labels)
+        return labels
+
+    def _check_kvm_support(self) -> bool:
+        """
+        检查 KVM 是否可用
+        1. 检查 /dev/kvm 是否存在
+        2. 检查是否有读写权限
+        3. 考虑 use_kvm 配置开关
+        """
+        # 如果配置明确禁用 KVM，直接返回 False
+        if not self.android.use_kvm:
+            return False
+
+        # 检查 /dev/kvm 是否存在且有权限
+        kvm_path = "/dev/kvm"
+        if not os.path.exists(kvm_path):
+            return False
+
+        # 检查读写权限
+        if not (os.access(kvm_path, os.R_OK) and os.access(kvm_path, os.W_OK)):
+            return False
+
+        return True
 
 
 @lru_cache

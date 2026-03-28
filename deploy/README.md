@@ -109,6 +109,7 @@ docker-compose -f docker-compose.api.yml up -d
 | `AGENT_HOST` | Agent 外部地址 (可选) | `192.168.1.100` |
 | `NATS_URL` | NATS 服务器地址 | `nats://192.168.3.62:4222` |
 
+#### 方式 1: 使用 docker run 命令
 **北京机房 (192.168.1.100):**
 ```bash
 docker run -d \
@@ -133,6 +134,39 @@ docker run -d \
   -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
+```
+
+#### 方式 2: 使用 Docker Compose
+**北京机房 (192.168.1.100):**
+```bash
+# 1. 克隆代码
+git clone https://github.com/your-org/cloudphone.git /opt/cloudphone
+cd /opt/cloudphone/deploy
+
+# 2. 配置环境变量（可选）
+# 编辑 .env 文件，设置 NATS_URL 等配置
+
+# 3. 启动 Agent
+AGENT_ID=agent-beijing-01 \
+AGENT_NAME="Beijing Agent" \
+NATS_URL=nats://admin:cloudphone123@192.168.3.62:4222 \
+docker-compose -f docker-compose.agent.yml up -d
+```
+
+**上海机房 (192.168.2.100):**
+```bash
+# 1. 克隆代码
+git clone https://github.com/your-org/cloudphone.git /opt/cloudphone
+cd /opt/cloudphone/deploy
+
+# 2. 配置环境变量（可选）
+# 编辑 .env 文件，设置 NATS_URL 等配置
+
+# 3. 启动 Agent
+AGENT_ID=agent-shanghai-01 \
+AGENT_NAME="Shanghai Agent" \
+NATS_URL=nats://admin:cloudphone123@192.168.3.62:4222 \
+docker-compose -f docker-compose.agent.yml up -d
 ```
 
 > **注意**: Agent 是纯后台服务，无 HTTP 端口，只通过 NATS 通信。
@@ -279,6 +313,37 @@ curl http://localhost/api/v1/health
 # 测试 Stream Server
 wscat -c ws://localhost:8081/ws/test
 ```
+
+## ⚠️ KVM 注意事项
+
+**重要**: KVM 硬件加速可能导致服务器崩溃！
+
+### 问题现象
+- 创建 Android 设备后服务器死机
+- 服务器无响应，需要硬重启
+
+### 原因
+- KVM 自动检测到 `/dev/kvm` 存在时会启用硬件加速
+- 某些服务器硬件不支持 KVM 或配置不正确
+- redroid 容器尝试使用 KVM 时触发内核问题
+
+### 解决方案
+在 `docker-compose.agent.yml` 中：
+1. 设置 `ANDROID_KVM_AUTO_DETECT=false` 禁用自动检测
+2. 注释掉 `/dev/kvm:/dev/kvm` 挂载
+
+```yaml
+environment:
+  - ANDROID_USE_KVM=false
+  - ANDROID_KVM_AUTO_DETECT=false  # 必须禁用自动检测
+volumes:
+  # - /dev/kvm:/dev/kvm  # 注释掉，防止意外启用 KVM
+```
+
+### 无 KVM 模式影响
+- Android 容器使用软件模拟，性能较低
+- 适合开发和测试环境
+- 生产环境建议使用支持 KVM 的服务器
 
 ## 目录结构
 

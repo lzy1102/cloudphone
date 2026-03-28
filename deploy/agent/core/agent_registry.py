@@ -33,7 +33,7 @@ class AgentRegistry:
             "device_count": 0,
             "running_count": 0,
             "version": settings.version,
-            "labels": settings.agent_labels or {},
+            "labels": settings.get_labels(),  # 自动包含 platform 标签
             "resources": {
                 "cpu_cores": settings.max_cpu_cores,
                 "memory_mb": settings.max_memory_mb,

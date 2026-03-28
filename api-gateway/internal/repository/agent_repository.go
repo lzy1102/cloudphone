@@ -6,6 +6,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.uber.org/zap"
 
 	"github.com/cloudphone/api-gateway/internal/model"
 )
@@ -13,12 +14,14 @@ import (
 // AgentRepository Agent 仓库
 type AgentRepository struct {
 	collection *mongo.Collection
+	logger     *zap.Logger
 }
 
 // NewAgentRepository 创建 Agent 仓库
-func NewAgentRepository(db *mongo.Database) *AgentRepository {
+func NewAgentRepository(db *mongo.Database, logger *zap.Logger) *AgentRepository {
 	return &AgentRepository{
 		collection: db.Collection("agents"),
+		logger:     logger,
 	}
 }
 
@@ -40,8 +43,18 @@ func (r *AgentRepository) FindByAgentID(ctx context.Context, agentID string) (*m
 
 // FindAll 查找所有 Agent
 func (r *AgentRepository) FindAll(ctx context.Context, filter bson.M) ([]*model.Agent, error) {
+	if r.logger != nil {
+		r.logger.Debug("AgentRepository.FindAll: starting query",
+			zap.Any("filter", filter),
+			zap.String("collection", r.collection.Name()),
+		)
+	}
+
 	cursor, err := r.collection.Find(ctx, filter)
 	if err != nil {
+		if r.logger != nil {
+			r.logger.Error("AgentRepository.FindAll: query failed", zap.Error(err))
+		}
 		return nil, err
 	}
 	defer cursor.Close(ctx)
@@ -50,9 +63,18 @@ func (r *AgentRepository) FindAll(ctx context.Context, filter bson.M) ([]*model.
 	for cursor.Next(ctx) {
 		var agent model.Agent
 		if err := cursor.Decode(&agent); err != nil {
+			if r.logger != nil {
+				r.logger.Warn("AgentRepository.FindAll: decode failed", zap.Error(err))
+			}
 			continue
 		}
 		agents = append(agents, &agent)
+	}
+
+	if r.logger != nil {
+		r.logger.Debug("AgentRepository.FindAll: query completed",
+			zap.Int("count", len(agents)),
+		)
 	}
 
 	return agents, nil

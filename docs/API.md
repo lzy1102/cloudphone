@@ -820,7 +820,69 @@ Authorization: Bearer <token>
 }
 ```
 
-### 3.14 设备模板列表
+### 3.14 批量控制设备
+
+**POST** `/devices/batch/control`
+
+**描述**: 批量控制多个设备同时执行相同的操作
+
+**请求体**:
+```json
+{
+  "device_ids": ["device1", "device2"],
+  "control_type": "touch", // touch, swipe, key, text
+  "x": 100,
+  "y": 200,
+  "x2": 300, // for swipe
+  "y2": 400, // for swipe
+  "duration": 500, // for swipe (ms)
+  "text": "hello", // for text
+  "key_code": 46, // for key
+}
+```
+
+**响应**:
+```json
+{
+  "success": true,
+  "data": {
+    "results": {
+      "device1": "success",
+      "device2": "success"
+    },
+    "errors": {}
+  }
+}
+```
+
+### 3.15 批量截图
+
+**POST** `/devices/batch/capture`
+
+**描述**: 批量获取多个设备的截图
+
+**请求体**:
+```json
+{
+    "device_ids": ["dev-001", "dev-002"]
+}
+```
+
+**响应**:
+```json
+{
+  "success": true,
+  "data": {
+    "results": {
+      "device1": "https://storage.example.com/screenshots/device1.png",
+      "device2": "https://storage.example.com/screenshots/device2.png"
+    },
+    "errors": {}
+  }
+}
+```
+
+### 3.16 设备模板列表
 
 **GET** `/device-templates`
 

@@ -25,15 +25,15 @@ const (
 
 // AgentInfo Agent 信息 (用于调度)
 type AgentInfo struct {
-	AgentID       string            `json:"agent_id"`
-	Name          string            `json:"name"`
-	Status        string            `json:"status"`
-	MaxDevices    int               `json:"max_devices"`
-	DeviceCount   int               `json:"device_count"`
-	RunningCount  int               `json:"running_count"`
-	LastHeartbeat time.Time         `json:"last_heartbeat"`
-	Labels        map[string]string `json:"labels"`
-	Resources     *AgentResources   `json:"resources"`
+	AgentID       string                 `json:"agent_id"`
+	Name          string                 `json:"name"`
+	Status        string                 `json:"status"`
+	MaxDevices    int                    `json:"max_devices"`
+	DeviceCount   int                    `json:"device_count"`
+	RunningCount  int                    `json:"running_count"`
+	LastHeartbeat time.Time              `json:"last_heartbeat"`
+	Labels        map[string]interface{} `json:"labels"`
+	Resources     *AgentResources        `json:"resources"`
 }
 
 // AgentResources Agent 资源信息
@@ -115,6 +115,24 @@ func (s *Scheduler) Select(agents []*AgentInfo, req *SelectRequest) (*SelectResu
 	// 过滤可用 Agent
 	available := s.filterAvailable(agents, req)
 
+	// 如果没有匹配标签的 Agent，回退到忽略标签
+	if len(available) == 0 && len(req.Labels) > 0 {
+		// 创建不带标签的请求副本
+		reqNoLabels := &SelectRequest{
+			UserID:      req.UserID,
+			Labels:      nil, // 忽略标签
+			RequiredCPU: req.RequiredCPU,
+			RequiredMem: req.RequiredMem,
+		}
+		available = s.filterAvailable(agents, reqNoLabels)
+		if s.logger != nil {
+			s.logger.Warn("No agent matched labels, falling back to ignore labels",
+				zap.Any("requested_labels", req.Labels),
+				zap.Int("available_agents", len(available)),
+			)
+		}
+	}
+
 	if len(available) == 0 {
 		return nil, fmt.Errorf("no available agent")
 	}
@@ -166,14 +184,32 @@ func (s *Scheduler) filterAvailable(agents []*AgentInfo, req *SelectRequest) []*
 	var available []*AgentInfo
 	threshold := time.Now().Add(-s.config.HeartbeatTimeout)
 
+	if s.logger != nil {
+		s.logger.Debug("filterAvailable: starting filter",
+			zap.Int("total_agents", len(agents)),
+			zap.Time("threshold", threshold),
+			zap.Any("requested_labels", req.Labels),
+		)
+	}
+
 	for _, agent := range agents {
 		// 检查状态
 		if agent.Status != "online" {
+			if s.logger != nil {
+				s.logger.Debug("filterAvailable: agent not online", zap.String("agent_id", agent.AgentID), zap.String("status", agent.Status))
+			}
 			continue
 		}
 
 		// 检查心跳
 		if agent.LastHeartbeat.Before(threshold) {
+			if s.logger != nil {
+				s.logger.Debug("filterAvailable: agent heartbeat timeout",
+					zap.String("agent_id", agent.AgentID),
+					zap.Time("last_heartbeat", agent.LastHeartbeat),
+					zap.Time("threshold", threshold),
+				)
+			}
 			continue
 		}
 
@@ -183,6 +219,9 @@ func (s *Scheduler) filterAvailable(agents []*AgentInfo, req *SelectRequest) []*
 			maxDevices = s.config.MaxDevicesPerAgent
 		}
 		if agent.DeviceCount >= maxDevices {
+			if s.logger != nil {
+				s.logger.Debug("filterAvailable: agent at capacity", zap.String("agent_id", agent.AgentID), zap.Int("device_count", agent.DeviceCount), zap.Int("max_devices", maxDevices))
+			}
 			continue
 		}
 
@@ -190,12 +229,25 @@ func (s *Scheduler) filterAvailable(agents []*AgentInfo, req *SelectRequest) []*
 		if len(req.Labels) > 0 {
 			match := true
 			for k, v := range req.Labels {
-				if agent.Labels == nil || agent.Labels[k] != v {
+				if agent.Labels == nil {
+					match = false
+					break
+				}
+				agentVal, ok := agent.Labels[k]
+				if !ok {
+					match = false
+					break
+				}
+				// 将 interface{} 值转换为字符串进行比较
+				if fmt.Sprintf("%v", agentVal) != v {
 					match = false
 					break
 				}
 			}
 			if !match {
+				if s.logger != nil {
+					s.logger.Debug("filterAvailable: agent labels mismatch", zap.String("agent_id", agent.AgentID), zap.Any("agent_labels", agent.Labels), zap.Any("requested_labels", req.Labels))
+				}
 				continue
 			}
 		}
@@ -444,7 +496,11 @@ func (s *Scheduler) CalculateStats(agents []*AgentInfo) *AgentStats {
 
 		// 按区域统计
 		if region, ok := agent.Labels["region"]; ok {
-			stats.ByRegion[region]++
+			if regionStr, ok := region.(string); ok {
+				stats.ByRegion[regionStr]++
+			} else {
+				stats.ByRegion[fmt.Sprintf("%v", region)]++
+			}
 		}
 	}
 

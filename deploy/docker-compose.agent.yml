@@ -11,10 +11,11 @@
 #   AGENT_ID=agent-001 docker-compose -f docker-compose.agent.yml up -d
 #
 # 环境变量:
-#   AGENT_ID       - Agent 唯一标识 (必需)
-#   NATS_URL       - NATS 服务器地址 (独立部署时必需)
-#   AGENT_HOST     - Agent 外部地址 (可选)
-#   AGENT_PLATFORM - 平台类型: android/ios (可选, 默认自动检测)
+#   AGENT_ID        - Agent 唯一标识 (必需)
+#   NATS_URL        - NATS 服务器地址 (独立部署时必需)
+#   AGENT_HOST      - Agent 外部地址 (可选)
+#   AGENT_PLATFORM  - 平台类型: android/ios (可选, 默认自动检测)
+#   ANDROID_USE_KVM - 是否使用 KVM 加速: true/false (可选, 默认 false)
 
 services:
   agent:
@@ -33,9 +34,13 @@ services:
       - NATS_URL=${NATS_URL:-nats://admin:cloudphone123@nats:4222}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - ANDROID_MAX_DEVICES=${ANDROID_MAX_DEVICES:-50}
+      - ANDROID_USE_KVM=${ANDROID_USE_KVM:-false}
+      - ANDROID_KVM_AUTO_DETECT=false  # 禁用自动检测，防止意外启用 KVM
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - agent_data:/data
+      # KVM 设备 - 已禁用，防止服务器崩溃
+      # - /dev/kvm:/dev/kvm
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:

@@ -232,17 +232,17 @@ type Agent struct {
 	Name          string             `bson:"name" json:"name"`
 	Host          string             `bson:"host" json:"host"`
 	Port          int                `bson:"port" json:"port"`
-	IPAddress     string             `bson:"ip_address,omitempty" json:"ip_address,omitempty"`
-	Status        string             `bson:"status" json:"status"`
-	MaxDevices    int                `bson:"max_devices" json:"max_devices"`
-	DeviceCount   int                `bson:"device_count" json:"device_count"`
-	RunningCount  int                `bson:"running_count" json:"running_count"`
-	Version       string             `bson:"version" json:"version"`
-	LastHeartbeat time.Time          `bson:"last_heartbeat" json:"last_heartbeat"`
-	Labels        map[string]string  `bson:"labels,omitempty" json:"labels,omitempty"`
-	Resources     *AgentResources    `bson:"resources,omitempty" json:"resources,omitempty"`
-	CreatedAt     time.Time          `bson:"created_at" json:"created_at"`
-	UpdatedAt     time.Time          `bson:"updated_at" json:"updated_at"`
+	IPAddress     string                 `bson:"ip_address,omitempty" json:"ip_address,omitempty"`
+	Status        string                 `bson:"status" json:"status"`
+	MaxDevices    int                    `bson:"max_devices" json:"max_devices"`
+	DeviceCount   int                    `bson:"device_count" json:"device_count"`
+	RunningCount  int                    `bson:"running_count" json:"running_count"`
+	Version       string                 `bson:"version" json:"version"`
+	LastHeartbeat time.Time              `bson:"last_heartbeat" json:"last_heartbeat"`
+	Labels        map[string]interface{} `bson:"labels,omitempty" json:"labels,omitempty"`
+	Resources     *AgentResources        `bson:"resources,omitempty" json:"resources,omitempty"`
+	CreatedAt     time.Time              `bson:"created_at" json:"created_at"`
+	UpdatedAt     time.Time              `bson:"updated_at" json:"updated_at"`
 }
 
 // AgentResources Agent 资源信息

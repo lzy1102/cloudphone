@@ -159,14 +159,27 @@ class AndroidContainerManager:
         if not await self.adb_client.is_available():
             logger.warning("ADB is not available, some features will be limited")
 
-        # 检查 KVM 支持
-        self._kvm_supported = self.check_kvm_support()
-        if not self._kvm_supported:
-            logger.warning(
-                "KVM not supported! Android containers will run in QEMU emulation mode. "
-                "This is VERY slow and may have network connectivity issues. "
-                "For production, use a server with KVM support (/dev/kvm)."
-            )
+        # 检查 KVM 支持 - 考虑配置开关
+        from core.config import get_settings
+        settings = get_settings()
+
+        if not settings.android.use_kvm:
+            # 配置明确禁用 KVM
+            self._kvm_supported = False
+            logger.info("KVM disabled by configuration (ANDROID_USE_KVM=false)")
+        elif settings.android.kvm_auto_detect:
+            # 自动检测 KVM 支持
+            self._kvm_supported = self.check_kvm_support()
+            if not self._kvm_supported:
+                logger.warning(
+                    "KVM not supported or not accessible! Android containers will run in QEMU emulation mode. "
+                    "This is VERY slow and may have network connectivity issues. "
+                    "For production, enable VT-x/AMD-V in BIOS and ensure /dev/kvm is accessible."
+                )
+        else:
+            # 不自动检测，直接使用配置值
+            self._kvm_supported = settings.android.use_kvm
+            logger.info(f"KVM support set by configuration: {self._kvm_supported}")
 
         self._initialized = True
         logger.info(f"Android container manager initialized (KVM: {self._kvm_supported})")
@@ -190,15 +203,17 @@ class AndroidContainerManager:
 
         logger.info(f"Creating Android device: {device_id}, proxy_enabled={config.proxy_enabled}")
 
-        # KVM 支持检查 - 如果没有 KVM， 强制使用端口映射模式
-        # 因为 QEMU 模拟模式下网络不稳定
-        if config.internal_network and not self._kvm_supported:
-            logger.warning(
-                f"KVM not supported, forcing port mapping mode for device {device_id}. "
-                f"Internal network mode requires KVM for proper network connectivity."
+        # 网络模式说明:
+        # - redroid 容器内部运行 VM，有自己的网络栈
+        # - 即使有 KVM，VM 网络也无法直接与 Docker bridge 通信
+        # - 因此统一使用 host 网络模式 + 端口映射
+        # - 这样 Agent 可以通过 host.docker.internal 访问映射的端口
+        if config.internal_network:
+            logger.info(
+                f"Using host network mode with port mapping for device {device_id}. "
+                f"This ensures reliable connectivity between Agent and Android container."
             )
             config.internal_network = False
-            logger.info(f"Switched to port mapping mode for device {device_id}")
 
         # 分配端口 - 为每个服务单独分配端口
         adb_port = await self.port_manager.allocate(device_id, PortType.ADB)
@@ -282,6 +297,12 @@ class AndroidContainerManager:
                     container_ports = port_mappings
                     logger.info(f"Using host network mode with port mapping for device {device_id} (no KVM)")
 
+                # 准备设备列表 - KVM 支持时添加 /dev/kvm
+                container_devices = []
+                if self._kvm_supported:
+                    container_devices.append("/dev/kvm")
+                    logger.info(f"Adding KVM device for device {device_id}")
+
                 container_id = await self.runtime.create_container(
                     name=f"cloudphone-{device_id}",
                     image=config.image,
@@ -292,6 +313,7 @@ class AndroidContainerManager:
                     labels=labels,
                     network=container_network,
                     privileged=True,  # Android 模拟器需要特权模式
+                    devices=container_devices if container_devices else None,
                 )
 
             # 确定 ADB 连接地址
@@ -430,6 +452,11 @@ class AndroidContainerManager:
             "--label", f"{self.LABEL_DEVICE_ID}={device_id}",
             "--label", f"{self.LABEL_DEVICE_NAME}={config.name}",
         ]
+
+        # KVM 支持 - 添加 /dev/kvm 设备
+        if self._kvm_supported:
+            cmd.extend(["--device", "/dev/kvm"])
+            logger.info(f"Adding KVM device for device {device_id} (proxy mode)")
 
         # CPU 限制
         cmd.extend(["--cpu-quota", str(config.cpu_cores * 100000)])

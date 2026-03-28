@@ -7,7 +7,7 @@ services:
   # MongoDB 数据库 (4.4 不需要 AVX 指令集)
   mongodb:
     image: mongo:4.4
-    container_name: cloudphone-mongodb
+    container_name: mongodb
     restart: unless-stopped
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-admin}
@@ -30,7 +30,7 @@ services:
   # Redis 缓存
   redis:
     image: redis:7.2-alpine
-    container_name: cloudphone-redis
+    container_name: redis
     restart: unless-stopped
     command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-cloudphone123}
     volumes:
@@ -48,7 +48,7 @@ services:
   # NATS 消息队列
   nats:
     image: nats:2.10-alpine
-    container_name: cloudphone-nats
+    container_name: nats
     restart: unless-stopped
     command: >
       --http_port 8222
@@ -73,7 +73,7 @@ services:
   # MinIO 对象存储 (可选 - 如使用云存储可注释掉)
   minio:
     image: minio/minio:latest
-    container_name: cloudphone-minio
+    container_name: minio
     restart: unless-stopped
     environment:
       MINIO_ROOT_USER: ${MINIO_USER:-minioadmin}
@@ -94,11 +94,8 @@ services:
 
 networks:
   cloudphone-network:
-    driver: bridge
-    ipam:
-      driver: default
-      config:
-        - subnet: 172.28.0.0/16
+    name: cloudphone
+    external: true
 
 volumes:
   mongodb_data:

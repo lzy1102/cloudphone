@@ -15,10 +15,7 @@ import (
 // SeedDatabase 初始化数据库种子数据
 // 已禁用: 所有数据初始化都在 deploy/mongodb/init.js 中完成
 // 此函数保留为空实现，仅打印日志
-func SeedDatabase(ctx context.Context, userRepo interface {
-	Collection() interface{}
-	Database() *bson.M
-}, log *zap.Logger) error {
+func SeedDatabase(ctx context.Context, userRepo interface{}, log *zap.Logger) error {
 	log.Info("数据库种子数据初始化已禁用 - 请使用 MongoDB init.js")
 	// 所有数据在 MongoDB init.js 中初始化
 	return nil

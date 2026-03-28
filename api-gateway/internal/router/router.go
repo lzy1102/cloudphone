@@ -144,20 +144,6 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				groups.GET("/:id/devices", handlers.DeviceGroup.GetGroupDevices)
 			}
 
-			// ==================== 备份接口 ====================
-			backups := authGroup.Group("/backups")
-			{
-				backups.GET("", handlers.Backup.List)
-				backups.POST("", handlers.Backup.Create)
-				backups.GET("/:id/download", handlers.Backup.Download)
-				backups.POST("/:id/verify", handlers.Backup.Verify)
-				backups.DELETE("/:id", handlers.Backup.Delete)
-			}
-
-			// 设备备份接口
-			devices.GET("/:id/backups", handlers.Backup.GetDeviceBackups)
-			devices.POST("/:id/restore", handlers.Backup.Restore)
-
 			// ==================== 回收站接口 ====================
 			recycleBin := authGroup.Group("/recycle-bin")
 			{
@@ -320,6 +306,28 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 		superAdmin.Use(middleware.RequireRoles("super_admin"))
 		{
 			superAdmin.GET("/overview", handlers.User.GetSystemOverview)
+		}
+
+		// ==================== 备份管理接口 (管理员专用) ====================
+		// 备份功能仅限 admin/super_admin，用于设备迁移
+		adminBackups := v1.Group("/admin/backups")
+		adminBackups.Use(middleware.AuthMiddleware(jwtService))
+		adminBackups.Use(middleware.RequireRoles("admin", "super_admin"))
+		{
+			adminBackups.GET("", handlers.Backup.List)
+			adminBackups.POST("", handlers.Backup.Create)
+			adminBackups.GET("/:id/download", handlers.Backup.Download)
+			adminBackups.POST("/:id/verify", handlers.Backup.Verify)
+			adminBackups.DELETE("/:id", handlers.Backup.Delete)
+		}
+
+		// 管理员设备恢复接口
+		adminDevices := v1.Group("/admin/devices")
+		adminDevices.Use(middleware.AuthMiddleware(jwtService))
+		adminDevices.Use(middleware.RequireRoles("admin", "super_admin"))
+		{
+			adminDevices.GET("/:id/backups", handlers.Backup.GetDeviceBackups)
+			adminDevices.POST("/:id/restore", handlers.Backup.Restore)
 		}
 	}
 

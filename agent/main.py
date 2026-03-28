@@ -98,7 +98,7 @@ class AgentService:
             "host": settings.agent_host or "",
             "max_devices": settings.max_devices,
             "version": settings.version,
-            "labels": settings.agent_labels or {},
+            "labels": settings.get_labels(),  # 使用 get_labels() 自动包含 platform 标签
         })
         logger.info("Agent registered")
 

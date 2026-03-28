@@ -60,7 +60,7 @@ func main() {
 
 	// 初始化 Repository
 	userRepo := repository.NewUserRepository(db)
-	agentRepo := repository.NewAgentRepository(db.Database)
+	agentRepo := repository.NewAgentRepository(db.Database, log)
 
 	// 初始化数据库种子数据
 	ctx := context.Background()
@@ -220,6 +220,7 @@ func main() {
 	deviceHandler := handler.NewDeviceHandler(deviceService, streamClient)
 	backupHandler := handler.NewBackupHandler(backupService)
 	recycleHandler := handler.NewRecycleHandler(recycleService)
+	proxyHandler := handler.NewProxyHandler(deviceService)
 	billingHandler := handler.NewBillingHandler(billingService)
 
 	// 初始化 WebSocket Hub 和 Handler (本地模式，兼容单机部署)
@@ -248,6 +249,7 @@ func main() {
 		Backup:  backupHandler,
 		Billing: billingHandler,
 		Recycle: recycleHandler,
+		Proxy:   proxyHandler,
 	}, jwtService, wsHandler)
 
 	// ==================== Stream Server 分配 API ====================

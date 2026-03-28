@@ -6,7 +6,7 @@ services:
   # API Gateway
   api-gateway:
     image: alpine:latest
-    container_name: cloudphone-api-gateway
+    container_name: api
     restart: unless-stopped
     working_dir: /app
     volumes:
@@ -47,7 +47,7 @@ services:
   # Stream Server - 流中转服务 (无状态，只连接 NATS)
   stream-server:
     image: alpine:latest
-    container_name: cloudphone-stream-server
+    container_name: stream
     restart: unless-stopped
     working_dir: /app
     volumes:
@@ -74,7 +74,7 @@ services:
   # 处理 Agent 注册、设备状态等事件，同步到 MongoDB
   event-processor:
     image: alpine:latest
-    container_name: cloudphone-event-processor
+    container_name: event
     restart: unless-stopped
     working_dir: /app
     volumes:
@@ -99,7 +99,7 @@ services:
   # Frontend
   frontend:
     image: nginx:alpine
-    container_name: cloudphone-frontend
+    container_name: web
     restart: unless-stopped
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
@@ -119,5 +119,5 @@ services:
 
 networks:
   cloudphone-network:
+    name: cloudphone
     external: true
-    name: cloudphone_cloudphone-network

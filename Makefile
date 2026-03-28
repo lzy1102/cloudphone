@@ -341,7 +341,9 @@ deploy-agent: agent
 	@echo "启动命令:"
 	@echo "  ssh $(DEPLOY_HOST)"
 	@echo "  cd /opt/cloudphone"
+	@echo "  # 如果服务器不支持 KVM，添加 ANDROID_USE_KVM=false"
 	@echo "  AGENT_ID=$(AGENT_ID) NATS_URL=nats://<NATS地址>:4222 \\"
+	@echo "  ANDROID_USE_KVM=\$$ANDROID_USE_KVM \\"
 	@echo "  docker-compose -f docker-compose.agent.yml up -d"
 
 # ==================== 开发模式 ====================

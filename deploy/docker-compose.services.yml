@@ -30,7 +30,7 @@ services:
       context: ./event-processor
       dockerfile: Dockerfile
     image: cloudphone/event-processor:latest
-    container_name: cloudphone-event-processor
+    container_name: event
     restart: unless-stopped
     environment:
       - SERVER_PORT=8083
@@ -52,7 +52,7 @@ services:
       context: ./scheduler
       dockerfile: Dockerfile
     image: cloudphone/scheduler:latest
-    container_name: cloudphone-scheduler
+    container_name: scheduler
     restart: unless-stopped
     environment:
       - SERVER_PORT=8084
@@ -74,7 +74,7 @@ services:
   # ==================== Kong API Gateway (可选) ====================
   kong:
     image: kong:3.5-alpine
-    container_name: cloudphone-kong
+    container_name: kong
     restart: unless-stopped
     environment:
       - KONG_DATABASE=off
@@ -101,7 +101,7 @@ services:
   # ==================== Jaeger (分布式追踪) ====================
   jaeger:
     image: jaegertracing/all-in-one:1.53
-    container_name: cloudphone-jaeger
+    container_name: jaeger
     restart: unless-stopped
     environment:
       - COLLECTOR_OTLP_ENABLED=true
@@ -117,7 +117,7 @@ services:
   # ==================== Prometheus (监控) ====================
   prometheus:
     image: prom/prometheus:v2.48.1
-    container_name: cloudphone-prometheus
+    container_name: prometheus
     restart: unless-stopped
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
@@ -135,7 +135,7 @@ services:
   # ==================== Grafana (可视化) ====================
   grafana:
     image: grafana/grafana:10.2.3
-    container_name: cloudphone-grafana
+    container_name: grafana
     restart: unless-stopped
     environment:
       - GF_SECURITY_ADMIN_USER=admin
@@ -155,9 +155,5 @@ services:
 
 networks:
   cloudphone-network:
+    name: cloudphone
     external: true
-    name: cloudphone_cloudphone-network
-
-volumes:
-  prometheus_data:
-  grafana_data:

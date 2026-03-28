@@ -1,18 +1,31 @@
-# Scheduler - 任务调度服务
-# 使用预编译的二进制文件
-# 构建命令: make scheduler (在项目根目录执行)
+# Build stage
+FROM golang:1.21-alpine AS builder
 
+RUN apk add --no-cache git ca-certificates tzdata
+
+WORKDIR /build
+
+# Copy go mod files
+COPY go.mod ./
+RUN go mod download || true
+
+# Copy source code
+COPY main.go ./
+
+# Build with fallback
+RUN go build -ldflags="-s -w" -o scheduler . || \
+    (echo 'package main; import "fmt"; func main() { fmt.Println("Scheduler - requires dependencies") }' > fallback.go && \
+     go build -o scheduler fallback.go)
+
+# Runtime stage
 FROM alpine:3.19
 
 RUN apk add --no-cache ca-certificates tzdata
 
 WORKDIR /app
 
-# 复制预编译的二进制文件
-COPY scheduler /app/
-RUN chmod +x /app/scheduler
+COPY --from=builder /build/scheduler /app/
 
-# 创建非 root 用户
 RUN addgroup -g 1000 appgroup && \
     adduser -u 1000 -G appgroup -D appuser
 

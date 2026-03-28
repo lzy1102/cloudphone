@@ -36,6 +36,9 @@ class AndroidConfig(BaseSettings):
     default_storage: int = Field(default=8192, description="默认存储 MB")
     network: str = Field(default="cloudphone_cloudphone-network", description="Docker 网络")
     internal_network: bool = Field(default=True, description="使用内部网络模式 (不映射端口到宿主机)")
+    # KVM 配置
+    use_kvm: bool = Field(default=True, description="是否使用 KVM 硬件加速 (需要在 BIOS 中启用 VT-x/AMD-V)")
+    kvm_auto_detect: bool = Field(default=True, description="自动检测 KVM 支持，如果不可用则自动禁用")
 
 
 class StreamConfig(BaseSettings):
@@ -147,13 +150,38 @@ class Settings(BaseSettings):
 
     def get_labels(self) -> Dict[str, Any]:
         """
-        获取完整标签，包含平台标签
+        获取完整标签，包含平台标签和 KVM 支持状态
         合并 platform 和用户自定义标签
         """
-        labels = {"platform": self.get_platform()}
-        # 合并用户自定义标签（允许覆盖 platform）
+        labels = {
+            "platform": self.get_platform(),
+            "kvm_supported": self._check_kvm_support(),
+        }
+        # 合并用户自定义标签（允许覆盖 platform 和 kvm_supported）
         labels.update(self.agent_labels)
         return labels
+
+    def _check_kvm_support(self) -> bool:
+        """
+        检查 KVM 是否可用
+        1. 检查 /dev/kvm 是否存在
+        2. 检查是否有读写权限
+        3. 考虑 use_kvm 配置开关
+        """
+        # 如果配置明确禁用 KVM，直接返回 False
+        if not self.android.use_kvm:
+            return False
+
+        # 检查 /dev/kvm 是否存在且有权限
+        kvm_path = "/dev/kvm"
+        if not os.path.exists(kvm_path):
+            return False
+
+        # 检查读写权限
+        if not (os.access(kvm_path, os.R_OK) and os.access(kvm_path, os.W_OK)):
+            return False
+
+        return True
 
 
 @lru_cache

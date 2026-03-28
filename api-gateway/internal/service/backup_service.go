@@ -299,7 +299,8 @@ func (s *BackupService) CreateBackup(ctx context.Context, userID primitive.Objec
 }
 
 // RestoreBackup 恢复备份
-func (s *BackupService) RestoreBackup(ctx context.Context, userID, deviceID primitive.ObjectID, backupType string) error {
+// targetAgentID 可选，用于设备迁移到指定 Agent 节点
+func (s *BackupService) RestoreBackup(ctx context.Context, userID, deviceID primitive.ObjectID, backupType string, targetAgentID string) error {
 	// 1. 验证设备
 	device, err := s.deviceRepo.FindByIDAndUserID(ctx, deviceID, userID)
 	if err != nil {
@@ -317,18 +318,25 @@ func (s *BackupService) RestoreBackup(ctx context.Context, userID, deviceID prim
 		return apperrors.ErrBackupFileNotFound
 	}
 
-	// 4. 更新备份状态
+	// 4. 确定目标 Agent (用于设备迁移)
+	agentID := device.AgentID
+	if targetAgentID != "" {
+		// 使用目标 Agent 进行迁移
+		agentID = targetAgentID
+	}
+
+	// 5. 更新备份状态
 	s.backupRepo.UpdateStatus(ctx, backup.ID, model.BackupStatusRestoring)
 
-	// 5. 生成预签名下载 URL
+	// 6. 生成预签名下载 URL
 	downloadURL, err := s.storage.GetPresignedURL(ctx, s.config.BackupBucketName, backup.StoragePath, time.Hour)
 	if err != nil {
 		return apperrors.ErrInternal.WithError(err)
 	}
 
-	// 6. 发送恢复命令到 Agent
+	// 7. 发送恢复命令到 Agent
 	if s.agentClient != nil {
-		_, err = s.agentClient.RestoreBackup(ctx, device.AgentID, &agent.BackupRestoreRequest{
+		_, err = s.agentClient.RestoreBackup(ctx, agentID, &agent.BackupRestoreRequest{
 			DeviceID:        device.DeviceID,
 			BackupID:        backup.BackupID,
 			DownloadURL:     downloadURL,
@@ -339,15 +347,23 @@ func (s *BackupService) RestoreBackup(ctx context.Context, userID, deviceID prim
 			// 记录错误但不失败，Agent 会重试
 			fmt.Printf("Failed to send restore command to agent: %v\n", err)
 		}
+
+		// 8. 如果指定了目标 Agent，更新设备的 AgentID (迁移)
+		if targetAgentID != "" && targetAgentID != device.AgentID {
+			device.AgentID = targetAgentID
+			device.UpdatedAt = time.Now()
+			s.deviceRepo.Update(ctx, device)
+		}
 	} else if s.mq != nil {
 		// 兼容旧的消息队列方式（不推荐）
 		s.mq.Publish(ctx, "backup.task.restore", map[string]interface{}{
-			"backup_id":    backup.BackupID,
-			"device_id":    device.DeviceID,
-			"agent_id":     device.AgentID,
-			"storage_path": backup.StoragePath,
-			"bucket":       s.config.BackupBucketName,
-			"download_url": downloadURL,
+			"backup_id":       backup.BackupID,
+			"device_id":       device.DeviceID,
+			"agent_id":        agentID,
+			"target_agent_id": targetAgentID,
+			"storage_path":    backup.StoragePath,
+			"bucket":          s.config.BackupBucketName,
+			"download_url":    downloadURL,
 		})
 	}
 
