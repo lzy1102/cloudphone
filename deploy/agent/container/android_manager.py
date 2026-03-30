@@ -166,6 +166,8 @@ class AndroidContainerManager:
         if not settings.android.use_kvm:
             # 配置明确禁用 KVM
             self._kvm_supported = False
+            # 通过 Docker socket 在宿主机上禁用 /dev/kvm
+            self._disable_kvm_on_host()
             logger.info("KVM disabled by configuration (ANDROID_USE_KVM=false)")
         elif settings.android.kvm_auto_detect:
             # 自动检测 KVM 支持
@@ -183,6 +185,53 @@ class AndroidContainerManager:
 
         self._initialized = True
         logger.info(f"Android container manager initialized (KVM: {self._kvm_supported})")
+
+    def _disable_kvm_on_host(self):
+        """通过 Docker socket 在宿主机上禁用 /dev/kvm，防止 --privileged 容器访问导致崩溃"""
+        import subprocess
+        try:
+            # 使用 docker run --rm --privileged 在宿主机命名空间执行 chmod
+            # 这会真正修改宿主机的 /dev/kvm 权限
+            result = subprocess.run(
+                ["docker", "run", "--rm", "--privileged",
+                 "--pid=host", "alpine:3.18",
+                 "nsenter", "-t", "1", "-m", "-u", "-i", "-n",
+                 "chmod", "000", "/dev/kvm"],
+                capture_output=True, text=True, timeout=30
+            )
+            if result.returncode == 0:
+                logger.info("Disabled /dev/kvm on host via Docker nsenter")
+            else:
+                # alpine 镜像可能不存在，尝试直接用 chmod（在 privileged 容器中可能生效）
+                logger.warning(f"nsenter method failed: {result.stderr}, trying direct chmod")
+                try:
+                    result2 = subprocess.run(
+                        ["chmod", "000", "/dev/kvm"],
+                        capture_output=True, text=True, timeout=5
+                    )
+                    if result2.returncode == 0:
+                        logger.info("Disabled /dev/kvm via direct chmod")
+                    else:
+                        logger.warning(f"Direct chmod failed: {result2.stderr}")
+                except Exception as e:
+                    logger.warning(f"Direct chmod error: {e}")
+        except FileNotFoundError:
+            logger.warning("docker command not found, cannot disable /dev/kvm on host")
+        except subprocess.TimeoutExpired:
+            logger.warning("Timeout while trying to disable /dev/kvm on host")
+        except Exception as e:
+            logger.warning(f"Failed to disable /dev/kvm on host: {e}")
+
+        # 验证宿主机 /dev/kvm 是否真正被禁用
+        try:
+            result = subprocess.run(
+                ["docker", "run", "--rm", "--privileged", "--pid=host",
+                 "alpine:3.18", "ls", "-la", "/dev/kvm"],
+                capture_output=True, text=True, timeout=15
+            )
+            logger.info(f"[KVM_CHECK] Host /dev/kvm after nsenter: {result.stdout.strip()}")
+        except Exception as e:
+            logger.warning(f"[KVM_CHECK] Failed to verify: {e}")
 
     async def create_device(
         self,
@@ -203,16 +252,10 @@ class AndroidContainerManager:
 
         logger.info(f"Creating Android device: {device_id}, proxy_enabled={config.proxy_enabled}")
 
-        # 网络模式说明:
-        # - redroid 容器内部运行 VM，有自己的网络栈
-        # - 即使有 KVM，VM 网络也无法直接与 Docker bridge 通信
-        # - 因此统一使用 host 网络模式 + 端口映射
-        # - 这样 Agent 可以通过 host.docker.internal 访问映射的端口
+        # 网络模式: 统一使用 cloudphone 网络 + 端口映射
+        # - Agent 和 redroid 在同一 Docker 网络，通过容器名互相访问
+        # - host 网络模式 + --privileged 在无 KVM 环境下会导致内核崩溃
         if config.internal_network:
-            logger.info(
-                f"Using host network mode with port mapping for device {device_id}. "
-                f"This ensures reliable connectivity between Agent and Android container."
-            )
             config.internal_network = False
 
         # 分配端口 - 为每个服务单独分配端口
@@ -241,12 +284,33 @@ class AndroidContainerManager:
                 if not await self.runtime.pull_image(config.image):
                     raise RuntimeError(f"Failed to pull image: {config.image}")
 
+            # 构建 redroid 启动参数 (command)
+            # redroid entrypoint: ["/init", "qemu=1", "androidboot.hardware=redroid"]
+            # command 参数会追加到 entrypoint 后面，与 vm 项目保持一致
+            # 解析分辨率，无效值时使用默认值 720x1280
+            width, height = ("720", "1280")
+            if "x" in config.resolution:
+                parts = config.resolution.split("x")
+                w, h = int(parts[0]), int(parts[1])
+                if w > 0 and h > 0:
+                    width, height = str(w), str(h)
+            logger.info(f"Device resolution: {width}x{height}")
+            container_command = [
+                f"androidboot.redroid_width={width}",
+                f"androidboot.redroid_height={height}",
+                f"androidboot.redroid_dpi={config.dpi or 320}",
+                "androidboot.redroid_fps=60",
+                "androidboot.redroid_net_dns1=8.8.8.8",
+                "androidboot.redroid_net_dns2=8.8.4.4",
+                "androidboot.redroid_gpu_mode=guest",
+                "ro.adb.secure=0",
+                "service.adb.tcp.port=5555",
+                "persist.adb.tcp.port=5555",
+            ]
+
             # 构建环境变量
             environment = {
                 "DEVICE": config.name,
-                "EMULATOR_RESOLUTION": config.resolution,
-                "EMULATOR_DPI": str(config.dpi),
-                # 禁用 VNC 认证
                 "VNC_PASSWORD": "",
             }
 
@@ -284,18 +348,17 @@ class AndroidContainerManager:
                 )
             else:
                 # 无代理，直接创建
-                # 网络配置取决于 KVM 支持情况
-                if config.internal_network:
-                    # KVM 支持: 使用指定的内部网络
-                    container_network = config.network
-                    container_ports = None  # 内部网络不需要端口映射
-                else:
-                    # KVM 不支持: 使用 host 网络模式 + 端口映射
-                    # 这样可以绕过 QEMU SLIRP 网络问题
-                    container_network = "host"
-                    # host 模式仍需要端口映射，让每个设备使用不同端口
-                    container_ports = port_mappings
-                    logger.info(f"Using host network mode with port mapping for device {device_id} (no KVM)")
+                # 使用 cloudphone 网络（与 Agent 同网络，确保容器名解析）
+                # + 端口映射到宿主机（供外部访问）
+                # host 网络模式 + --privileged 在无 KVM 环境下会导致内核崩溃
+                container_network = "cloudphone"
+                container_ports = port_mappings
+                logger.info(f"Using cloudphone network with port mapping for device {device_id}")
+
+                # 数据卷 - 与 vm 项目保持一致，持久化 Android 数据
+                import os
+                data_dir = os.path.join("/data", f"android-{device_id}")
+                container_volumes = {data_dir: "/data"}
 
                 # 准备设备列表 - KVM 支持时添加 /dev/kvm
                 container_devices = []
@@ -303,45 +366,33 @@ class AndroidContainerManager:
                     container_devices.append("/dev/kvm")
                     logger.info(f"Adding KVM device for device {device_id}")
 
-                # KVM 禁用时使用细粒度权限，避免 --privileged 暴露宿主机 /dev/kvm
-                if self._kvm_supported:
-                    container_id = await self.runtime.create_container(
-                        name=f"cloudphone-{device_id}",
-                        image=config.image,
-                        environment=environment,
-                        ports=container_ports,
-                        cpu_quota=config.cpu_cores * 100000,
-                        memory_limit=config.memory_mb,
-                        labels=labels,
-                        network=container_network,
-                        privileged=True,
-                        devices=container_devices if container_devices else None,
-                    )
-                else:
-                    container_id = await self.runtime.create_container(
-                        name=f"cloudphone-{device_id}",
-                        image=config.image,
-                        environment=environment,
-                        ports=container_ports,
-                        cpu_quota=config.cpu_cores * 100000,
-                        memory_limit=config.memory_mb,
-                        labels=labels,
-                        network=container_network,
-                        privileged=False,
-                        cap_add=["ALL"],
-                        security_opt=["seccomp=unconfined"],
-                        devices=container_devices if container_devices else None,
-                    )
+                # 统一使用 --privileged
+                # KVM 支持时额外挂载 /dev/kvm 设备
+                # KVM 禁用时，依赖宿主机 chmod 000 /dev/kvm 阻止访问，QEMU 自动回退到 TCG 软件模拟
+                container_id = await self.runtime.create_container(
+                    name=f"cloudphone-{device_id}",
+                    image=config.image,
+                    command=container_command,
+                    environment=environment,
+                    ports=container_ports,
+                    volumes=container_volumes,
+                    cpu_quota=config.cpu_cores * 100000,
+                    memory_limit=config.memory_mb,
+                    labels=labels,
+                    network=container_network,
+                    privileged=True,
+                    devices=container_devices if container_devices else None,
+                    stdin_open=True,
+                    tty=True,
+                )
 
             # 确定 ADB 连接地址
-            # 内部网络模式使用容器名，host 网络模式使用映射的宿主机端口
-            if config.internal_network:
-                adb_host = f"cloudphone-{device_id}"
-                adb_port = 5555  # 内部网络使用容器内部端口
-            else:
-                # host 网络模式: 通过 host.docker.internal 访问映射到宿主机的端口
-                adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
-                adb_port = ports[PortType.ADB]  # 使用映射后的宿主机端口
+            # redroid adbd 只绑定 IPv6 :::5555，Docker bridge 网络无法直接转发 IPv4→IPv6
+            # 必须通过宿主机端口映射 (docker-proxy) 来连接 ADB
+            # Agent 通过 host.docker.internal 访问映射到宿主机的端口
+            adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
+            adb_port = ports[PortType.ADB]
+            logger.info(f"ADB will connect via host port mapping: {adb_host}:{adb_port}")
 
             # 创建设备信息
             device_info = AndroidDeviceInfo(
@@ -469,15 +520,15 @@ class AndroidContainerManager:
             "--label", f"{self.LABEL_DEVICE_NAME}={config.name}",
         ]
 
-        # KVM 支持时使用 --privileged，否则使用细粒度权限
+        # 统一使用 --privileged，QEMU TCG 需要完整权限
+        cmd.append("--privileged")
+        cmd.append("--stdin-open")
+        cmd.append("--tty")
         if self._kvm_supported:
-            cmd.append("--privileged")
             cmd.extend(["--device", "/dev/kvm"])
             logger.info(f"Adding KVM device for device {device_id} (proxy mode)")
         else:
-            cmd.append("--cap-add=ALL")
-            cmd.append("--security-opt=seccomp=unconfined")
-            logger.info(f"Using fine-grained permissions for device {device_id} (no KVM, proxy mode)")
+            logger.info(f"Using QEMU TCG mode for device {device_id} (no KVM, proxy mode)")
 
         # CPU 限制
         cmd.extend(["--cpu-quota", str(config.cpu_cores * 100000)])
@@ -490,8 +541,21 @@ class AndroidContainerManager:
         for key, value in environment.items():
             cmd.extend(["-e", f"{key}={value}"])
 
-        # 镜像
+        # 镜像和 command（与 vm 项目保持一致）
         cmd.append(config.image)
+        width, height = config.resolution.split("x") if "x" in config.resolution else ("720", "1280")
+        cmd.extend([
+            f"androidboot.redroid_width={width}",
+            f"androidboot.redroid_height={height}",
+            f"androidboot.redroid_dpi={config.dpi or 320}",
+            "androidboot.redroid_fps=60",
+            "androidboot.redroid_net_dns1=8.8.8.8",
+            "androidboot.redroid_net_dns2=8.8.4.4",
+            "androidboot.redroid_gpu_mode=guest",
+            "ro.adb.secure=0",
+            "service.adb.tcp.port=5555",
+            "persist.adb.tcp.port=5555",
+        ])
 
         logger.debug(f"Creating Android container with proxy: {' '.join(cmd)}")
 
@@ -538,24 +602,21 @@ class AndroidContainerManager:
             # 等待 ADB 就绪
             await asyncio.sleep(5)  # 等待容器启动
 
-            # 连接 ADB - 根据网络模式使用不同的连接方式
-            # 内部网络模式: 使用容器名 (cloudphone-{device_id}:5555)
-            # 传统模式: 使用 host.docker.internal:{mapped_port}
-            if device.config.internal_network:
-                host = f"cloudphone-{device_id}"
-                port = 5555
-            else:
-                host = os.environ.get("ADB_HOST", "host.docker.internal")
-                port = device.ports.get(PortType.ADB, 5555)
+            # 连接 ADB - 通过宿主机端口映射连接 (docker-proxy 处理 IPv4→IPv6 转发)
+            adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
+            host = adb_host
+            port = device.ports[PortType.ADB]
             logger.info(f"Device ports: {device.ports}, connecting to {host}:{port}")
 
-            for attempt in range(10):
+            # QEMU TCG 模式下 Android 启动较慢（3-5 分钟），增加重试次数和间隔
+            for attempt in range(40):
                 if await self.adb_client.connect(host, port):
-                    logger.info(f"ADB connected: {host}:{port}")
+                    logger.info(f"ADB connected: {host}:{port} (attempt {attempt + 1})")
                     break
-                await asyncio.sleep(3)
+                logger.info(f"ADB not ready, retrying in 10s... (attempt {attempt + 1}/40)")
+                await asyncio.sleep(10)
             else:
-                logger.warning(f"ADB connection timeout, but container is running")
+                logger.warning(f"ADB connection timeout after 400s, but container is running")
 
             device.status = AndroidDeviceStatus.RUNNING
             logger.info(f"Android device started: {device_id}")
@@ -588,13 +649,9 @@ class AndroidContainerManager:
         device.status = AndroidDeviceStatus.STOPPING
 
         try:
-            # 断开 ADB - 根据网络模式使用不同的连接方式
-            if device.config.internal_network:
-                host = f"cloudphone-{device_id}"
-                port = 5555
-            else:
-                host = os.environ.get("ADB_HOST", "host.docker.internal")
-                port = device.ports.get(PortType.ADB, 5555)
+            # 断开 ADB - 通过宿主机端口映射连接
+            host = os.environ.get("ADB_HOST", "host.docker.internal")
+            port = device.ports.get(PortType.ADB, 5555)
             await self.adb_client.disconnect(host, port)
 
             # 停止容器
@@ -770,13 +827,13 @@ class AndroidContainerManager:
                 is_internal_network = not ports or not isinstance(ports, dict) or len(ports) == 0
                 config.internal_network = is_internal_network
 
-                # 安全地获取 ADB 端口和主机
+                # ADB 连接: 统一使用宿主机端口映射 (docker-proxy 处理 IPv4→IPv6)
                 if is_internal_network:
-                    # 内部网络模式: 使用容器名和默认端口
+                    # 无端口映射的遗留容器: 使用容器名
                     adb_host = f"cloudphone-{device_id}"
                     adb_port = 5555
                 else:
-                    # 传统模式: 使用 host.docker.internal 和映射端口
+                    # 有端口映射: 使用 host.docker.internal + 映射端口
                     try:
                         adb_port = ports.get(PortType.ADB, 5555) if isinstance(ports, dict) else 5555
                     except Exception as e:

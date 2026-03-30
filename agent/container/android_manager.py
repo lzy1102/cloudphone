@@ -387,17 +387,12 @@ class AndroidContainerManager:
                 )
 
             # 确定 ADB 连接地址
-            # cloudphone/bridge 网络: Agent 和 redroid 在同一 Docker 网络，用容器名连接
-            # host 网络模式: 通过 host.docker.internal 访问映射到宿主机的端口
-            if container_network and container_network != "host":
-                # 自定义网络（cloudphone 等）: 用容器名连接
-                adb_host = f"cloudphone-{device_id}"
-                adb_port = 5555
-                logger.info(f"ADB will connect via container name: {adb_host}:{adb_port} (network: {container_network})")
-            else:
-                adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
-                adb_port = ports[PortType.ADB]
-                logger.info(f"ADB will connect via host: {adb_host}:{adb_port}")
+            # redroid adbd 只绑定 IPv6 :::5555，Docker bridge 网络无法直接转发 IPv4→IPv6
+            # 必须通过宿主机端口映射 (docker-proxy) 来连接 ADB
+            # Agent 通过 host.docker.internal 访问映射到宿主机的端口
+            adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
+            adb_port = ports[PortType.ADB]
+            logger.info(f"ADB will connect via host port mapping: {adb_host}:{adb_port}")
 
             # 创建设备信息
             device_info = AndroidDeviceInfo(
@@ -607,9 +602,10 @@ class AndroidContainerManager:
             # 等待 ADB 就绪
             await asyncio.sleep(5)  # 等待容器启动
 
-            # 连接 ADB - Agent 和 redroid 都在 cloudphone 网络，用容器名连接
-            host = f"cloudphone-{device_id}"
-            port = 5555
+            # 连接 ADB - 通过宿主机端口映射连接 (docker-proxy 处理 IPv4→IPv6 转发)
+            adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
+            host = adb_host
+            port = device.ports[PortType.ADB]
             logger.info(f"Device ports: {device.ports}, connecting to {host}:{port}")
 
             # QEMU TCG 模式下 Android 启动较慢（3-5 分钟），增加重试次数和间隔
@@ -653,13 +649,9 @@ class AndroidContainerManager:
         device.status = AndroidDeviceStatus.STOPPING
 
         try:
-            # 断开 ADB - 根据网络模式使用不同的连接方式
-            if device.config.internal_network:
-                host = f"cloudphone-{device_id}"
-                port = 5555
-            else:
-                host = os.environ.get("ADB_HOST", "host.docker.internal")
-                port = device.ports.get(PortType.ADB, 5555)
+            # 断开 ADB - 通过宿主机端口映射连接
+            host = os.environ.get("ADB_HOST", "host.docker.internal")
+            port = device.ports.get(PortType.ADB, 5555)
             await self.adb_client.disconnect(host, port)
 
             # 停止容器
@@ -835,13 +827,13 @@ class AndroidContainerManager:
                 is_internal_network = not ports or not isinstance(ports, dict) or len(ports) == 0
                 config.internal_network = is_internal_network
 
-                # 安全地获取 ADB 端口和主机
+                # ADB 连接: 统一使用宿主机端口映射 (docker-proxy 处理 IPv4→IPv6)
                 if is_internal_network:
-                    # 内部网络模式: 使用容器名和默认端口
+                    # 无端口映射的遗留容器: 使用容器名
                     adb_host = f"cloudphone-{device_id}"
                     adb_port = 5555
                 else:
-                    # 传统模式: 使用 host.docker.internal 和映射端口
+                    # 有端口映射: 使用 host.docker.internal + 映射端口
                     try:
                         adb_port = ports.get(PortType.ADB, 5555) if isinstance(ports, dict) else 5555
                     except Exception as e:
