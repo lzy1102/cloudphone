@@ -303,18 +303,35 @@ class AndroidContainerManager:
                     container_devices.append("/dev/kvm")
                     logger.info(f"Adding KVM device for device {device_id}")
 
-                container_id = await self.runtime.create_container(
-                    name=f"cloudphone-{device_id}",
-                    image=config.image,
-                    environment=environment,
-                    ports=container_ports,
-                    cpu_quota=config.cpu_cores * 100000,
-                    memory_limit=config.memory_mb,
-                    labels=labels,
-                    network=container_network,
-                    privileged=True,  # Android 模拟器需要特权模式
-                    devices=container_devices if container_devices else None,
-                )
+                # KVM 禁用时使用细粒度权限，避免 --privileged 暴露宿主机 /dev/kvm
+                if self._kvm_supported:
+                    container_id = await self.runtime.create_container(
+                        name=f"cloudphone-{device_id}",
+                        image=config.image,
+                        environment=environment,
+                        ports=container_ports,
+                        cpu_quota=config.cpu_cores * 100000,
+                        memory_limit=config.memory_mb,
+                        labels=labels,
+                        network=container_network,
+                        privileged=True,
+                        devices=container_devices if container_devices else None,
+                    )
+                else:
+                    container_id = await self.runtime.create_container(
+                        name=f"cloudphone-{device_id}",
+                        image=config.image,
+                        environment=environment,
+                        ports=container_ports,
+                        cpu_quota=config.cpu_cores * 100000,
+                        memory_limit=config.memory_mb,
+                        labels=labels,
+                        network=container_network,
+                        privileged=False,
+                        cap_add=["ALL"],
+                        security_opt=["seccomp=unconfined"],
+                        devices=container_devices if container_devices else None,
+                    )
 
             # 确定 ADB 连接地址
             # 内部网络模式使用容器名，host 网络模式使用映射的宿主机端口
@@ -447,16 +464,20 @@ class AndroidContainerManager:
             "docker", "create",
             "--name", f"cloudphone-{device_id}",
             "--network", f"container:{proxy_info.name}",
-            "--privileged",
             "--label", f"{self.LABEL_TYPE}=android",
             "--label", f"{self.LABEL_DEVICE_ID}={device_id}",
             "--label", f"{self.LABEL_DEVICE_NAME}={config.name}",
         ]
 
-        # KVM 支持 - 添加 /dev/kvm 设备
+        # KVM 支持时使用 --privileged，否则使用细粒度权限
         if self._kvm_supported:
+            cmd.append("--privileged")
             cmd.extend(["--device", "/dev/kvm"])
             logger.info(f"Adding KVM device for device {device_id} (proxy mode)")
+        else:
+            cmd.append("--cap-add=ALL")
+            cmd.append("--security-opt=seccomp=unconfined")
+            logger.info(f"Using fine-grained permissions for device {device_id} (no KVM, proxy mode)")
 
         # CPU 限制
         cmd.extend(["--cpu-quota", str(config.cpu_cores * 100000)])

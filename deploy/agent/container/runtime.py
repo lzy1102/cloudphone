@@ -75,6 +75,7 @@ class ContainerRuntime(ABC):
         privileged: bool = False,
         devices: Optional[List[str]] = None,
         cap_add: Optional[List[str]] = None,
+        security_opt: Optional[List[str]] = None,
     ) -> str:
         """创建容器，返回容器ID"""
         pass
@@ -429,6 +430,11 @@ class DockerRuntime(ContainerRuntime):
         # 特权模式
         if privileged:
             args.append("--privileged")
+
+        # 安全选项
+        if security_opt:
+            for opt in security_opt:
+                args.extend(["--security-opt", opt])
 
         # 设备
         if devices:
