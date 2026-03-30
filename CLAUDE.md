@@ -73,7 +73,7 @@ cd api-gateway && go test ./...         # API Gateway tests
 
 ```bash
 # Full deployment (requires DEPLOY_HOST)
-DEPLOY_HOST=root@192.168.3.62 make deploy
+DEPLOY_HOST=root@192.168.3.60 make deploy
 
 # Selective deployment
 make deploy-infra       # Infrastructure only (MongoDB, NATS, MinIO, Redis)
@@ -85,6 +85,40 @@ make deploy-agent       # Agent node (requires AGENT_ID)
 make dev               # Start local infra (docker-compose.infra.yml)
 make dev-down          # Stop local infra
 ```
+
+### Agent 宿主机环境准备
+
+在部署 Agent 之前，目标服务器需要满足以下条件：
+
+```bash
+# 运行环境检查脚本（自动检测并修复问题）
+bash deploy/scripts/setup-agent-host.sh --fix
+```
+
+检查项包括：Docker、daemon.json 配置、KVM、GPU、binderfs、端口、磁盘等。
+详见 `deploy/scripts/setup-agent-host.sh`。
+
+### 关键环境要求
+
+| 项目 | 要求 | 说明 |
+|------|------|------|
+| Docker | >= 29.0 | `--privileged` 自动提供 binder 设备 |
+| daemon.json | 不能有 `userland-proxy: false` | 否则 redroid ADB 不可达 |
+| binderfs | 必须挂载 | `deploy/configs/binderfs.service` systemd 服务自动挂载 |
+| KVM | 可选，bridge 网络下安全 | `--network host` + KVM = 内核崩溃 |
+| GPU | 可选，`/dev/dri/renderD128` | 支持 Intel Mesa 渲染 (gpu_mode=host) |
+| 网络 | `cloudphone` Docker 网络 | Agent 和 redroid 容器共用 |
+
+### Agent 环境变量
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `AGENT_ID` | 必填 | Agent 唯一标识 |
+| `NATS_URL` | `nats://admin:cloudphone123@nats:4222` | NATS 地址 |
+| `ANDROID_USE_KVM` | `true` | KVM 加速 |
+| `ANDROID_KVM_AUTO_DETECT` | `true` | 自动检测 KVM |
+| `ANDROID_USE_GPU` | `true` | GPU 加速 |
+| `ANDROID_GPU_AUTO_DETECT` | `true` | 自动检测 GPU |
 
 ### Docker Compose Files
 
@@ -136,7 +170,7 @@ CloudPhone supports cluster control functionality, allowing users to control mul
 
 ```
 ┌─────────────┐                                           ┌─────────────────────────────┐
-│   Browser   │                                           │      中央服务集群            │
+│   Browser   │                                           │      服务集群 (单机/分布式)    │
 │  (Vue 3)    │                                           │  ┌───────┐    ┌──────────┐  │
 └──────┬──────┘                                           │  │ NATS  │    │API Gateway│  │
        │                                                  │  │:4222 │    │  :8080   │  │
@@ -146,23 +180,18 @@ CloudPhone supports cluster control functionality, allowing users to control mul
 │  Stream Server   │◄─────────────────────────────────────┤      ▼            ▼        │
 │    :8081         │         NATS (注册/心跳)             │  ┌─────────────────────┐   │
 │ (无状态中转)     │                                      │  │   Agent Node        │   │
-│                  │                                      │  │   (分布式部署)       │   │
-└────────┬─────────┘                                      │  │   - NATS: 命令订阅   │   │
-         │                                                │  │   - 无 HTTP 服务     │   │
-         │ WebSocket (session_key JWT)                    │  │   - WebSocket 出站   │   │
-         ▼                                                │  └─────────────────────┘   │
-┌──────────────────┐                                      └─────────────────────────────┘
-│  Agent Node      │
-│  (Python)        │◄────── NATS 命令: command.{agent_id}.>
-│  - scrcpy 采集   │◄────── 存储 URL: storage.upload.request
-│  - WebSocket 出站│
-└────────┬─────────┘
-         │ Docker API
-         ▼
-┌──────────────────┐
-│  redroid 容器    │
-│  (Android)       │
-└──────────────────┘
+│                  │                                      │  │   (Python, NATS)    │   │
+└────────┬─────────┘                                      │  │   - docker.sock      │   │
+         │                                                │  │   - KVM / GPU       │   │
+         │ WebSocket (session_key JWT)                    │  └────────┬────────────┘   │
+         ▼                                                │           │ Docker API       │
+┌──────────────────┐                                      │           ▼                  │
+│  Agent Node      │                                      │  ┌──────────────────┐   │
+│  (Python)        │◄────── NATS 命令: command.{agent_id}.>│  │  redroid 容器    │   │
+│  - scrcpy 采集   │◄────── 存储 URL: storage.upload.request│  │  (Android 12)     │   │
+│  - KVM/GPU 加速  │                                      │  │  gpu_mode=host    │   │
+│  - WebSocket 出站│                                      │  └──────────────────┘   │
+└──────────────────┘                                      └─────────────────────────────┘
 ```
 
 ### Data Flow Summary
@@ -174,6 +203,23 @@ CloudPhone supports cluster control functionality, allowing users to control mul
 | 输入控制 | User → WebSocket → Stream Server → WebSocket → Agent → scrcpy | WebSocket |
 | Agent 注册 | Agent → NATS → Event Processor → MongoDB | NATS JetStream |
 | 存储操作 | Agent → NATS request → API Gateway → presigned URL → Agent → MinIO | NATS + HTTP |
+
+### Redroid ADB Connectivity
+
+redroid adbd 只绑定 IPv6 `:::5555`，Agent 通过宿主机端口映射连接：
+
+```
+Agent 容器 (cloudphone 网络)
+  → host.docker.internal:{mapped_port}
+  → docker-proxy (IPv4→IPv6 转发)
+  → redroid adbd (:::5555)
+```
+
+**关键约束**：
+- 不能使用 `userland-proxy: false`（iptables DNAT 无法转发 IPv4→IPv6）
+- 不能通过容器名直接连接 ADB（redroid 内核不接受发往 bridge IP 的 TCP）
+- 宿主机必须有 binderfs 挂载（否则 Android 启动崩溃）
+- `--network host` + `--privileged` + KVM = 内核崩溃（必须用 bridge 网络）
 
 ### Key Architectural Principles
 
@@ -189,22 +235,36 @@ CloudPhone supports cluster control functionality, allowing users to control mul
 
 ### Distributed Agent Deployment
 
-Agents can be deployed on any machine with Docker and NATS connectivity. Only 3 environment variables required:
+Agents can be deployed on any machine with Docker and NATS connectivity.
 
+**1. 部署前准备** (目标服务器):
 ```bash
-docker run -d --name cloudphone-agent --privileged \
-  -e AGENT_ID=agent-beijing-01 \
-  -e AGENT_HOST=192.168.1.100 \
-  -e NATS_URL='nats://user:pass@192.168.3.62:4222' \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  cloudphone-agent:latest
+# 运行环境检查
+bash deploy/scripts/setup-agent-host.sh --fix
+# 确保 binderfs 服务已启用 (重启后自动挂载)
+systemctl is-enabled binderfs.service
 ```
 
-**Verification:**
+**2. 部署 Agent**:
 ```bash
-docker logs cloudphone-agent | grep "NATS connected"
-docker logs cloudphone-agent | grep "Agent registered"
+# 本地编译并推送
+DEPLOY_HOST=root@192.168.3.60 AGENT_ID=agent-60-01 make deploy-agent
+
+# 服务器上启动
+ssh root@192.168.3.60
+cd /opt/cloudphone
+AGENT_ID=agent-60-01 NATS_URL=nats://admin:cloudphone123@192.168.3.60:4222 \
+  docker compose -f docker-compose.agent.yml up -d --build
 ```
+
+**3. 验证**:
+```bash
+docker logs agent-60-01 | grep "NATS connected"
+docker logs agent-60-01 | grep "Agent registered"
+docker logs agent-60-01 | grep "KVM\|GPU"  # 确认加速启用
+```
+
+**重要**: Agent 必须通过宿主机端口映射 (`host.docker.internal:port`) 连接 redroid ADB，因为 redroid adbd 只监听 IPv6 `:::5555`，Docker bridge 网络无法直接转发。
 
 See `deploy/docs/distributed-deployment.md` for full details.
 
@@ -275,8 +335,10 @@ frontend/              # Vue 3 Frontend
 
 deploy/                # Deployment configurations
 ├── docker-compose.*.yml
-├── configs/           # Service configs
-└── nginx/             # Reverse proxy config
+├── configs/           # Service configs + binderfs.service
+├── scripts/           # Deploy scripts (setup-agent-host.sh)
+├── nginx/             # Reverse proxy config
+└── mongodb/           # MongoDB init script
 ```
 
 ### NATS Message Subjects
@@ -395,11 +457,11 @@ command.{ios_agent_id}.device.screenshot
 | Backend | Go 1.24 + Gin |
 | Android Agent | Python 3.11 + asyncio + docker-py + Airtest |
 | iOS Agent | Python 3.11 + Swift (VM Manager) + Virtualization.framework |
-| Database | MongoDB 7.0 |
+| Database | MongoDB 4.4 (兼容旧 CPU 无 AVX) |
 | Cache/Lock | Redis 7 |
 | Message Queue | NATS JetStream |
 | Object Storage | MinIO (S3-compatible) |
-| Android Container | Docker + redroid (Android 10-14) |
+| Android Container | Docker + redroid 12.0.0 (KVM/GPU 加速) |
 | iOS Container | Apple Silicon Mac + VZVirtualMachine |
 | Video Streaming | scrcpy-server + WebSocket (Android) / Screen Capture (iOS) |
 
