@@ -39,6 +39,9 @@ class AndroidConfig(BaseSettings):
     # KVM 配置
     use_kvm: bool = Field(default=True, description="是否使用 KVM 硬件加速 (需要在 BIOS 中启用 VT-x/AMD-V)")
     kvm_auto_detect: bool = Field(default=True, description="自动检测 KVM 支持，如果不可用则自动禁用")
+    # GPU 配置
+    use_gpu: bool = Field(default=True, description="是否使用宿主机 GPU 加速 (需要 /dev/dri 设备)")
+    gpu_auto_detect: bool = Field(default=True, description="自动检测 GPU 支持，如果不可用则回退到软件渲染")
 
 
 class StreamConfig(BaseSettings):

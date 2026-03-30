@@ -109,6 +109,8 @@ class AndroidContainerManager:
 
         # KVM 支持缓存
         self._kvm_supported: Optional[bool] = None
+        # GPU 支持缓存
+        self._gpu_supported: Optional[bool] = None
 
     @staticmethod
     def check_kvm_support() -> bool:
@@ -132,6 +134,32 @@ class AndroidContainerManager:
                 return False
         except Exception as e:
             logger.warning(f"KVM check failed: {e}")
+            return False
+
+    @staticmethod
+    def _check_gpu_support() -> bool:
+        """检查宿主机是否有 GPU 设备可供 redroid 使用
+
+        通过检查 /dev/dri/renderD128 是否存在来判断。
+        需要宿主机安装了 GPU 驱动 (Intel i915 / NVIDIA)。
+
+        Returns:
+            True 如果 /dev/dri/renderD128 存在且可读
+        """
+        dri_path = "/dev/dri/renderD128"
+        if not os.path.exists(dri_path):
+            logger.info("GPU not available: /dev/dri/renderD128 does not exist")
+            return False
+
+        try:
+            if os.access(dri_path, os.R_OK):
+                logger.info("GPU available: /dev/dri/renderD128 is readable")
+                return True
+            else:
+                logger.info("GPU not available: /dev/dri/renderD128 exists but not readable")
+                return False
+        except Exception as e:
+            logger.warning(f"GPU check failed: {e}")
             return False
 
     async def initialize(self):
@@ -183,8 +211,22 @@ class AndroidContainerManager:
             self._kvm_supported = settings.android.use_kvm
             logger.info(f"KVM support set by configuration: {self._kvm_supported}")
 
+        # 检查 GPU 支持
+        if not settings.android.use_gpu:
+            self._gpu_supported = False
+            logger.info("GPU disabled by configuration (ANDROID_USE_GPU=false)")
+        elif settings.android.gpu_auto_detect:
+            self._gpu_supported = self._check_gpu_support()
+            if self._gpu_supported:
+                logger.info("GPU acceleration available (/dev/dri detected)")
+            else:
+                logger.warning("GPU not available, using software rendering (gpu_mode=guest)")
+        else:
+            self._gpu_supported = settings.android.use_gpu
+            logger.info(f"GPU support set by configuration: {self._gpu_supported}")
+
         self._initialized = True
-        logger.info(f"Android container manager initialized (KVM: {self._kvm_supported})")
+        logger.info(f"Android container manager initialized (KVM: {self._kvm_supported}, GPU: {self._gpu_supported})")
 
     def _disable_kvm_on_host(self):
         """通过 Docker socket 在宿主机上禁用 /dev/kvm，防止 --privileged 容器访问导致崩溃"""
@@ -308,6 +350,16 @@ class AndroidContainerManager:
                 "persist.adb.tcp.port=5555",
             ]
 
+            # GPU 加速 - 检测到 /dev/dri 时使用 host 模式
+            if self._gpu_supported:
+                # 替换 gpu_mode 为 host
+                container_command = [
+                    cmd if "redroid_gpu_mode" not in cmd
+                    else "androidboot.redroid_gpu_mode=host"
+                    for cmd in container_command
+                ]
+                logger.info("Using GPU host mode for device %s", device_id)
+
             # 构建环境变量
             environment = {
                 "DEVICE": config.name,
@@ -360,11 +412,14 @@ class AndroidContainerManager:
                 data_dir = os.path.join("/data", f"android-{device_id}")
                 container_volumes = {data_dir: "/data"}
 
-                # 准备设备列表 - KVM 支持时添加 /dev/kvm
+                # 准备设备列表 - KVM 支持时添加 /dev/kvm，GPU 支持时添加 /dev/dri
                 container_devices = []
                 if self._kvm_supported:
                     container_devices.append("/dev/kvm")
                     logger.info(f"Adding KVM device for device {device_id}")
+                if self._gpu_supported:
+                    container_devices.append("/dev/dri:/dev/dri")
+                    logger.info(f"Adding GPU device /dev/dri for device {device_id}")
 
                 # 统一使用 --privileged
                 # KVM 支持时额外挂载 /dev/kvm 设备
@@ -529,6 +584,9 @@ class AndroidContainerManager:
             logger.info(f"Adding KVM device for device {device_id} (proxy mode)")
         else:
             logger.info(f"Using QEMU TCG mode for device {device_id} (no KVM, proxy mode)")
+        if self._gpu_supported:
+            cmd.extend(["--device", "/dev/dri:/dev/dri"])
+            logger.info(f"Adding GPU device for device {device_id} (proxy mode)")
 
         # CPU 限制
         cmd.extend(["--cpu-quota", str(config.cpu_cores * 100000)])
@@ -551,7 +609,7 @@ class AndroidContainerManager:
             "androidboot.redroid_fps=60",
             "androidboot.redroid_net_dns1=8.8.8.8",
             "androidboot.redroid_net_dns2=8.8.4.4",
-            "androidboot.redroid_gpu_mode=guest",
+            f"androidboot.redroid_gpu_mode={'host' if self._gpu_supported else 'guest'}",
             "ro.adb.secure=0",
             "service.adb.tcp.port=5555",
             "persist.adb.tcp.port=5555",

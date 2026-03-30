@@ -93,6 +93,12 @@ deploy_agent() {
     echo  YELLOW "正在部署 Agent 节点..." $NC
     cd "$DEPLOY_DIR"
 
+    # 部署前检查宿主机环境 (binderfs, GPU, KVM 等)
+    if [ -f "scripts/setup-agent-host.sh" ]; then
+        echo  YELLOW "检查 Agent 宿主机环境..." $NC
+        bash scripts/setup-agent-host.sh --fix
+    fi
+
     docker-compose -f docker-compose.agent.yml up -d
 
     # 等待 Agent 就绪

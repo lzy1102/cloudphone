@@ -56,8 +56,8 @@ class VideoStream:
                     control=True,  # 启用控制通道
                 )
 
-                # ADB serial 通常是 host:port 格式
-                adb_serial = f"127.0.0.1:{self.device.adb_port}"
+                # ADB serial: 使用 adb_serial (host.docker.internal:mapped_port)
+                adb_serial = self.device.adb_serial
 
                 success = await self._scrcpy_manager.start_capture(
                     device_id=self.device.device_id,
@@ -185,7 +185,7 @@ class VideoStream:
 
         # 停止真实捕获
         if self._scrcpy_manager and self._use_real_capture:
-            adb_serial = f"127.0.0.1:{self.device.adb_port}"
+            adb_serial = self.device.adb_serial
             await self._scrcpy_manager.stop_capture(self.device.device_id, adb_serial)
 
         logger.info(f"Video stream stopped: {self.device.device_id}")
