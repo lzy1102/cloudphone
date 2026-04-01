@@ -365,92 +365,83 @@ class ScrcpyClient:
         logger.debug(f"Connected to scrcpy control socket on port {local_port}")
 
     async def _receive_frames(self) -> None:
-        """接收视频帧"""
-        loop = asyncio.get_event_loop()
-        buffer = b""
-
+        """接收视频帧 (scrcpy 2.4 协议)"""
         try:
-            logger.info(f"[SCRCPY_FRAME] 开始接收视频帧...")
+            logger.info("[SCRCPY_FRAME] 开始接收视频帧...")
 
-            # 读取设备元数据 (72 bytes for scrcpy 2.4)
-            # 格式: [name:64][width:4][height:4]
-            logger.info(f"[SCRCPY_FRAME] 读取设备元数据 (72 bytes)...")
-            device_meta = await self._recv_exact(72)
-            if device_meta:
-                # 调试：打印原始字节
-                logger.info(f"[SCRCPY_FRAME] Raw device_meta hex: {device_meta.hex()}")
-                logger.info(f"[SCRCPY_FRAME] device_meta length: {len(device_meta)}")
-
-                # 解析设备名称 (64 bytes, 以 null 结尾)
-                device_name = device_meta[:64].rstrip(b'\x00').decode('utf-8', errors='ignore')
-                # 解析屏幕尺寸 (big-endian uint32)
-                self._device_width = struct.unpack(">I", device_meta[64:68])[0]
-                self._device_height = struct.unpack(">I", device_meta[68:72])[0]
-
-                logger.info(f"[SCRCPY_FRAME] bytes[64:68] hex: {device_meta[64:68].hex()}")
-                logger.info(f"[SCRCPY_FRAME] bytes[68:72] hex: {device_meta[68:72].hex() if len(device_meta) >= 72 else 'N/A'}")
-
-                # 更新控制协议的屏幕尺寸
-                if self._control_protocol:
-                    self._control_protocol.update_screen_size(self._device_width, self._device_height)
-
-                logger.info(f"[SCRCPY_FRAME] ✓ 设备元数据: name={device_name}, width={self._device_width}, height={self._device_height}")
-            else:
-                logger.error(f"[SCRCPY_FRAME] ✗ 无法读取设备元数据")
+            # 1. 读取设备元数据 (64 bytes: 设备名称，null-padded)
+            device_meta = await self._recv_exact(64)
+            if not device_meta:
+                logger.error("[SCRCPY_FRAME] 无法读取设备元数据")
                 return
 
-            # 读取 dummy byte
-            logger.info(f"[SCRCPY_FRAME] 读取 dummy byte...")
+            device_name = device_meta.rstrip(b'\x00').decode('utf-8', errors='ignore')
+            logger.info(f"[SCRCPY_FRAME] 设备: {device_name}")
+
+            # 2. 读取 dummy byte (1 byte)
             dummy = await self._recv_exact(1)
-            if dummy:
-                logger.info(f"[SCRCPY_FRAME] ✓ dummy byte: {dummy.hex()}")
-            else:
-                logger.error(f"[SCRCPY_FRAME] ✗ 无法读取 dummy byte")
+            if not dummy:
+                logger.error("[SCRCPY_FRAME] 无法读取 dummy byte")
                 return
 
-            # 读取 codec meta (4 bytes)
-            logger.info(f"[SCRCPY_FRAME] 读取 codec meta (4 bytes)...")
+            # 3. 读取 codec meta (4 bytes, big-endian int32)
+            # H264 = 27 (0x1B), H265 = 173 (0xAD)
             codec_meta = await self._recv_exact(4)
-            if codec_meta:
-                codec_id = struct.unpack(">I", codec_meta)[0]
-                codec = ScrcpyCodec.H265 if codec_id == 0x48457643 else ScrcpyCodec.H264
-                logger.info(f"[SCRCPY_FRAME] ✓ Codec: {codec.value} (id=0x{codec_id:08X})")
-            else:
-                logger.error(f"[SCRCPY_FRAME] ✗ 无法读取 codec meta")
+            if not codec_meta:
+                logger.error("[SCRCPY_FRAME] 无法读取 codec meta")
                 return
 
-            logger.info(f"[SCRCPY_FRAME] ✓ 开始接收视频帧循环...")
+            codec_id = struct.unpack(">I", codec_meta)[0]
+            if codec_id == 173:
+                self.config.codec = ScrcpyCodec.H265
+            else:
+                self.config.codec = ScrcpyCodec.H264
+            logger.info(f"[SCRCPY_FRAME] Codec: {self.config.codec.value} (id={codec_id})")
+
+            logger.info("[SCRCPY_FRAME] ✓ 开始接收视频帧循环...")
 
             frame_count = 0
             while self._running:
-                # 读取帧头 (12 bytes: PTS + size)
-                header = await self._recv_exact(12)
-                if not header:
-                    logger.warning(f"[SCRCPY_FRAME] 无法读取帧头，退出循环")
+                # 4. 读取帧头
+                # scrcpy 2.4 with send_frame_meta=true:
+                #   flags (1 byte): bit0=keyframe, bit1=codec_config(SPS/PPS), bit2=PTS_present
+                #   pts (8 bytes, optional, only if bit2 set)
+                #   size (4 bytes, big-endian int32)
+                flags_byte = await self._recv_exact(1)
+                if not flags_byte:
+                    logger.warning("[SCRCPY_FRAME] 无法读取帧 flags，退出循环")
                     break
 
-                # 调试：打印帧头原始字节
-                if frame_count < 3:
-                    logger.info(f"[SCRCPY_FRAME] Frame header hex: {header.hex()}")
+                flags = flags_byte[0]
+                is_keyframe = bool(flags & 0x01)
+                is_codec_config = bool(flags & 0x02)
+                has_pts = bool(flags & 0x04)
 
-                pts, size = struct.unpack(">QI", header)
+                pts = 0
+                if has_pts:
+                    pts_data = await self._recv_exact(8)
+                    if not pts_data:
+                        break
+                    pts = struct.unpack(">Q", pts_data)[0]
+
+                size_data = await self._recv_exact(4)
+                if not size_data:
+                    break
+                size = struct.unpack(">I", size_data)[0]
+
                 frame_count += 1
 
                 if frame_count <= 5 or frame_count % 100 == 0:
-                    logger.info(f"[SCRCPY_FRAME] 收到帧 #{frame_count}: pts={pts}, size={size}")
+                    logger.info(
+                        f"[SCRCPY_FRAME] 帧 #{frame_count}: "
+                        f"pts={pts}, size={size}, keyframe={is_keyframe}, config={is_codec_config}"
+                    )
 
-                # 读取帧数据
+                # 5. 读取帧数据
                 frame_data = await self._recv_exact(size)
                 if not frame_data:
-                    logger.warning(f"[SCRCPY_FRAME] 无法读取帧数据，退出循环")
+                    logger.warning("[SCRCPY_FRAME] 无法读取帧数据，退出循环")
                     break
-
-                # 解析帧元数据
-                # 前4字节是帧格式，如果是0x00则是关键帧
-                is_keyframe = len(frame_data) > 4 and frame_data[4] & 0x20 == 0
-
-                if frame_count <= 5:
-                    logger.info(f"[SCRCPY_FRAME] 帧 #{frame_count} 解析完成: is_keyframe={is_keyframe}, data_size={len(frame_data)}")
 
                 # 创建视频帧
                 frame = VideoFrame(

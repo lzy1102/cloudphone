@@ -115,6 +115,9 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				devices.POST("/:id/recording/stop", handlers.Device.StopRecording)
 				devices.GET("/:id/recordings", handlers.Device.GetRecordings)
 
+				// 设备备份 (普通用户可查看)
+				devices.GET("/:id/backups", handlers.Backup.GetDeviceBackups)
+
 				// 流会话 (JWT session token)
 				devices.GET("/:id/stream-session", handlers.StreamSession.GetStreamSession)
 				devices.POST("/:id/release-session", handlers.StreamSession.ReleaseSession)

@@ -23,7 +23,7 @@
             <el-icon><RefreshRight /></el-icon>
             重启
           </el-button>
-          <el-button type="info" @click="showBackupDialog">
+          <el-button type="info" @click="showBackupDialog" v-if="isAdmin">
             <el-icon><Folder /></el-icon>
             备份
           </el-button>
@@ -143,8 +143,8 @@
           </el-descriptions>
         </el-card>
 
-        <!-- 备份信息 -->
-        <el-card class="backup-card">
+        <!-- 备份信息 (仅管理员可见) -->
+        <el-card class="backup-card" v-if="isAdmin">
           <template #header>
             <div class="card-header">
               <span>备份信息</span>
@@ -205,6 +205,7 @@
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useUserStore } from '@/stores/user'
 import {
   VideoPlay, VideoPause, RefreshRight, Folder, Camera, FullScreen,
   HomeFilled, ArrowLeft, Menu, SwitchButton, Plus, Minus, VideoCamera
@@ -215,8 +216,10 @@ import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
 
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
 
 const deviceId = computed(() => route.params.id as string)
+const isAdmin = computed(() => userStore.isAdmin)
 const device = ref<Device | null>(null)
 const loading = ref(true)
 const connected = ref(false)
@@ -411,7 +414,9 @@ function formatSize(size?: number) {
 
 onMounted(() => {
   fetchDevice()
-  fetchBackups()
+  if (isAdmin.value) {
+    fetchBackups()
+  }
 })
 </script>
 

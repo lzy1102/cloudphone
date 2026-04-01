@@ -525,6 +525,54 @@ Created comprehensive unit tests for the refactored handlers, including:
 - **Clear Separation of Concerns**: Each handler handles only its specific domain
 - **Consistent Error Handling**:统一的错误处理模式 across all handlers
 
+## Scrcpy Video Stream Protocol (scrcpy 2.4)
+
+Agent 使用 scrcpy 2.4 server 捕获 redroid 屏幕视频流。视频流通过 WebSocket 中转到浏览器。
+
+### scrcpy 2.4 协议格式
+
+视频 socket 上的字节布局：
+
+```
+[设备名称: 64 bytes, null-padded]
+[Dummy byte: 1 byte]
+[Codec ID: 4 bytes, big-endian int32] (H264=27, H265=173)
+[帧数据循环...]
+```
+
+每个帧的格式（`send_frame_meta=true`）：
+```
+[Flags: 1 byte]
+  - bit 0 (0x01): 关键帧 (I-frame)
+  - bit 1 (0x02): 编码器配置 (SPS/PPS)
+  - bit 2 (0x04): PTS 存在
+[PTS: 8 bytes, big-endian int64] (仅 bit 2 设置时)
+[Size: 4 bytes, big-endian int32]
+[Frame Data: size bytes]
+```
+
+**关键**：设备元数据只有 64 字节（设备名称），不包含宽高。宽高从配置或 SPS NAL 解析。
+
+### Handler 初始化注意事项
+
+`cmd/server/main.go` 中创建 `router.Handlers` 时，所有路由使用的 Handler 都必须初始化。遗漏任何字段会导致 nil pointer panic (500)。未使用的 Handler 可传 `nil`，但对应路由会 panic。
+
+设备被占用时应返回 409 Conflict (`appErrors.ErrDeviceBusy`)，不是 500。
+
+## 端到端部署验证 (2026-04-01)
+
+### 已修复的问题
+
+1. **StreamSessionHandler 未初始化** — `main.go` 漏了 `StreamSession: streamSessionHandler`，导致 `/api/v1/devices/:id/stream-session` 返回 500 nil panic
+2. **设备锁返回 500** — `GenerateSessionTokens` 用 `fmt.Errorf("device is occupied")` 返回错误，应使用 `appErrors.ErrDeviceBusy` (409 Conflict)
+3. **备份接口 404** — `/api/v1/devices/:id/backups` 路由只在 admin 组下，普通用户访问设备详情页会触发。已添加到用户设备路由组
+4. **前端 logo.svg 404** — `index.html` 引用 `/logo.svg` 但文件在 `src/assets/` 下，Vite 不处理 HTML 中的路径。已复制到 `public/`
+5. **备份功能对普通用户可见** — 设备详情页 `onMounted` 无条件调用 `fetchBackups()`，备份按钮和信息卡片对普通用户应隐藏（`v-if="isAdmin"`）
+6. **scrcpy 协议解析错误** — `_receive_frames()` 三个错误导致黑屏：
+   - 设备元数据读 72 字节（实际 64 字节）
+   - 帧头读 12 字节（实际 flags:1 + pts:8 + size:4 = 13 字节）
+   - 关键帧检测用 `frame_data[4] & 0x20`（应用帧头 flags bit 0）
+
 ## Environment Configuration
 
 Copy `.env.example` to `.env` and configure:
@@ -536,12 +584,14 @@ Copy `.env.example` to `.env` and configure:
 
 ## Default Users (for testing)
 
-| Username | Password | Role |
-|----------|----------|------|
-| admin | Admin@123 | super_admin |
-| operator | Operator@123 | admin |
-| user | User@123 | user |
-| trial | Trial@123 | trial |
+登录使用 email 字段。
+
+| Email | Password | Username | Role |
+|-------|----------|----------|------|
+| admin@cloudphone.local | Admin@123 | admin | super_admin |
+| operator@cloudphone.local | Operator@123 | operator | admin |
+| reseller@cloudphone.local | Reseller@123 | reseller | reseller |
+| enterprise@cloudphone.local | Enterprise@123 | enterprise | enterprise |
 
 ## iOS Virtualization (Experimental)
 

@@ -222,6 +222,7 @@ func main() {
 	recycleHandler := handler.NewRecycleHandler(recycleService)
 	proxyHandler := handler.NewProxyHandler(deviceService)
 	billingHandler := handler.NewBillingHandler(billingService)
+	streamSessionHandler := handler.NewStreamSessionHandler(deviceService, streamClient)
 
 	// 初始化 WebSocket Hub 和 Handler (本地模式，兼容单机部署)
 	wsHub := websocket.NewHub(log, deviceRepo)
@@ -242,14 +243,15 @@ func main() {
 
 	// 注册路由
 	router.Setup(engine, &router.Handlers{
-		Auth:    authHandler,
-		User:    userHandler,
-		Agent:   agentHandler,
-		Device:  deviceHandler,
-		Backup:  backupHandler,
-		Billing: billingHandler,
-		Recycle: recycleHandler,
-		Proxy:   proxyHandler,
+		Auth:          authHandler,
+		User:          userHandler,
+		Agent:         agentHandler,
+		Device:        deviceHandler,
+		StreamSession: streamSessionHandler,
+		Backup:        backupHandler,
+		Billing:       billingHandler,
+		Recycle:       recycleHandler,
+		Proxy:         proxyHandler,
 	}, jwtService, wsHandler)
 
 	// ==================== Stream Server 分配 API ====================

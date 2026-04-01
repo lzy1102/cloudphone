@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	appErrors "github.com/cloudphone/api-gateway/pkg/errors"
 	"github.com/cloudphone/api-gateway/pkg/jwt"
 	"github.com/cloudphone/api-gateway/pkg/loadbalancer"
 	redispkg "github.com/cloudphone/api-gateway/pkg/redis"
@@ -124,7 +125,7 @@ func (c *StreamClient) GenerateSessionTokens(
 				c.logger.Warn("Device is locked by another session",
 					zap.String("device_id", deviceID),
 				)
-				return nil, fmt.Errorf("device is occupied")
+				return nil, appErrors.ErrDeviceBusy
 			}
 			c.logger.Error("Failed to acquire device lock",
 				zap.String("device_id", deviceID),
@@ -148,7 +149,7 @@ func (c *StreamClient) GenerateSessionTokens(
 		if err != nil {
 			c.logger.Warn("Failed to check device occupation (fallback mode)", zap.Error(err))
 		} else if occupied {
-			return nil, fmt.Errorf("device is occupied")
+			return nil, appErrors.ErrDeviceBusy
 		}
 	}
 
