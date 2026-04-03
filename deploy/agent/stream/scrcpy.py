@@ -29,6 +29,19 @@ class ScrcpyCodec(str, Enum):
     H265 = "h265"
 
 
+# scrcpy standalone server 协议常量
+# Codec ID: 4 字节 big-endian uint32, ASCII 字符串打包
+# "h264" -> 0x68323634, "h265" -> 0x68323635
+CODEC_ID_H264 = 0x68323634
+CODEC_ID_H265 = 0x68323635
+CODEC_ID_MAP = {CODEC_ID_H264: ScrcpyCodec.H264, CODEC_ID_H265: ScrcpyCodec.H265}
+
+# 帧头 pts_and_flags 中的标志位 (8 bytes big-endian int64)
+PACKET_FLAG_CONFIG = 1 << 63       # 0x8000000000000000 — 编码器配置 (SPS/PPS)
+PACKET_FLAG_KEY_FRAME = 1 << 62    # 0x4000000000000000 — 关键帧 (IDR)
+PTS_MASK = 0x3FFFFFFFFFFFFFFF       # 低 62 位 = PTS (微秒)
+
+
 @dataclass
 class VideoFrame:
     """视频帧"""
@@ -36,8 +49,9 @@ class VideoFrame:
     width: int
     height: int
     codec: ScrcpyCodec
-    pts: int  # Presentation timestamp
+    pts: int  # Presentation timestamp (微秒)
     is_keyframe: bool = False
+    is_config: bool = False  # 编码器配置帧 (SPS/PPS)
 
 
 @dataclass
@@ -90,6 +104,7 @@ class ScrcpyClient:
         self._control_socket: Optional[socket.socket] = None  # 控制命令 socket
         self._running = False
         self._frame_callback: Optional[Callable[[VideoFrame], Any]] = None
+        self._sps_pps_data: Optional[bytes] = None  # SPS/PPS (Annex B) 缓存
 
         # 控制协议
         self._control_protocol: Optional[ScrcpyControlProtocol] = None
@@ -264,7 +279,7 @@ class ScrcpyClient:
             "shell",
             "CLASSPATH=/data/local/tmp/scrcpy-server.jar",
             "app_process", "/", "com.genymobile.scrcpy.Server",
-            "2.4",  # scrcpy version
+            "3.3.4",  # scrcpy version
         ] + server_args
 
         self._process = await asyncio.create_subprocess_exec(
@@ -273,58 +288,55 @@ class ScrcpyClient:
             stderr=asyncio.subprocess.PIPE,
         )
 
-        # 等待 server 启动
-        await asyncio.sleep(0.5)
+        # 启动 stderr drain 任务，防止 pipe buffer 满导致 server 阻塞
+        asyncio.create_task(self._drain_process_output())
 
-        # 连接到视频 socket
-        await self._connect_socket(local_port)
+        # 等待 server 启动 (redroid 启动较慢，增加等待时间)
+        await asyncio.sleep(2.0)
 
-        # 如果启用控制通道，连接控制 socket
-        # scrcpy 在启用控制时会在同一个端口上复用连接
-        if self.config.control:
-            await self._connect_control_socket(local_port)
-            # 初始化控制协议
-            self._control_protocol = ScrcpyControlProtocol(
-                self._device_width, self._device_height
-            )
+        # 连接到视频 socket (带重试)
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                await self._connect_socket(local_port)
+                break
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    logger.warning(f"[SCRCPY_SOCKET] 连接失败 ({attempt+1}/{max_retries}), 重试...: {e}")
+                    await asyncio.sleep(2.0)
+                else:
+                    raise
 
-        # 启动帧接收任务
-        asyncio.create_task(self._receive_frames())
+        # 启动帧接收任务（内部会在读 dummy byte 后连接控制 socket）
+        asyncio.create_task(self._receive_frames(local_port))
 
     def _build_server_args(self) -> list[str]:
-        """构建 scrcpy server参数 (兼容 scrcpy 2.4+)"""
+        """构建 scrcpy server 参数 (scrcpy 3.3.4)"""
         args = [
             "log_level=info",
             f"max_size={self.config.max_size}",
-            f"video_bit_rate={self.config.bit_rate}",  # 优化后: 2Mbps
-            f"max_fps={self.config.max_fps}",  # 优化后: 60fps
+            f"video_bit_rate={self.config.bit_rate}",
+            f"max_fps={self.config.max_fps}",
             f"video_codec={self.config.codec.value}",
             "tunnel_forward=true",
             "send_device_meta=true",
             "send_frame_meta=true",
             "send_dummy_byte=true",
-            "send_codec_meta=true",
             "audio=false",
             f"control={str(self.config.control).lower()}",
             "cleanup=true",
             "power_off_on_close=false",
             "clipboard_autosync=false",
             "downsize_on_error=true",
-            # 低延迟优化参数
-            "lock_video_orientation=0",  # 锁定方向减少编码开销
-            "display_id=0",  # 使用主显示器
+            "capture_orientation=0",  # v3.x: 原 lock_video_orientation
+            "display_id=0",
         ]
-
-        # scrcpy 2.4+ 不直接支持关键帧间隔参数配置
-        # 关键帧间隔由编码器自动控制 (通常为 15-30 帧)
-        # 如需自定义，可考虑修改 scrcpy server 源码或使用不同版本
-        logger.debug(f"[SCRCPY] 关键帧间隔: 自动 (约 {self.config.i_frame_interval} 帧)")
 
         if self.config.crop:
             args.append(f"crop={self.config.crop}")
 
         if self.config.lock_video_orientation is not None:
-            args.append(f"lock_video_orientation={self.config.lock_video_orientation}")
+            args.append(f"capture_orientation={self.config.lock_video_orientation}")
 
         return args
 
@@ -364,84 +376,159 @@ class ScrcpyClient:
 
         logger.debug(f"Connected to scrcpy control socket on port {local_port}")
 
-    async def _receive_frames(self) -> None:
-        """接收视频帧 (scrcpy 2.4 协议)"""
+    async def _receive_frames(self, local_port: int = None) -> None:
+        """
+        接收视频帧 (scrcpy 3.3.4 standalone server 协议)
+
+        视频 socket 字节布局:
+          [Dummy byte: 1 byte, 0x00]
+          [Device name: 64 bytes, null-padded UTF-8]
+          [Codec ID: 4 bytes, big-endian uint32]  (h264=0x68323634, h265=0x68323635)
+          [Width: 4 bytes, big-endian uint32]
+          [Height: 4 bytes, big-endian uint32]
+          [帧循环...]
+            [pts_and_flags: 8 bytes, big-endian int64]
+              bit 63 = config packet (SPS/PPS)
+              bit 62 = key frame (IDR)
+              bits 0-61 = PTS in microseconds
+            [packet_size: 4 bytes, big-endian int32]
+            [frame_data: packet_size bytes]
+        """
         try:
-            logger.info("[SCRCPY_FRAME] 开始接收视频帧...")
+            logger.info("[SCRCPY_FRAME] 开始接收视频帧 (scrcpy 3.3.4)...")
 
-            # 1. 读取设备元数据 (64 bytes: 设备名称，null-padded)
-            device_meta = await self._recv_exact(64)
-            if not device_meta:
-                logger.error("[SCRCPY_FRAME] 无法读取设备元数据")
-                return
-
-            device_name = device_meta.rstrip(b'\x00').decode('utf-8', errors='ignore')
-            logger.info(f"[SCRCPY_FRAME] 设备: {device_name}")
-
-            # 2. 读取 dummy byte (1 byte)
+            # 1. 读取 dummy byte (1 byte, 仅在 tunnel_forward 模式下存在)
             dummy = await self._recv_exact(1)
             if not dummy:
                 logger.error("[SCRCPY_FRAME] 无法读取 dummy byte")
                 return
+            if dummy[0] != 0x00:
+                logger.warning(f"[SCRCPY_FRAME] dummy byte 非零: 0x{dummy[0]:02x}")
 
-            # 3. 读取 codec meta (4 bytes, big-endian int32)
-            # H264 = 27 (0x1B), H265 = 173 (0xAD)
-            codec_meta = await self._recv_exact(4)
+            # 在读 dummy byte 后、device name 前连接控制 socket
+            # 这是 scrcpy 协议要求的连接顺序
+            if self.config.control and local_port:
+                try:
+                    await self._connect_control_socket(local_port)
+                    self._control_protocol = ScrcpyControlProtocol(
+                        self._device_width, self._device_height
+                    )
+                    logger.info("[SCRCPY_FRAME] ✓ 控制通道已连接")
+                except Exception as e:
+                    logger.error(f"[SCRCPY_FRAME] 控制通道连接失败: {e}")
+
+            # 2. 读取设备名称 (64 bytes, null-padded UTF-8)
+            device_meta = await self._recv_exact(64)
+            if not device_meta:
+                logger.error("[SCRCPY_FRAME] 无法读取设备名称")
+                return
+            device_name = device_meta.rstrip(b'\x00').decode('utf-8', errors='ignore')
+            logger.info(f"[SCRCPY_FRAME] 设备: {device_name}")
+
+            # 3. 读取 codec meta (12 bytes: codec_id u32 + width u32 + height u32)
+            codec_meta = await self._recv_exact(12)
             if not codec_meta:
                 logger.error("[SCRCPY_FRAME] 无法读取 codec meta")
                 return
 
-            codec_id = struct.unpack(">I", codec_meta)[0]
-            if codec_id == 173:
-                self.config.codec = ScrcpyCodec.H265
+            codec_id_raw = struct.unpack(">I", codec_meta[0:4])[0]
+            meta_width = struct.unpack(">I", codec_meta[4:8])[0]
+            meta_height = struct.unpack(">I", codec_meta[8:12])[0]
+
+            # 解析 codec ID (ASCII 打包的 uint32)
+            if codec_id_raw in CODEC_ID_MAP:
+                self.config = ScrcpyConfig(
+                    max_size=self.config.max_size,
+                    bit_rate=self.config.bit_rate,
+                    max_fps=self.config.max_fps,
+                    codec=CODEC_ID_MAP[codec_id_raw],
+                    crop=self.config.crop,
+                    lock_video_orientation=self.config.lock_video_orientation,
+                    control=self.config.control,
+                    profile=self.config.profile,
+                    level=self.config.level,
+                    i_frame_interval=self.config.i_frame_interval,
+                )
             else:
-                self.config.codec = ScrcpyCodec.H264
-            logger.info(f"[SCRCPY_FRAME] Codec: {self.config.codec.value} (id={codec_id})")
+                # 回退到配置值
+                logger.warning(f"[SCRCPY_FRAME] 未知 codec ID: 0x{codec_id_raw:08x}, 使用配置值: {self.config.codec.value}")
+
+            # 更新设备尺寸
+            if meta_width > 0 and meta_height > 0:
+                self._device_width = meta_width
+                self._device_height = meta_height
+
+            logger.info(
+                f"[SCRCPY_FRAME] Codec: {self.config.codec.value} (id=0x{codec_id_raw:08x}), "
+                f"分辨率: {meta_width}x{meta_height}"
+            )
+
+            # 更新控制协议的屏幕尺寸
+            if self._control_protocol:
+                self._control_protocol.update_screen_size(self._device_width, self._device_height)
 
             logger.info("[SCRCPY_FRAME] ✓ 开始接收视频帧循环...")
 
             frame_count = 0
             while self._running:
-                # 4. 读取帧头
-                # scrcpy 2.4 with send_frame_meta=true:
-                #   flags (1 byte): bit0=keyframe, bit1=codec_config(SPS/PPS), bit2=PTS_present
-                #   pts (8 bytes, optional, only if bit2 set)
-                #   size (4 bytes, big-endian int32)
-                flags_byte = await self._recv_exact(1)
-                if not flags_byte:
-                    logger.warning("[SCRCPY_FRAME] 无法读取帧 flags，退出循环")
+                # 4. 读取帧头 (固定 12 字节)
+                #    pts_and_flags: 8 bytes big-endian int64
+                #    packet_size: 4 bytes big-endian int32
+                header = await self._recv_exact(12)
+                if not header:
+                    logger.warning("[SCRCPY_FRAME] 无法读取帧头，退出循环")
                     break
 
-                flags = flags_byte[0]
-                is_keyframe = bool(flags & 0x01)
-                is_codec_config = bool(flags & 0x02)
-                has_pts = bool(flags & 0x04)
+                pts_and_flags = struct.unpack(">q", header[0:8])[0]
+                packet_size = struct.unpack(">i", header[8:12])[0]
 
-                pts = 0
-                if has_pts:
-                    pts_data = await self._recv_exact(8)
-                    if not pts_data:
-                        break
-                    pts = struct.unpack(">Q", pts_data)[0]
-
-                size_data = await self._recv_exact(4)
-                if not size_data:
-                    break
-                size = struct.unpack(">I", size_data)[0]
+                # 解析标志位
+                is_config = bool(pts_and_flags & PACKET_FLAG_CONFIG)
+                is_keyframe = bool(pts_and_flags & PACKET_FLAG_KEY_FRAME)
+                pts = pts_and_flags & PTS_MASK
 
                 frame_count += 1
 
-                if frame_count <= 5 or frame_count % 100 == 0:
+                if frame_count <= 5 or frame_count % 500 == 0:
+                    frame_desc = "config" if is_config else ("keyframe" if is_keyframe else "P帧")
                     logger.info(
                         f"[SCRCPY_FRAME] 帧 #{frame_count}: "
-                        f"pts={pts}, size={size}, keyframe={is_keyframe}, config={is_codec_config}"
+                        f"pts={pts}, size={packet_size}, type={frame_desc}"
                     )
 
                 # 5. 读取帧数据
-                frame_data = await self._recv_exact(size)
+                if packet_size <= 0:
+                    continue
+
+                frame_data = await self._recv_exact(packet_size)
                 if not frame_data:
                     logger.warning("[SCRCPY_FRAME] 无法读取帧数据，退出循环")
                     break
+
+                # config 帧 (SPS/PPS) 是 AVCC 格式，需要转换为 Annex B
+                # scrcpy 3.3.4 的 config packet 包含 csd-0 + csd-1 (AVCC)
+                if is_config:
+                    logger.info(f"[SCRCPY_FRAME] config 帧 hex: {frame_data.hex()}")
+                    annex_b = self._avcc_to_annex_b(frame_data)
+                    if annex_b:
+                        self._sps_pps_data = annex_b
+                        logger.info(f"[SCRCPY_FRAME] 缓存 SPS/PPS (AVCC→Annex B), 原始={len(frame_data)} bytes, 转换后={len(annex_b)} bytes")
+                        logger.info(f"[SCRCPY_FRAME] Annex B hex: {annex_b.hex()}")
+                    else:
+                        # 如果已经是 Annex B 格式，直接使用
+                        if frame_data[:4] == b'\x00\x00\x00\x01':
+                            self._sps_pps_data = frame_data
+                            logger.info(f"[SCRCPY_FRAME] 缓存 SPS/PPS (已是 Annex B), {len(frame_data)} bytes")
+                        else:
+                            logger.warning(f"[SCRCPY_FRAME] SPS/PPS 格式未知, 首字节=0x{frame_data[0]:02x}, hex={frame_data[:16].hex()}")
+                    continue  # 不单独发送 config 帧
+
+                # 第一个 keyframe 前拼接 SPS/PPS (Annex B)
+                if is_keyframe and self._sps_pps_data:
+                    frame_data = self._sps_pps_data + frame_data
+                    self._sps_pps_data = None
+                    logger.info(f"[SCRCPY_FRAME] keyframe 拼接 SPS/PPS, 总大小={len(frame_data)} bytes")
+                    logger.info(f"[SCRCPY_FRAME] keyframe 前 64 bytes hex: {frame_data[:64].hex()}")
 
                 # 创建视频帧
                 frame = VideoFrame(
@@ -451,6 +538,7 @@ class ScrcpyClient:
                     codec=self.config.codec,
                     pts=pts,
                     is_keyframe=is_keyframe,
+                    is_config=False,
                 )
 
                 # 调用回调
@@ -469,8 +557,8 @@ class ScrcpyClient:
         finally:
             self._running = False
 
-    async def _recv_exact(self, size: int) -> Optional[bytes]:
-        """精确接收指定大小的数据"""
+    async def _recv_exact(self, size: int, timeout: float = 15.0) -> Optional[bytes]:
+        """精确接收指定大小的数据 (带超时)"""
         if not self._video_socket:
             return None
 
@@ -479,15 +567,102 @@ class ScrcpyClient:
 
         while len(data) < size:
             try:
-                chunk = await loop.sock_recv(self._video_socket, size - len(data))
+                chunk = await asyncio.wait_for(
+                    loop.sock_recv(self._video_socket, size - len(data)),
+                    timeout=timeout,
+                )
                 if not chunk:
                     return None
                 data += chunk
+            except asyncio.TimeoutError:
+                logger.error(f"[SOCKET] recv timeout ({timeout}s), got {len(data)}/{size} bytes")
+                return None
             except Exception as e:
-                logger.error(f"Socket recv error: {e}")
+                logger.error(f"[SOCKET] recv error: {e}")
                 return None
 
         return data
+
+    @staticmethod
+    def _avcc_to_annex_b(avcc_data: bytes) -> Optional[bytes]:
+        """将 AVCC 格式的 SPS/PPS 转换为 Annex B 格式
+
+        AVCC 格式 (csd-0 + csd-1):
+          [0x01][profile][compat][level][0xFF][num_sps(低5位)]
+          [sps_len: 2 bytes][sps_data]
+          [num_pps][pps_len: 2 bytes][pps_data]
+
+        Annex B 格式:
+          [00 00 00 01][sps_data]
+          [00 00 00 01][pps_data]
+        """
+        try:
+            if len(avcc_data) < 8 or avcc_data[0] != 0x01:
+                logger.warning(f"[AVCC] 无效的 AVCC 数据, 长度={len(avcc_data)}, 首字节=0x{avcc_data[0]:02x}")
+                return None
+
+            num_sps = avcc_data[5] & 0x1F
+            offset = 6
+            result = b""
+
+            # 提取 SPS
+            for _ in range(num_sps):
+                if offset + 2 > len(avcc_data):
+                    break
+                sps_len = (avcc_data[offset] << 8) | avcc_data[offset + 1]
+                offset += 2
+                if offset + sps_len > len(avcc_data):
+                    break
+                result += b"\x00\x00\x00\x01" + avcc_data[offset:offset + sps_len]
+                offset += sps_len
+
+            # 提取 PPS
+            if offset < len(avcc_data):
+                num_pps = avcc_data[offset]
+                offset += 1
+                for _ in range(num_pps):
+                    if offset + 2 > len(avcc_data):
+                        break
+                    pps_len = (avcc_data[offset] << 8) | avcc_data[offset + 1]
+                    offset += 2
+                    if offset + pps_len > len(avcc_data):
+                        break
+                    result += b"\x00\x00\x00\x01" + avcc_data[offset:offset + pps_len]
+                    offset += pps_len
+
+            if result:
+                return result
+            logger.warning("[AVCC] 未能提取 SPS/PPS")
+            return None
+        except Exception as e:
+            logger.error(f"[AVCC] 转换失败: {e}")
+            return None
+
+    async def _drain_process_output(self) -> None:
+        """持续读取 scrcpy server 子进程的 stdout/stderr，防止 pipe buffer 满导致阻塞"""
+        if not self._process:
+            return
+
+        async def read_stream(stream, name):
+            try:
+                while True:
+                    line = await stream.readline()
+                    if not line:
+                        break
+                    msg = line.decode("utf-8", errors="replace").rstrip()
+                    if msg:
+                        logger.info(f"[SCRCPY_SERVER:{name}] {msg}")
+            except Exception:
+                pass
+
+        await asyncio.gather(
+            read_stream(self._process.stdout, "stdout"),
+            read_stream(self._process.stderr, "stderr"),
+            return_exceptions=True,
+        )
+        # 进程退出时记录
+        if self._process.returncode is not None:
+            logger.warning(f"[SCRCPY_SERVER] 进程退出, returncode={self._process.returncode}")
 
     async def stop(
         self,

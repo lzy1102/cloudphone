@@ -1,10 +1,12 @@
 <template>
-  <div class="device-player" ref="containerRef">
-    <!-- WebRTC 视频元素 (隐藏，用于捕获帧) -->
+  <div class="device-player" ref="containerRef" @wheel.prevent="handleZoomWheel">
+    <div class="zoom-container">
+    <!-- 视频元素 (WebRTC 或 jmuxer MSE fallback) -->
     <video
       ref="videoRef"
+      v-show="activeProtocol === 'webrtc' || useJmuxer"
       class="webrtc-video"
-      :style="{ display: activeProtocol === 'webrtc' ? 'block' : 'none' }"
+      :style="surfaceStyle"
       autoplay
       playsinline
       muted
@@ -16,12 +18,12 @@
       @contextmenu.prevent
     />
 
-    <!-- WebSocket 视频画布 -->
+    <!-- WebSocket 视频画布 (WebCodecs 模式) -->
     <canvas
-      v-show="activeProtocol === 'websocket'"
+      v-show="activeProtocol === 'websocket' && !useJmuxer"
       ref="canvasRef"
       class="video-canvas"
-      :style="canvasStyle"
+      :style="surfaceStyle"
       @mousedown="handleMouseDown"
       @mousemove="handleMouseMove"
       @mouseup="handleMouseUp"
@@ -29,6 +31,7 @@
       @wheel="handleWheel"
       @contextmenu.prevent
     />
+    </div>
 
     <!-- 触摸指示器 -->
     <div
@@ -89,6 +92,21 @@
             <el-icon><FullScreen /></el-icon>
           </el-button>
         </el-tooltip>
+        <el-tooltip content="缩小" placement="top">
+          <el-button circle size="small" @click="zoomOut">
+            <el-icon><ZoomOut /></el-icon>
+          </el-button>
+        </el-tooltip>
+        <el-tooltip content="放大" placement="top">
+          <el-button circle size="small" @click="zoomIn">
+            <el-icon><ZoomIn /></el-icon>
+          </el-button>
+        </el-tooltip>
+        <el-tooltip content="适应窗口" placement="top">
+          <el-button circle size="small" @click="zoomReset">
+            <el-icon><Rank /></el-icon>
+          </el-button>
+        </el-tooltip>
       </div>
     </div>
 
@@ -104,12 +122,26 @@
         P95: {{ decoderStats.latency.p95.toFixed(1) }}ms
       </div>
     </div>
+
+    <!-- 调试覆盖层 (诊断黑屏问题) -->
+    <div class="debug-overlay" v-if="connected && activeProtocol === 'websocket'">
+      <div :class="useJmuxer ? 'debug-ok' : (debugInfo.webCodecsAvailable ? 'debug-ok' : 'debug-err')">
+        {{ useJmuxer ? 'MSE(jmuxer)' : (debugInfo.webCodecsAvailable ? 'WebCodecs' : 'NO Decoder') }}
+      </div>
+      <div v-if="!useJmuxer" :class="debugInfo.decoderInitSuccess ? 'debug-ok' : 'debug-err'">
+        Decoder: {{ debugInfo.decoderInitSuccess ? 'OK' : 'FAIL' }}
+      </div>
+      <div>Codec: {{ debugInfo.codecString || '---' }}</div>
+      <div>SPS: {{ debugInfo.spsFound ? 'OK' : 'NO' }} | PPS: {{ debugInfo.ppsFound ? 'OK' : 'NO' }}</div>
+      <div>Frames: {{ frameCount }} | Decoded: {{ debugInfo.framesDecoded }}</div>
+      <div v-if="debugInfo.lastError" class="debug-err">ERR: {{ debugInfo.lastError }}</div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { Loading, VideoPause, ArrowLeft, HomeFilled, Menu, Camera, FullScreen } from '@element-plus/icons-vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { Loading, VideoPause, ArrowLeft, HomeFilled, Menu, Camera, FullScreen, ZoomIn, ZoomOut, Rank } from '@element-plus/icons-vue'
 import {
   UnifiedDeviceClient,
   createUnifiedDeviceClient,
@@ -122,12 +154,15 @@ import { VideoFrame } from '@/utils/websocket'
 import { useUserStore } from '@/stores/user'
 import { deviceApi, StreamSession } from '@/api/device'
 import { getLatencyTracker, type LatencyBreakdown } from '@/utils/latencyTracker'
+import JMuxer from 'jmuxer'
 
 // Props
 interface Props {
   deviceId: string
   width?: number
   height?: number
+  deviceWidth?: number
+  deviceHeight?: number
   autoConnect?: boolean
   showStats?: boolean
   protocol?: 'auto' | 'webrtc' | 'websocket'
@@ -137,6 +172,8 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   width: 720,
   height: 1280,
+  deviceWidth: 720,
+  deviceHeight: 1280,
   autoConnect: true,
   showStats: false,
   protocol: 'auto',
@@ -181,6 +218,22 @@ const bytesReceived = ref(0)
 const droppedFrames = ref(0)  // 丢帧数
 const decoderStats = ref<FrameStats | null>(null)  // 解码器统计
 
+// 缩放控制
+const zoomScale = ref(1)
+let resizeObserver: ResizeObserver | null = null
+
+// 调试信息 (诊断黑屏)
+const debugInfo = ref({
+  webCodecsAvailable: false,
+  decoderInitAttempted: false,
+  decoderInitSuccess: false,
+  codecString: '',
+  spsFound: false,
+  ppsFound: false,
+  lastError: '',
+  framesDecoded: 0,
+})
+
 // 统一客户端
 let client: UnifiedDeviceClient | null = null
 
@@ -191,12 +244,19 @@ let currentSessionId: string | null = null
 let frameDecoder: FrameDecoder | null = null
 let frameBuffer: SmartFrameBuffer | null = null
 
+// jmuxer 实例 (WebCodecs 不可用时的 MSE fallback)
+let jmuxerInstance: JMuxer | null = null
+let useJmuxer = false
+
 // 延迟跟踪器
 const latencyTracker = getLatencyTracker({ enableLogging: false, maxSamples: 300 })
 
 // 帧率计算
 let fpsCounter = 0
 let fpsTimer: ReturnType<typeof setInterval> | null = null
+
+// 设备锁续期定时器 (每 10 秒续期一次，TTL 30 秒)
+let lockRefreshTimer: ReturnType<typeof setInterval> | null = null
 
 // 解码器配置
 const decoderConfig: FrameDecoderConfig = {
@@ -206,12 +266,13 @@ const decoderConfig: FrameDecoderConfig = {
   monitorStats: true,
 }
 
-// Canvas 样式
-const canvasStyle = computed(() => ({
-  width: `${props.width}px`,
-  height: `${props.height}px`,
-  aspectRatio: `${props.width} / ${props.height}`,
-}))
+// 渲染表面样式 (calculateFitScale 已计算精确尺寸，不需要 object-fit 约束)
+const surfaceStyle = computed(() => {
+  return {
+    width: `${Math.round(props.deviceWidth * zoomScale.value)}px`,
+    height: `${Math.round(props.deviceHeight * zoomScale.value)}px`,
+  };
+})
 
 // 协议标签
 const protocolLabel = computed(() => {
@@ -238,6 +299,15 @@ onMounted(() => {
     canvasRef.value.height = props.height
   }
 
+  // 自动适应容器大小
+  if (containerRef.value) {
+    calculateFitScale()
+    resizeObserver = new ResizeObserver(() => {
+      calculateFitScale()
+    })
+    resizeObserver.observe(containerRef.value)
+  }
+
   if (props.autoConnect) {
     connect()
   }
@@ -257,6 +327,9 @@ onMounted(() => {
       if (stats.latency) {
         latency.value = Math.round(stats.latency.p95)
       }
+
+      // 更新调试信息
+      debugInfo.value = { ...frameDecoder.debugInfo }
     }
 
     // 更新帧缓冲统计
@@ -275,12 +348,18 @@ onUnmounted(() => {
     clearInterval(fpsTimer)
   }
 
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
+
   // 停止延迟跟踪日志
   latencyTracker.stopLogging()
 })
 
 // 监听设备变化
-watch(() => props.deviceId, () => {
+watch(() => props.deviceId, (newId) => {
+  if (!newId) return // 路由离开时 id 为空，不重连
   if (connected.value) {
     disconnect()
   }
@@ -293,37 +372,50 @@ watch(() => props.deviceId, () => {
  * 连接设备
  */
 async function connect() {
+  console.log('[Player] connect() called, deviceId =', props.deviceId)
   loading.value = true
   connected.value = false
   loadingText.value = '获取会话信息...'
 
   const token = userStore.token
   if (!token) {
+    console.error('[Player] No token, user not logged in')
     emit('error', new Error('未登录'))
+    return
+  }
+
+  if (!props.deviceId) {
+    console.error('[Player] deviceId is empty')
+    emit('error', new Error('设备 ID 未定义'))
     return
   }
 
   // 先获取流会话 token
   let session: StreamSession
   try {
+    console.log('[Player] Fetching stream session for device', props.deviceId)
     const res = await deviceApi.getStreamSession(props.deviceId)
     session = res.data
-    // 保存 session_id 用于释放锁
     currentSessionId = session.session_id
+    console.log('[Player] Got session:', { sessionId: session.session_id, wsUrl: session.user_ws_url })
   } catch (error: any) {
     loading.value = false
     const msg = error?.response?.data?.message || error?.message || '获取会话失败'
+    console.error('[Player] getStreamSession failed:', msg, error?.response?.data)
     emit('error', new Error(msg))
     return
   }
 
   loadingText.value = '尝试 WebRTC 连接...'
 
+  const wsUrl = `${session.user_ws_url}?session_key=${session.user_token}`
+  console.log('[Player] Creating unified client, wsUrl =', wsUrl.split('?')[0])
+
   // 创建统一客户端，使用会话 token
   client = createUnifiedDeviceClient({
     deviceId: props.deviceId,
     token: session.user_token,
-    websocketUrl: `${session.user_ws_url}?session_key=${session.user_token}`,
+    websocketUrl: wsUrl,
     protocol: props.protocol,
     webrtcTimeout: props.webrtcTimeout,
     preferWebRTC: props.protocol === 'auto' || props.protocol === 'webrtc',
@@ -340,6 +432,7 @@ async function connect() {
   try {
     await client.connect()
   } catch (error) {
+    console.error('[Player] client.connect() failed:', error)
     loading.value = false
     emit('error', error as Error)
   }
@@ -356,10 +449,29 @@ async function disconnect() {
   connected.value = false
   activeProtocol.value = null
 
+  // 停止设备锁续期
+  if (lockRefreshTimer) {
+    clearInterval(lockRefreshTimer)
+    lockRefreshTimer = null
+  }
+
   // 销毁帧解码器
   if (frameDecoder) {
     frameDecoder.destroy()
     frameDecoder = null
+  }
+
+  // 销毁 jmuxer
+  if (jmuxerInstance) {
+    jmuxerInstance.destroy()
+    jmuxerInstance = null
+  }
+  useJmuxer = false
+  if (videoRef.value) {
+    videoRef.value.pause()
+    videoRef.value.srcObject = null
+    videoRef.value.removeAttribute('src')
+    videoRef.value.load()
   }
 
   // 清理帧缓冲
@@ -369,7 +481,7 @@ async function disconnect() {
   }
 
   // 释放设备锁
-  if (currentSessionId) {
+  if (currentSessionId && props.deviceId) {
     try {
       await deviceApi.releaseSession(props.deviceId, currentSessionId)
       console.log('[DeviceStreamPlayer] Session released:', currentSessionId)
@@ -398,6 +510,7 @@ function reconnect() {
  * 处理连接成功
  */
 function handleConnect(protocol: 'webrtc' | 'websocket') {
+  console.log('[Player] handleConnect:', protocol)
   loading.value = false
   connected.value = true
   activeProtocol.value = protocol
@@ -405,27 +518,65 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
   emit('protocolChange', protocol)
 
   // WebSocket 模式需要初始化帧解码器和智能缓冲
-  if (protocol === 'websocket' && canvasRef.value) {
-    // 创建优化后的帧解码器
-    frameDecoder = new FrameDecoder(canvasRef.value, decoderConfig)
+  if (protocol === 'websocket') {
+    const webCodecsAvailable = 'VideoDecoder' in window
+    console.log('[Player] WebSocket mode, WebCodecs available:', webCodecsAvailable,
+      'canvasRef:', !!canvasRef.value, 'videoRef:', !!videoRef.value)
 
-    // 创建智能帧缓冲
-    frameBuffer = new SmartFrameBuffer(
-      decoderConfig.targetLatency,
-      decoderConfig.maxLatency,
-      3 // 最大缓冲 3 帧
-    )
+    if (webCodecsAvailable && canvasRef.value) {
+      // WebCodecs 可用 → 使用 FrameDecoder + Canvas
+      frameDecoder = new FrameDecoder(canvasRef.value, decoderConfig)
 
-    console.log('[DevicePlayer] Optimized frame decoder initialized')
+      frameBuffer = new SmartFrameBuffer(
+        decoderConfig.targetLatency,
+        decoderConfig.maxLatency,
+        3
+      )
+
+      console.log('[Player] WebCodecs decoder initialized')
+    } else if (videoRef.value) {
+      // WebCodecs 不可用 → 使用 jmuxer + MSE (不需要 HTTPS)
+      useJmuxer = true
+      console.log('[Player] Using jmuxer MSE fallback')
+
+      videoRef.value.srcObject = null
+      videoRef.value.removeAttribute('src')
+      videoRef.value.load()
+
+      jmuxerInstance = new JMuxer({
+        node: videoRef.value,
+        mode: 'video',
+        flushingTime: 0,
+        clearBuffer: true,
+        fps: 30,
+        debug: true,
+        onError: (e: any) => {
+          console.error('[Player] jmuxer error:', e)
+        },
+      })
+      console.log('[Player] jmuxer initialized')
+    } else {
+      console.error('[Player] No videoRef or canvasRef available!')
+    }
+
+    // 启动设备锁续期
+    if (currentSessionId) {
+      lockRefreshTimer = setInterval(() => {
+        if (currentSessionId && props.deviceId) {
+          deviceApi.refreshSession(props.deviceId, currentSessionId).catch(() => {})
+        }
+      }, 10000)
+    }
   }
 
-  console.log(`[DevicePlayer] Connected via ${protocol.toUpperCase()}`)
+  console.log(`[Player] Connected via ${protocol.toUpperCase()}`)
 }
 
 /**
  * 处理断开连接
  */
 function handleDisconnect() {
+  console.log('[Player] handleDisconnect')
   connected.value = false
   activeProtocol.value = null
   emit('disconnect')
@@ -445,12 +596,25 @@ function handleError(error: Error) {
 function handleFrame(frame: VideoFrame) {
   if (activeProtocol.value !== 'websocket') return
 
-  // 使用延迟跟踪器标记接收时间
-  // 注意：这里使用 frameId 如果需要精确跟踪，可以添加到 VideoFrame 结构
-
-  if (frameDecoder) {
-    // 解码器内部会处理丢帧策略
+  if (useJmuxer && jmuxerInstance) {
+    // jmuxer MSE fallback — 直接喂 Annex B 数据（参考 manatee 项目用法，不传 duration）
+    const data = new Uint8Array(frame.data)
+    if (frameCount.value <= 3 || frameCount.value % 200 === 0) {
+      const hex = Array.from(data.slice(0, 24)).map(b => b.toString(16).padStart(2, '0')).join(' ')
+      console.log(`[Player] jmuxer feed #${frameCount.value}: type=${frame.frame_type} size=${data.length} hex=${hex}`)
+    }
+    try {
+      jmuxerInstance.feed({ video: data })
+    } catch (e) {
+      console.error('[Player] jmuxer.feed() error:', e)
+    }
+  } else if (frameDecoder) {
+    // WebCodecs 解码器
     frameDecoder.decode(frame)
+  } else {
+    if (frameCount.value === 0) {
+      console.warn('[Player] Frame received but no decoder (useJmuxer=', useJmuxer, ', jmuxer=', !!jmuxerInstance, ', frameDecoder=', !!frameDecoder, ')')
+    }
   }
 
   // 统计
@@ -494,7 +658,7 @@ function handleStats(stats: UnifiedStats) {
  */
 function handleFallback(reason: string) {
   loadingText.value = `WebRTC 失败，切换 WebSocket...`
-  console.log('[DevicePlayer] Falling back to WebSocket:', reason)
+  console.log('[Player] WebRTC fallback, reason:', reason)
   emit('fallback', reason)
 }
 
@@ -513,16 +677,18 @@ function handleStateChange(state: ConnectionState) {
  * 坐标转换：屏幕坐标 -> 设备坐标
  */
 function screenToDevice(screenX: number, screenY: number): { x: number; y: number } {
-  const targetEl = activeProtocol.value === 'webrtc' ? videoRef.value : canvasRef.value
+  const targetEl = (activeProtocol.value === 'webrtc' || useJmuxer) ? videoRef.value : canvasRef.value
   if (!targetEl) return { x: 0, y: 0 }
 
   const rect = targetEl.getBoundingClientRect()
-  const scaleX = props.width / rect.width
-  const scaleY = props.height / rect.height
+  if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 }
+
+  const x = Math.max(0, Math.min(rect.width, screenX - rect.left))
+  const y = Math.max(0, Math.min(rect.height, screenY - rect.top))
 
   return {
-    x: Math.round((screenX - rect.left) * scaleX),
-    y: Math.round((screenY - rect.top) * scaleY),
+    x: Math.round((x / rect.width) * props.deviceWidth),
+    y: Math.round((y / rect.height) * props.deviceHeight),
   }
 }
 
@@ -532,15 +698,19 @@ function screenToDevice(screenX: number, screenY: number): { x: number; y: numbe
 function showTouchIndicator(x: number, y: number) {
   if (!containerRef.value) return
 
-  const rect = containerRef.value.getBoundingClientRect()
-  const scaleX = rect.width / props.width
-  const scaleY = rect.height / props.height
+  const targetEl = (activeProtocol.value === 'webrtc' || useJmuxer) ? videoRef.value : canvasRef.value
+  if (!targetEl) return
+
+  const containerRect = containerRef.value.getBoundingClientRect()
+  const targetRect = targetEl.getBoundingClientRect()
+  const relX = Math.max(0, Math.min(1, x / props.deviceWidth))
+  const relY = Math.max(0, Math.min(1, y / props.deviceHeight))
 
   touchIndicator.value = {
     show: true,
     style: {
-      left: `${x * scaleX}px`,
-      top: `${y * scaleY}px`,
+      left: `${targetRect.left - containerRect.left + relX * targetRect.width}px`,
+      top: `${targetRect.top - containerRect.top + relY * targetRect.height}px`,
     },
   }
 }
@@ -643,46 +813,44 @@ function handleWheel(e: WheelEvent) {
   } as any)
 }
 
-// 按键事件
+function sendKeyEvent(event: { keycode: number; action: 'down' | 'up' | 'press' }) {
+  if (!client || !connected.value) return
+  client.sendKeyEvent(event)
+}
+
 function sendBackKey() {
-  client?.sendKeyEvent({ keycode: 4, action: 'press' })
+  sendKeyEvent({ keycode: 4, action: 'press' })
 }
 
 function sendHomeKey() {
-  client?.sendKeyEvent({ keycode: 3, action: 'press' })
+  sendKeyEvent({ keycode: 3, action: 'press' })
 }
 
 function sendMenuKey() {
-  client?.sendKeyEvent({ keycode: 82, action: 'press' })
+  sendKeyEvent({ keycode: 187, action: 'press' })
 }
 
-// 截图
 function takeScreenshot() {
-  const targetEl = activeProtocol.value === 'webrtc' ? videoRef.value : canvasRef.value
+  const targetEl = (activeProtocol.value === 'webrtc' || useJmuxer) ? videoRef.value : canvasRef.value
   if (!targetEl) return
 
   let dataUrl: string
 
-  if (activeProtocol.value === 'webrtc') {
-    // WebRTC 模式：从视频帧截图
+  if (targetEl instanceof HTMLVideoElement) {
     const tempCanvas = document.createElement('canvas')
     tempCanvas.width = props.width
     tempCanvas.height = props.height
     const ctx = tempCanvas.getContext('2d')
-    if (ctx) {
-      ctx.drawImage(targetEl, 0, 0, props.width, props.height)
-      dataUrl = tempCanvas.toDataURL('image/png')
-    } else {
-      return
-    }
+    if (!ctx) return
+
+    ctx.drawImage(targetEl, 0, 0, props.width, props.height)
+    dataUrl = tempCanvas.toDataURL('image/png')
   } else {
-    // WebSocket 模式：从 canvas 截图
-    dataUrl = (targetEl as HTMLCanvasElement).toDataURL('image/png')
+    dataUrl = targetEl.toDataURL('image/png')
   }
 
   emit('screenshot', dataUrl)
 
-  // 下载截图
   const link = document.createElement('a')
   link.download = `screenshot_${props.deviceId}_${Date.now()}.png`
   link.href = dataUrl
@@ -700,13 +868,69 @@ function toggleFullscreen() {
   }
 }
 
+// 自动适应容器大小
+function calculateFitScale() {
+  if (!containerRef.value) return
+  nextTick(() => {
+    if (!containerRef.value) return
+    const rect = containerRef.value.getBoundingClientRect()
+    if (rect.width <= 0) return
+
+    // 可用最大高度 (视口减去 UI 元素占用)
+    const maxHeight = window.innerHeight - 200
+
+    // 设备宽高比 (宽/高)
+    const deviceAspectRatio = props.deviceWidth / props.deviceHeight
+
+    // 按宽度缩放：视频宽度 = 容器宽度
+    const scaleByWidth = rect.width / props.deviceWidth
+    // 缩放后的高度
+    const scaledHeight = props.deviceHeight * scaleByWidth
+
+    // 如果缩放后高度超出可用高度，按高度缩放
+    if (scaledHeight > maxHeight) {
+      zoomScale.value = Math.round((maxHeight / props.deviceHeight) * 100) / 100
+    } else {
+      zoomScale.value = Math.round(scaleByWidth * 100) / 100
+    }
+
+    console.log(`[DeviceStreamPlayer] calculateFitScale: container=${rect.width}px, maxHeight=${maxHeight}px, device=${props.deviceWidth}x${props.deviceHeight}, zoomScale=${zoomScale.value}`)
+  })
+}
+
+// 缩放
+function zoomIn() {
+  zoomScale.value = Math.min(zoomScale.value + 0.25, 3)
+}
+
+function zoomOut() {
+  zoomScale.value = Math.max(zoomScale.value - 0.25, 0.1)
+}
+
+function zoomReset() {
+  calculateFitScale()
+}
+
+function handleZoomWheel(e: WheelEvent) {
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault()
+    if (e.deltaY < 0) {
+      zoomIn()
+    } else {
+      zoomOut()
+    }
+  }
+}
+
 // 暴露方法
 defineExpose({
   connect,
   disconnect,
   reconnect,
   sendTouchEvent,
+  sendKeyEvent,
   takeScreenshot,
+  toggleFullscreen,
   getActiveProtocol: () => activeProtocol.value,
   getConnectionState: () => connectionState.value,
 })
@@ -719,20 +943,26 @@ defineExpose({
   border-radius: 8px;
   overflow: hidden;
   user-select: none;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  justify-content: center;
+}
+
+.zoom-container {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
 }
 
 .webrtc-video {
   display: block;
-  width: 100%;
-  height: auto;
   cursor: pointer;
-  object-fit: contain;
 }
 
 .video-canvas {
   display: block;
-  width: 100%;
-  height: auto;
   cursor: pointer;
 }
 
@@ -817,5 +1047,28 @@ defineExpose({
 .stat-detail {
   color: #4caf50;
   font-size: 11px;
+}
+
+.debug-overlay {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.75);
+  border-radius: 4px;
+  font-size: 11px;
+  color: #ccc;
+  font-family: monospace;
+  line-height: 1.5;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.debug-ok {
+  color: #4caf50;
+}
+
+.debug-err {
+  color: #f44336;
 }
 </style>

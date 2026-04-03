@@ -202,16 +202,16 @@ func (h *Handler) userReadPump(session *Session, userConn *UserConnection) {
 		userConn.LastActive = time.Now()
 		h.hub.RecordBytesReceived(len(data))
 
-		// 解析消息
-		var msg Message
-		if err := json.Unmarshal(data, &msg); err != nil {
+		// 解析消息 (使用 map 保留所有字段，避免 Message 结构体丢失 action/x/y 等控制数据)
+		var rawMsg map[string]interface{}
+		if err := json.Unmarshal(data, &rawMsg); err != nil {
 			h.log.Warn("Invalid user message format", zap.Error(err))
 			continue
 		}
 
 		// 添加设备 ID
-		msg.DeviceID = session.DeviceID
-		data, _ = json.Marshal(msg)
+		rawMsg["device_id"] = session.DeviceID
+		data, _ = json.Marshal(rawMsg)
 
 		// 转发到 Agent
 		if !h.hub.RouteToAgent(session.ID, data) {

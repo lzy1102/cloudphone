@@ -56,6 +56,8 @@
             :device-id="deviceId"
             :width="480"
             :height="854"
+            :device-width="device?.config?.width || 720"
+            :device-height="device?.config?.height || 1280"
             :show-stats="true"
             @connect="handleStreamConnect"
             @disconnect="handleStreamDisconnect"
@@ -446,6 +448,10 @@ onMounted(() => {
 
 .stream-card {
   margin-bottom: 20px;
+}
+
+.stream-card :deep(.el-card__body) {
+  padding: 0;
 }
 
 .stream-actions {

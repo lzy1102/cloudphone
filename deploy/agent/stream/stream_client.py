@@ -51,6 +51,7 @@ class StreamConnection:
     # 重连参数
     _retry_count: int = 0  # 当前重试次数
     _monitor_task: Optional[asyncio.Task] = None  # 连接监控任务
+    _receive_task: Optional[asyncio.Task] = None  # 控制消息接收任务
 
 
 class StreamServerClient:
@@ -165,6 +166,10 @@ class StreamServerClient:
                 # 将监控任务保存到连接对象
                 conn._monitor_task = monitor_task
 
+                # 启动控制消息接收任务 (从 Stream Server 接收用户控制命令)
+                receive_task = asyncio.create_task(self._receive_control_messages(conn))
+                conn._receive_task = receive_task
+
                 logger.info(f"[WS_CONNECT] ====== Stream Server 连接完成 ======")
                 return True
 
@@ -238,8 +243,8 @@ class StreamServerClient:
                 # 背压控制：检查待发送帧数
                 async with conn._pending_lock:
                     if conn._pending_frame_count >= conn.max_pending_frames:
-                        # 队列已满，丢弃非关键帧
-                        if not frame.is_keyframe:
+                        # 队列已满，丢弃非关键帧 (config帧和keyframe不丢弃)
+                        if not frame.is_keyframe and not frame.is_config:
                             backpressure_drops += 1
                             conn._dropped_frames += 1
                             if backpressure_drops <= 5 or backpressure_drops % 50 == 0:
@@ -472,6 +477,14 @@ class StreamServerClient:
             except asyncio.CancelledError:
                 pass
 
+        # 取消控制消息接收任务
+        if conn._receive_task and not conn._receive_task.done():
+            conn._receive_task.cancel()
+            try:
+                await conn._receive_task
+            except asyncio.CancelledError:
+                pass
+
         # Stop scrcpy capture
         if conn._scrcpy_started:
             from container import get_android_manager
@@ -491,6 +504,57 @@ class StreamServerClient:
             f"frames_sent={conn.frames_sent}, bytes_sent={conn.bytes_sent}, "
             f"dropped_frames={conn._dropped_frames}"
         )
+
+    async def _receive_control_messages(self, conn: StreamConnection) -> None:
+        """
+        接收 Stream Server 转发的用户控制消息，转发到 scrcpy 控制通道。
+
+        控制路径: 用户 → 前端 WS → Stream Server → Agent WS → scrcpy
+        """
+        device_id = conn.device_id
+        logger.info(f"[CONTROL] 启动控制消息接收器, device_id: {device_id}")
+
+        try:
+            async for msg in conn.websocket:
+                if not conn.connected:
+                    break
+
+                if msg.type == aiohttp.WSMsgType.TEXT:
+                    try:
+                        data = json.loads(msg.data)
+                        msg_type = data.get("type")
+
+                        if msg_type == "touch":
+                            await self.send_input(device_id, "touch", data)
+                        elif msg_type == "key":
+                            await self.send_input(device_id, "key", data)
+                        elif msg_type == "text":
+                            await self.send_input(device_id, "text", data)
+                        elif msg_type == "scroll":
+                            await self.send_input(device_id, "scroll", data)
+                        elif msg_type == "ping":
+                            await conn.websocket.send_json({"type": "pong"})
+                        elif msg_type == "connect":
+                            logger.debug(f"[CONTROL] Connect acknowledged for {device_id}")
+                        elif msg_type == "user_disconnected":
+                            logger.info(f"[CONTROL] User disconnected from {device_id}")
+                        # 忽略其他消息类型 (video_frame 是二进制，不在这里处理)
+
+                    except json.JSONDecodeError:
+                        logger.warning(f"[CONTROL] 无效 JSON, device_id: {device_id}")
+                    except Exception as e:
+                        logger.error(f"[CONTROL] 处理控制消息失败, device_id: {device_id}, error: {e}")
+
+                elif msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSED):
+                    logger.info(f"[CONTROL] WebSocket 已关闭, device_id: {device_id}")
+                    break
+
+        except asyncio.CancelledError:
+            logger.debug(f"[CONTROL] 接收任务已取消, device_id: {device_id}")
+        except Exception as e:
+            logger.error(f"[CONTROL] 接收控制消息异常, device_id: {device_id}, error: {e}")
+        finally:
+            logger.info(f"[CONTROL] 控制消息接收器已停止, device_id: {device_id}")
 
     async def send_input(self, device_id: str, input_type: str, data: dict) -> bool:
         """
