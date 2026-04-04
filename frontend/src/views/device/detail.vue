@@ -215,10 +215,14 @@ import {
 import { deviceApi, type Device } from '@/api/device'
 import { backupApi, type Backup } from '@/api/backup'
 import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
+import { useOperationFeedback } from '@/composables/useOperationFeedback'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+
+// 操作反馈服务
+const { executeWithFeedback } = useOperationFeedback()
 
 const deviceId = computed(() => route.params.id as string)
 const isAdmin = computed(() => userStore.isAdmin)
@@ -271,17 +275,24 @@ async function fetchBackups() {
 async function toggleDevice() {
   if (!device.value) return
 
-  try {
-    if (device.value.status === 'running') {
-      await deviceApi.stop(device.value.id)
-      ElMessage.success('设备已停止')
-    } else {
-      await deviceApi.start(device.value.id)
-      ElMessage.success('设备已启动')
+  if (device.value.status === 'running') {
+    const result = await executeWithFeedback(`stop-device-${device.value.id}`, () => deviceApi.stop(device.value.id), {
+      title: '停止设备',
+      successMessage: '设备已停止',
+      errorMessage: '设备停止失败'
+    })
+    if (result) {
+      fetchDevice()
     }
-    fetchDevice()
-  } catch (error) {
-    ElMessage.error('操作失败')
+  } else {
+    const result = await executeWithFeedback(`start-device-${device.value.id}`, () => deviceApi.start(device.value.id), {
+      title: '启动设备',
+      successMessage: '设备已启动',
+      errorMessage: '设备启动失败'
+    })
+    if (result) {
+      fetchDevice()
+    }
   }
 }
 
@@ -289,12 +300,13 @@ async function toggleDevice() {
 async function restartDevice() {
   if (!device.value) return
 
-  try {
-    await deviceApi.restart(device.value.id)
-    ElMessage.success('设备重启中')
+  const result = await executeWithFeedback(`restart-device-${device.value.id}`, () => deviceApi.restart(device.value.id), {
+    title: '重启设备',
+    successMessage: '设备重启中',
+    errorMessage: '重启失败'
+  })
+  if (result) {
     fetchDevice()
-  } catch (error) {
-    ElMessage.error('重启失败')
   }
 }
 
@@ -323,16 +335,19 @@ function showBackupDialog() {
 async function createBackup() {
   backingUp.value = true
   try {
-    await backupApi.create({
+    const result = await executeWithFeedback('create-backup', () => backupApi.create({
       device_id: deviceId.value,
       type: backupForm.type,
       description: backupForm.description,
+    }), {
+      title: '创建备份',
+      successMessage: '备份任务已创建',
+      errorMessage: '创建备份失败'
     })
-    ElMessage.success('备份任务已创建')
-    backupDialogVisible.value = false
-    fetchBackups()
-  } catch (error) {
-    ElMessage.error('创建备份失败')
+    if (result) {
+      backupDialogVisible.value = false
+      fetchBackups()
+    }
   } finally {
     backingUp.value = false
   }

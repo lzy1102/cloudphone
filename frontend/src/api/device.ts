@@ -203,6 +203,11 @@ export const deviceApi = {
     return request.post(`/devices/${deviceId}/release-session`, { session_id: sessionId })
   },
 
+  // 刷新设备锁（续期，连接期间每 10 秒调用一次）
+  refreshSession(deviceId: string, sessionId: string): Promise<ApiResponse<null>> {
+    return request.post(`/devices/${deviceId}/refresh-session`, { session_id: sessionId })
+  },
+
   // 批量控制设备
   batchControl(data: {
     device_ids: string[]

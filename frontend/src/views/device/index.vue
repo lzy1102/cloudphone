@@ -13,17 +13,29 @@
 
       <!-- 搜索栏 -->
       <el-form :inline="true" :model="searchForm" class="search-form">
-        <el-form-item label="设备名称">
-          <el-input v-model="searchForm.name" placeholder="请输入设备名称" clearable />
+        <el-form-item label="设备名称/ID">
+          <el-autocomplete
+            v-model="searchForm.name"
+            :fetch-suggestions="querySearch"
+            placeholder="请输入设备名称或ID"
+            clearable
+            @select="handleSearchSelect"
+            @input="handleSearchInput"
+            class="search-input"
+          >
+            <template #prefix>
+              <el-icon class="el-input__icon"><Search /></el-icon>
+            </template>
+          </el-autocomplete>
         </el-form-item>
         <el-form-item label="平台">
-          <el-select v-model="searchForm.platform" placeholder="请选择平台" clearable>
+          <el-select v-model="searchForm.platform" placeholder="请选择平台" clearable @change="handleSearchChange">
             <el-option label="Android" value="android" />
             <el-option label="iOS" value="ios" />
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="searchForm.status" placeholder="请选择状态" clearable>
+          <el-select v-model="searchForm.status" placeholder="请选择状态" clearable @change="handleSearchChange">
             <el-option label="运行中" value="running" />
             <el-option label="已停止" value="stopped" />
             <el-option label="创建中" value="creating" />
@@ -31,7 +43,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="标签">
-          <el-input v-model="searchForm.tags" placeholder="标签" clearable />
+          <el-input v-model="searchForm.tags" placeholder="标签" clearable @input="handleSearchInput" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="fetchDevices">
@@ -41,6 +53,29 @@
           <el-button @click="resetSearch">重置</el-button>
         </el-form-item>
       </el-form>
+
+      <!-- 搜索历史 -->
+      <div class="search-history" v-if="searchHistory.length > 0">
+        <span class="history-label">搜索历史：</span>
+        <el-tag
+          v-for="(item, index) in searchHistory"
+          :key="index"
+          size="small"
+          @click="useSearchHistory(item)"
+          closable
+          @close="removeSearchHistory(index)"
+        >
+          {{ item }}
+        </el-tag>
+        <el-button
+          size="small"
+          text
+          @click="clearSearchHistory"
+          v-if="searchHistory.length > 0"
+        >
+          清空历史
+        </el-button>
+      </div>
 
       <!-- 批量操作 -->
       <div class="batch-actions" v-if="selectedDevices.length > 0">
@@ -228,7 +263,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
@@ -238,8 +273,12 @@ import { deviceApi } from '@/api/device'
 import { backupApi } from '@/api/backup'
 import { proxyApi, type Proxy } from '@/api/proxy'
 import type { Device } from '@/api/device'
+import { useOperationFeedback } from '@/composables/useOperationFeedback'
 
 const router = useRouter()
+
+// 操作反馈服务
+const { executeWithFeedback } = useOperationFeedback()
 
 // 搜索表单
 const searchForm = reactive({
@@ -248,6 +287,15 @@ const searchForm = reactive({
   status: '',
   tags: '',
 })
+
+// 搜索历史
+const searchHistory = ref<string[]>([])
+
+// 搜索防抖定时器
+let searchTimer: number | null = null
+
+// 搜索建议
+const searchSuggestions = ref<{ value: string, label: string }[]>([])
 
 // 分页
 const pagination = reactive({
@@ -316,6 +364,125 @@ async function fetchDevices() {
   }
 }
 
+// 初始化搜索历史
+function initSearchHistory() {
+  const savedHistory = localStorage.getItem('deviceSearchHistory')
+  if (savedHistory) {
+    try {
+      searchHistory.value = JSON.parse(savedHistory)
+    } catch (error) {
+      console.error('解析搜索历史失败', error)
+    }
+  }
+}
+
+// 保存搜索历史
+function saveSearchHistory() {
+  try {
+    localStorage.setItem('deviceSearchHistory', JSON.stringify(searchHistory.value))
+  } catch (error) {
+    console.warn('保存搜索历史失败', error)
+  }
+}
+
+// 添加搜索历史
+function addSearchHistory(keyword: string) {
+  if (!keyword.trim()) return
+  
+  // 移除重复项
+  const index = searchHistory.value.indexOf(keyword)
+  if (index > -1) {
+    searchHistory.value.splice(index, 1)
+  }
+  
+  // 添加到开头
+  searchHistory.value.unshift(keyword)
+  
+  // 限制历史记录数量
+  if (searchHistory.value.length > 10) {
+    searchHistory.value = searchHistory.value.slice(0, 10)
+  }
+  
+  saveSearchHistory()
+}
+
+// 移除搜索历史
+function removeSearchHistory(index: number) {
+  searchHistory.value.splice(index, 1)
+  saveSearchHistory()
+}
+
+// 清空搜索历史
+function clearSearchHistory() {
+  searchHistory.value = []
+  saveSearchHistory()
+}
+
+// 使用搜索历史
+function useSearchHistory(keyword: string) {
+  searchForm.name = keyword
+  fetchDevices()
+}
+
+// 搜索输入处理（带防抖）
+function handleSearchInput() {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+  }
+  
+  searchTimer = window.setTimeout(() => {
+    fetchDevices()
+  }, 300) // 300ms防抖
+}
+
+// 搜索变化处理
+function handleSearchChange() {
+  fetchDevices()
+}
+
+// 搜索选择处理
+function handleSearchSelect(item: { value: string }) {
+  addSearchHistory(item.value)
+  fetchDevices()
+}
+
+// 搜索建议查询
+function querySearch(query: string, callback: (data: { value: string, label: string }[]) => void) {
+  if (!query) {
+    callback([])
+    return
+  }
+  
+  // 从设备列表中过滤匹配的设备名称和ID
+  const filtered = devices.value.filter(device => {
+    const nameMatch = device.name.toLowerCase().includes(query.toLowerCase())
+    const idMatch = device.device_id.toLowerCase().includes(query.toLowerCase())
+    return nameMatch || idMatch
+  })
+  
+  // 构建搜索建议
+  const suggestions = filtered.map(device => ({
+    value: device.name,
+    label: `${device.name} (ID: ${device.device_id})`
+  }))
+  
+  // 添加搜索历史作为建议
+  const historySuggestions = searchHistory.value
+    .filter(item => item.toLowerCase().includes(query.toLowerCase()))
+    .map(item => ({
+      value: item,
+      label: `历史: ${item}`
+    }))
+  
+  // 合并去重
+  const allSuggestions = [...suggestions, ...historySuggestions]
+  const uniqueSuggestions = allSuggestions.filter((item, index, self) => 
+    index === self.findIndex(t => t.value === item.value)
+  )
+  
+  callback(uniqueSuggestions.slice(0, 5)) // 最多显示5个建议
+}
+
 // 重置搜索
 function resetSearch() {
   searchForm.name = ''
@@ -381,12 +548,16 @@ async function createDevice() {
     // 添加自动启动选项
     request.auto_start = createForm.auto_start
 
-    await deviceApi.create(request)
-    ElMessage.success(createForm.auto_start ? '设备创建并启动成功' : '设备创建成功')
-    createDialogVisible.value = false
-    fetchDevices()
-  } catch (error) {
-    ElMessage.error('创建设备失败')
+    const result = await executeWithFeedback('create-device', () => deviceApi.create(request), {
+      title: '创建设备',
+      successMessage: createForm.auto_start ? '设备创建并启动成功' : '设备创建成功',
+      errorMessage: '创建设备失败'
+    })
+
+    if (result) {
+      createDialogVisible.value = false
+      fetchDevices()
+    }
   } finally {
     creating.value = false
   }
@@ -415,17 +586,24 @@ function goToDetail(device: Device) {
 
 // 切换设备状态
 async function toggleDevice(device: Device) {
-  try {
-    if (device.status === 'running') {
-      await deviceApi.stop(device.id)
-      ElMessage.success('设备已停止')
-    } else {
-      await deviceApi.start(device.id)
-      ElMessage.success('设备已启动')
+  if (device.status === 'running') {
+    const result = await executeWithFeedback(`stop-device-${device.id}`, () => deviceApi.stop(device.id), {
+      title: '停止设备',
+      successMessage: '设备已停止',
+      errorMessage: '设备停止失败'
+    })
+    if (result) {
+      fetchDevices()
     }
-    fetchDevices()
-  } catch (error) {
-    ElMessage.error('操作失败')
+  } else {
+    const result = await executeWithFeedback(`start-device-${device.id}`, () => deviceApi.start(device.id), {
+      title: '启动设备',
+      successMessage: '设备已启动',
+      errorMessage: '设备启动失败'
+    })
+    if (result) {
+      fetchDevices()
+    }
   }
 }
 
@@ -437,12 +615,17 @@ async function deleteDevice(device: Device) {
       '删除设备',
       { type: 'warning' }
     )
-    await deviceApi.delete(device.id)
-    ElMessage.success('设备已移入回收站')
-    fetchDevices()
+    const result = await executeWithFeedback(`delete-device-${device.id}`, () => deviceApi.delete(device.id), {
+      title: '删除设备',
+      successMessage: '设备已移入回收站',
+      errorMessage: '删除失败'
+    })
+    if (result) {
+      fetchDevices()
+    }
   } catch (error) {
     if (error !== 'cancel') {
-      ElMessage.error('删除失败')
+      // 错误已由 executeWithFeedback 处理
     }
   }
 }
@@ -450,24 +633,26 @@ async function deleteDevice(device: Device) {
 // 批量启动
 async function batchStart() {
   const ids = selectedDevices.value.map(d => d.id)
-  try {
-    await deviceApi.batchStart(ids)
-    ElMessage.success('批量启动成功')
+  const result = await executeWithFeedback('batch-start', () => deviceApi.batchStart(ids), {
+    title: '批量启动',
+    successMessage: '批量启动成功',
+    errorMessage: '批量启动失败'
+  })
+  if (result) {
     fetchDevices()
-  } catch (error) {
-    ElMessage.error('批量启动失败')
   }
 }
 
 // 批量停止
 async function batchStop() {
   const ids = selectedDevices.value.map(d => d.id)
-  try {
-    await deviceApi.batchStop(ids)
-    ElMessage.success('批量停止成功')
+  const result = await executeWithFeedback('batch-stop', () => deviceApi.batchStop(ids), {
+    title: '批量停止',
+    successMessage: '批量停止成功',
+    errorMessage: '批量停止失败'
+  })
+  if (result) {
     fetchDevices()
-  } catch (error) {
-    ElMessage.error('批量停止失败')
   }
 }
 
@@ -480,12 +665,17 @@ async function batchDelete() {
       { type: 'warning' }
     )
     const ids = selectedDevices.value.map(d => d.id)
-    await deviceApi.batchDelete(ids)
-    ElMessage.success('批量删除成功')
-    fetchDevices()
+    const result = await executeWithFeedback('batch-delete', () => deviceApi.batchDelete(ids), {
+      title: '批量删除',
+      successMessage: '批量删除成功',
+      errorMessage: '批量删除失败'
+    })
+    if (result) {
+      fetchDevices()
+    }
   } catch (error) {
     if (error !== 'cancel') {
-      ElMessage.error('批量删除失败')
+      // 错误已由 executeWithFeedback 处理
     }
   }
 }
@@ -502,15 +692,18 @@ function showBackupDialog(device: Device) {
 async function createBackup() {
   backingUp.value = true
   try {
-    await backupApi.create({
+    const result = await executeWithFeedback('create-backup', () => backupApi.create({
       device_id: backupForm.deviceId,
       type: backupForm.type,
       description: backupForm.description,
+    }), {
+      title: '创建备份',
+      successMessage: '备份任务已创建',
+      errorMessage: '创建备份失败'
     })
-    ElMessage.success('备份任务已创建')
-    backupDialogVisible.value = false
-  } catch (error) {
-    ElMessage.error('创建备份失败')
+    if (result) {
+      backupDialogVisible.value = false
+    }
   } finally {
     backingUp.value = false
   }
@@ -556,8 +749,16 @@ function getPlatformTagType(platform?: string): '' | 'success' | 'warning' | 'in
 }
 
 onMounted(() => {
+  initSearchHistory()
   fetchDevices()
   fetchProxies()
+})
+
+onUnmounted(() => {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
 })
 </script>
 
@@ -574,6 +775,43 @@ onMounted(() => {
 
 .search-form {
   margin-bottom: 20px;
+}
+
+.search-input {
+  width: 300px;
+}
+
+.search-history {
+  margin-bottom: 15px;
+  padding: 10px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.history-label {
+  margin-right: 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.search-history .el-tag {
+  margin-right: 8px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.search-history .el-tag:hover {
+  background-color: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-7);
+}
+
+.search-history .el-button {
+  margin-left: 10px;
+  white-space: nowrap;
 }
 
 .form-tip {

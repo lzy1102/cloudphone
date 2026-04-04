@@ -97,8 +97,6 @@
             :device-id="deviceId"
             :device-name="state.name"
             :session="state.session"
-            :width="previewWidth"
-            :height="previewHeight"
             :show-stats="true"
             @connect="handleDeviceConnect"
             @disconnect="handleDeviceDisconnect"
@@ -276,18 +274,7 @@ const gridClass = computed(() => {
   return 'grid-4x4'
 })
 
-// Preview dimensions
-const previewWidth = computed(() => {
-  if (gridSize.value === 4) return 320
-  if (gridSize.value === 9) return 240
-  return 180
-})
-
-const previewHeight = computed(() => {
-  if (gridSize.value === 4) return 568
-  if (gridSize.value === 9) return 426
-  return 320
-})
+// 预览尺寸由aspect-ratio自动调整
 
 // Show device selector
 async function showDeviceSelector() {

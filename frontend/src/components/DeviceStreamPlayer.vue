@@ -77,6 +77,11 @@
         </el-tooltip>
       </div>
       <div class="control-right">
+        <!-- 延迟指示器（常驻显示） -->
+        <div class="latency-badge" :class="latencyStatusClass" v-show="connected">
+          <span class="latency-dot"></span>
+          <span>{{ latency }}ms</span>
+        </div>
         <el-tooltip :content="protocolTooltip" placement="top">
           <el-tag :type="protocolTagType" size="small">
             {{ protocolLabel }}
@@ -114,7 +119,10 @@
     <div class="stats-overlay" v-if="showStats && connected">
       <div>协议: {{ activeProtocol?.toUpperCase() }}</div>
       <div>FPS: {{ fps }}</div>
-      <div>延迟: {{ latency }}ms</div>
+      <div class="latency-info">
+        <span>延迟: {{ latency }}ms</span>
+        <span class="latency-indicator" :class="latencyStatusClass"></span>
+      </div>
       <div>帧: {{ frameCount }}</div>
       <div v-if="droppedFrames > 0" class="stat-warning">丢帧: {{ droppedFrames }}</div>
       <div v-if="jitter > 0">抖动: {{ jitter.toFixed(2) }}ms</div>
@@ -266,11 +274,11 @@ const decoderConfig: FrameDecoderConfig = {
   monitorStats: true,
 }
 
-// 渲染表面样式 (calculateFitScale 已计算精确尺寸，不需要 object-fit 约束)
+// 渲染表面样式
 const surfaceStyle = computed(() => {
   return {
-    width: `${Math.round(props.deviceWidth * zoomScale.value)}px`,
-    height: `${Math.round(props.deviceHeight * zoomScale.value)}px`,
+    width: '100%',
+    height: '100%',
   };
 })
 
@@ -290,6 +298,13 @@ const protocolTooltip = computed(() => {
   return activeProtocol.value === 'webrtc'
     ? 'WebRTC P2P 直连 (低延迟)'
     : 'WebSocket 中转 (可靠)'
+})
+
+// 延迟状态类
+const latencyStatusClass = computed(() => {
+  if (latency.value < 100) return 'latency-low'
+  if (latency.value < 300) return 'latency-medium'
+  return 'latency-high'
 })
 
 // 初始化
@@ -947,23 +962,32 @@ defineExpose({
   margin: 0 auto;
   display: flex;
   justify-content: center;
+  align-items: center;
+  aspect-ratio: 9/16;
 }
 
 .zoom-container {
   width: 100%;
+  height: 100%;
   display: flex;
   justify-content: center;
-  align-items: flex-start;
+  align-items: center;
 }
 
 .webrtc-video {
   display: block;
   cursor: pointer;
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
 }
 
 .video-canvas {
   display: block;
   cursor: pointer;
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
 }
 
 .touch-indicator {
@@ -1047,6 +1071,92 @@ defineExpose({
 .stat-detail {
   color: #4caf50;
   font-size: 11px;
+}
+
+.latency-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.latency-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.latency-low {
+  background-color: #4caf50;
+  box-shadow: 0 0 5px #4caf50;
+}
+
+.latency-medium {
+  background-color: #ff9800;
+  box-shadow: 0 0 5px #ff9800;
+}
+
+.latency-high {
+  background-color: #f44336;
+  box-shadow: 0 0 5px #f44336;
+  animation: pulse 1.5s infinite;
+}
+
+/* 控制栏延迟徽章（常驻显示） */
+.latency-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: monospace;
+  color: #fff;
+  transition: all 0.3s ease;
+}
+
+.latency-badge .latency-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  animation: pulse-dot 2s infinite;
+}
+
+.latency-badge.latency-low {
+  background: rgba(76, 175, 80, 0.85);
+}
+.latency-badge.latency-low .latency-dot {
+  background: #a5d6a7;
+}
+
+.latency-badge.latency-medium {
+  background: rgba(255, 152, 0, 0.85);
+}
+.latency-badge.latency-medium .latency-dot {
+  background: #ffcc80;
+}
+
+.latency-badge.latency-high {
+  background: rgba(244, 67, 54, 0.85);
+}
+.latency-badge.latency-high .latency-dot {
+  background: #ef9a9a;
+}
+
+@keyframes pulse {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.2);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 .debug-overlay {

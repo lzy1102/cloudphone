@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>视频显示测试</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #f5f7fa;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      text-align: center;
+      margin-bottom: 30px;
+      color: #333;
+    }
+
+    .test-section {
+      margin-bottom: 40px;
+      background: #fff;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    }
+
+    .test-section h2 {
+      margin-bottom: 20px;
+      color: #409EFF;
+    }
+
+    /* 单设备测试 */
+    .single-device {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .device-player {
+      position: relative;
+      background: #000;
+      border-radius: 8px;
+      overflow: hidden;
+      user-select: none;
+      width: 320px;
+      aspect-ratio: 9/16;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .zoom-container {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .video-placeholder {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      color: white;
+      font-size: 18px;
+      font-weight: bold;
+    }
+
+    /* 多设备网格测试 */
+    .device-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .device-cell {
+      background: #fff;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+      transition: box-shadow 0.2s, border-color 0.2s;
+      border: 2px solid transparent;
+    }
+
+    .device-header {
+      display: flex;
+      align-items: center;
+      padding: 8px 12px;
+      background: #f5f7fa;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .device-name {
+      flex: 1;
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .device-preview {
+      position: relative;
+      aspect-ratio: 9/16;
+    }
+
+    .control-bar {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 16px;
+      background: linear-gradient(transparent, rgba(0, 0, 0, 0.7));
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    .device-player:hover .control-bar {
+      opacity: 1;
+    }
+
+    .control-left, .control-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .control-button {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.2);
+      border: none;
+      color: white;
+      cursor: pointer;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-size: 14px;
+    }
+
+    .control-button:hover {
+      background: rgba(255, 255, 255, 0.3);
+    }
+
+    /* 响应式设计 */
+    @media (max-width: 768px) {
+      .device-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (max-width: 480px) {
+      .device-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>视频显示优化效果测试</h1>
+
+    <!-- 单设备测试 -->
+    <div class="test-section">
+      <h2>单设备显示</h2>
+      <p>测试效果：无黑色边框，按设备原始宽高比显示</p>
+      <div class="single-device">
+        <div class="device-player">
+          <div class="zoom-container">
+            <div class="video-placeholder">
+              手机屏幕内容<br>
+              (无黑色边框)
+            </div>
+          </div>
+          <div class="control-bar">
+            <div class="control-left">
+              <button class="control-button">←</button>
+              <button class="control-button">○</button>
+              <button class="control-button">≡</button>
+            </div>
+            <div class="control-right">
+              <button class="control-button">📷</button>
+              <button class="control-button">⛶</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 多设备网格测试 -->
+    <div class="test-section">
+      <h2>多设备网格显示</h2>
+      <p>测试效果：2x2网格布局，每个设备无黑色边框，保持原始宽高比</p>
+      <div class="device-grid">
+        <!-- 设备1 -->
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 1</span>
+            <span style="font-size: 12px; color: #67C23A;">Android</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">
+                  设备 1 屏幕
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 设备2 -->
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 2</span>
+            <span style="font-size: 12px; color: #67C23A;">Android</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">
+                  设备 2 屏幕
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 设备3 -->
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 3</span>
+            <span style="font-size: 12px; color: #409EFF;">iOS</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">
+                  设备 3 屏幕
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 设备4 -->
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 4</span>
+            <span style="font-size: 12px; color: #409EFF;">iOS</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">
+                  设备 4 屏幕
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3x3网格测试 -->
+    <div class="test-section">
+      <h2>3x3网格显示</h2>
+      <p>测试效果：3x3网格布局，一个屏幕能放下9个设备</p>
+      <div class="device-grid" style="grid-template-columns: repeat(3, 1fr);">
+        <!-- 设备1-9 -->
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 1</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">设备 1</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 2</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">设备 2</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 3</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">设备 3</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 4</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">设备 4</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 5</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">设备 5</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 6</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">设备 6</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 7</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">设备 7</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 8</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">设备 8</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="device-cell">
+          <div class="device-header">
+            <span class="device-name">设备 9</span>
+          </div>
+          <div class="device-preview">
+            <div class="device-player">
+              <div class="zoom-container">
+                <div class="video-placeholder">设备 9</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 模拟视频播放效果
+    document.addEventListener('DOMContentLoaded', function() {
+      const placeholders = document.querySelectorAll('.video-placeholder');
+      placeholders.forEach((placeholder, index) => {
+        // 随机生成不同的渐变背景
+        const hue = (index * 30) % 360;
+        placeholder.style.background = `linear-gradient(135deg, hsl(${hue}, 70%, 60%) 0%, hsl(${(hue + 60) % 360}, 70%, 60%) 100%)`;
+      });
+    });
+  </script>
+</body>
+</html>

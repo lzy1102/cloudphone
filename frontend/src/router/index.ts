@@ -116,6 +116,12 @@ export const asyncRoutes: RouteRecordRaw[] = [
         meta: { title: '文件管理', icon: 'FolderOpened' },
       },
       {
+        path: 'monitoring',
+        name: 'Monitoring',
+        component: () => import('@/views/monitoring/index.vue'),
+        meta: { title: '性能监控', icon: 'DataAnalysis' },
+      },
+      {
         path: 'settings/login-history',
         name: 'LoginHistory',
         component: () => import('@/views/settings/login-history.vue'),
