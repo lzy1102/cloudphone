@@ -113,6 +113,7 @@ class ScrcpyClient:
         # 启动完成事件 - 用于等待视频流就绪
         self._start_event = asyncio.Event()
         self._start_error: Optional[str] = None
+        self._server_ready = False
 
         # 设备屏幕尺寸 (从设备元数据获取)
         self._device_width = 1080
@@ -295,35 +296,20 @@ class ScrcpyClient:
         # 启动 stderr drain 任务，防止 pipe buffer 满导致 server 阻塞
         asyncio.create_task(self._drain_process_output())
 
-        # 等待 server 启动完成 - 通过检查 stdout 输出
-        # scrcpy server 启动后会输出 "[server] INFO: Device: ..."
+        # 等待 server 启动完成 - 通过检查 _start_event
+        # _drain_process_output 会读取 stdout 并检测 "Device:" 字符串
         logger.info("[SCRCPY] 等待 scrcpy server 启动完成...")
-        server_ready = False
-        for attempt in range(30):  # 最多等待 30 秒
-            try:
-                # 尝试读取 stdout 的一行
-                line = await asyncio.wait_for(
-                    self._process.stdout.readline(),
-                    timeout=1.0
-                )
-                line_str = line.decode('utf-8', errors='ignore').strip()
-                if line_str:
-                    logger.info(f"[SCRCPY_SERVER:stdout] {line_str}")
-                    if "Device:" in line_str or "INFO: Device:" in line_str:
-                        server_ready = True
-                        logger.info("[SCRCPY] ✓ scrcpy server 已就绪")
-                        break
-            except asyncio.TimeoutError:
-                pass
-            except Exception as e:
-                logger.debug(f"[SCRCPY] 等待 server 启动时: {e}")
-            
-            # 检查进程是否还在运行
-            if self._process.returncode is not None:
-                logger.error(f"[SCRCPY] ✗ scrcpy server 进程已退出，code={self._process.returncode}")
-                raise RuntimeError("scrcpy server process exited unexpectedly")
-            
-            await asyncio.sleep(0.5)
+
+        # 设置一个 server 就绪检测任务
+        async def wait_for_server_ready():
+            while self._process and self._process.returncode is None:
+                await asyncio.sleep(0.5)
+                if self._server_ready:
+                    return True
+            return False
+
+        self._server_ready = False
+        server_ready = await asyncio.wait_for(wait_for_server_ready(), timeout=30.0)
         
         if not server_ready:
             logger.warning("[SCRCPY] 等待 server 就绪超时，继续尝试连接...")
@@ -702,26 +688,31 @@ class ScrcpyClient:
             return None
 
     async def _drain_process_output(self) -> None:
-        """持续读取 scrcpy server 子进程的 stderr，防止 pipe buffer 满导致阻塞
-        
-        注意: stdout 由 _start_server 读取以检测 server 就绪状态
-        """
+        """持续读取 scrcpy server 子进程的 stdout/stderr，防止 pipe buffer 满导致阻塞"""
         if not self._process:
             return
 
-        try:
-            while True:
-                # 只读取 stderr，stdout 由 _start_server 处理
-                line = await self._process.stderr.readline()
-                if not line:
-                    break
-                msg = line.decode("utf-8", errors="replace").rstrip()
-                if msg:
-                    logger.info(f"[SCRCPY_SERVER:stderr] {msg}")
-        except Exception:
-            pass
-        
-        # 进程退出时记录
+        async def read_stream(stream, name):
+            try:
+                while True:
+                    line = await stream.readline()
+                    if not line:
+                        break
+                    msg = line.decode("utf-8", errors="replace").rstrip()
+                    if msg:
+                        logger.info(f"[SCRCPY_SERVER:{name}] {msg}")
+                        # 检测 server 就绪
+                        if name == "stdout" and ("Device:" in msg or "INFO: Device:" in msg):
+                            self._server_ready = True
+                            logger.info("[SCRCPY] ✓ scrcpy server 已就绪")
+            except Exception:
+                pass
+
+        await asyncio.gather(
+            read_stream(self._process.stdout, "stdout"),
+            read_stream(self._process.stderr, "stderr"),
+            return_exceptions=True,
+        )
         if self._process and self._process.returncode is not None:
             logger.warning(f"[SCRCPY_SERVER] 进程退出, returncode={self._process.returncode}")
 
