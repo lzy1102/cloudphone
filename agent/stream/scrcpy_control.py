@@ -257,15 +257,22 @@ class TouchMessage(ControlMessage):
         # 压力值转换为定点数 (0.0-1.0 -> 0-0xFFFFFFFF)
         pressure_fixed = int(self.pressure * 0xFFFFFFFF)
 
+        # 确保所有值都在有效范围内
+        pointer_id = max(0, min(self.pointer_id, 0xFFFFFFFFFFFFFFFF))
+        position = max(0, min(position, 0xFFFFFFFFFFFFFFFF))
+        pressure_fixed = max(0, min(pressure_fixed, 0xFFFFFFFF))
+        action_button = max(0, min(self.action_button, 0xFFFFFFFF))
+        buttons = max(0, min(self.buttons, 0xFFFFFFFF))
+
         return struct.pack(
-            ">BBQIIII",
+            ">BBQQIIII",
             self.msg_type,
             self.action,
-            self.pointer_id,
+            pointer_id,
             position,
             pressure_fixed,
-            self.action_button,
-            self.buttons,
+            action_button,
+            buttons,
         )
 
 

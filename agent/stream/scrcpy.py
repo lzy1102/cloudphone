@@ -804,7 +804,13 @@ class ScrcpyClient:
                 await loop.sock_sendall(self._control_socket, data)
                 return True
             except Exception as e:
+                # 打印详细的错误信息用于调试
                 logger.error(f"Failed to send control message: {e}")
+                logger.debug(f"Message type: {type(message).__name__}, content: {message}")
+                if hasattr(message, 'pointer_id'):
+                    logger.debug(f"pointer_id: {message.pointer_id}")
+                if hasattr(message, 'x') and hasattr(message, 'y'):
+                    logger.debug(f"x: {message.x}, y: {message.y}, screen: {message.screen_width}x{message.screen_height}")
                 return False
 
     async def send_raw_control(self, data: bytes) -> bool:
