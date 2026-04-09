@@ -110,6 +110,10 @@ class ScrcpyClient:
         self._control_protocol: Optional[ScrcpyControlProtocol] = None
         self._control_lock = asyncio.Lock()
 
+        # 启动完成事件 - 用于等待视频流就绪
+        self._start_event = asyncio.Event()
+        self._start_error: Optional[str] = None
+
         # 设备屏幕尺寸 (从设备元数据获取)
         self._device_width = 1080
         self._device_height = 1920
@@ -291,11 +295,44 @@ class ScrcpyClient:
         # 启动 stderr drain 任务，防止 pipe buffer 满导致 server 阻塞
         asyncio.create_task(self._drain_process_output())
 
-        # 等待 server 启动 (redroid 启动较慢，增加等待时间)
-        await asyncio.sleep(2.0)
+        # 等待 server 启动完成 - 通过检查 stdout 输出
+        # scrcpy server 启动后会输出 "[server] INFO: Device: ..."
+        logger.info("[SCRCPY] 等待 scrcpy server 启动完成...")
+        server_ready = False
+        for attempt in range(30):  # 最多等待 30 秒
+            try:
+                # 尝试读取 stdout 的一行
+                line = await asyncio.wait_for(
+                    self._process.stdout.readline(),
+                    timeout=1.0
+                )
+                line_str = line.decode('utf-8', errors='ignore').strip()
+                if line_str:
+                    logger.info(f"[SCRCPY_SERVER:stdout] {line_str}")
+                    if "Device:" in line_str or "INFO: Device:" in line_str:
+                        server_ready = True
+                        logger.info("[SCRCPY] ✓ scrcpy server 已就绪")
+                        break
+            except asyncio.TimeoutError:
+                pass
+            except Exception as e:
+                logger.debug(f"[SCRCPY] 等待 server 启动时: {e}")
+            
+            # 检查进程是否还在运行
+            if self._process.returncode is not None:
+                logger.error(f"[SCRCPY] ✗ scrcpy server 进程已退出，code={self._process.returncode}")
+                raise RuntimeError("scrcpy server process exited unexpectedly")
+            
+            await asyncio.sleep(0.5)
+        
+        if not server_ready:
+            logger.warning("[SCRCPY] 等待 server 就绪超时，继续尝试连接...")
+
+        # 额外等待确保 socket 已准备好
+        await asyncio.sleep(0.5)
 
         # 连接到视频 socket (带重试)
-        max_retries = 3
+        max_retries = 5
         for attempt in range(max_retries):
             try:
                 await self._connect_socket(local_port)
@@ -303,12 +340,28 @@ class ScrcpyClient:
             except Exception as e:
                 if attempt < max_retries - 1:
                     logger.warning(f"[SCRCPY_SOCKET] 连接失败 ({attempt+1}/{max_retries}), 重试...: {e}")
-                    await asyncio.sleep(2.0)
+                    await asyncio.sleep(1.0)
                 else:
                     raise
 
         # 启动帧接收任务（内部会在读 dummy byte 后连接控制 socket）
-        asyncio.create_task(self._receive_frames(local_port))
+        # 重置启动事件
+        self._start_event.clear()
+        self._start_error = None
+        receive_task = asyncio.create_task(self._receive_frames(local_port))
+
+        # 等待视频流初始化完成（最多等待 10 秒）
+        logger.info("[SCRCPY] 等待视频流初始化完成...")
+        try:
+            await asyncio.wait_for(self._start_event.wait(), timeout=10.0)
+            if self._start_error:
+                logger.error(f"[SCRCPY] ✗ 视频流初始化失败: {self._start_error}")
+                raise RuntimeError(f"视频流初始化失败: {self._start_error}")
+            logger.info("[SCRCPY] ✓ 视频流初始化完成")
+        except asyncio.TimeoutError:
+            logger.error("[SCRCPY] ✗ 等待视频流初始化超时")
+            receive_task.cancel()
+            raise RuntimeError("视频流初始化超时")
 
     def _build_server_args(self) -> list[str]:
         """构建 scrcpy server 参数 (scrcpy 3.3.4)"""
@@ -401,6 +454,8 @@ class ScrcpyClient:
             dummy = await self._recv_exact(1)
             if not dummy:
                 logger.error("[SCRCPY_FRAME] 无法读取 dummy byte")
+                self._start_error = "无法读取 dummy byte"
+                self._start_event.set()
                 return
             if dummy[0] != 0x00:
                 logger.warning(f"[SCRCPY_FRAME] dummy byte 非零: 0x{dummy[0]:02x}")
@@ -421,6 +476,8 @@ class ScrcpyClient:
             device_meta = await self._recv_exact(64)
             if not device_meta:
                 logger.error("[SCRCPY_FRAME] 无法读取设备名称")
+                self._start_error = "无法读取设备名称"
+                self._start_event.set()
                 return
             device_name = device_meta.rstrip(b'\x00').decode('utf-8', errors='ignore')
             logger.info(f"[SCRCPY_FRAME] 设备: {device_name}")
@@ -429,6 +486,8 @@ class ScrcpyClient:
             codec_meta = await self._recv_exact(12)
             if not codec_meta:
                 logger.error("[SCRCPY_FRAME] 无法读取 codec meta")
+                self._start_error = "无法读取 codec meta"
+                self._start_event.set()
                 return
 
             codec_id_raw = struct.unpack(">I", codec_meta[0:4])[0]
@@ -466,6 +525,10 @@ class ScrcpyClient:
             # 更新控制协议的屏幕尺寸
             if self._control_protocol:
                 self._control_protocol.update_screen_size(self._device_width, self._device_height)
+
+            # 标记启动成功
+            logger.info("[SCRCPY_FRAME] ✓ 视频流初始化成功，通知启动完成")
+            self._start_event.set()
 
             logger.info("[SCRCPY_FRAME] ✓ 开始接收视频帧循环...")
 
@@ -639,29 +702,27 @@ class ScrcpyClient:
             return None
 
     async def _drain_process_output(self) -> None:
-        """持续读取 scrcpy server 子进程的 stdout/stderr，防止 pipe buffer 满导致阻塞"""
+        """持续读取 scrcpy server 子进程的 stderr，防止 pipe buffer 满导致阻塞
+        
+        注意: stdout 由 _start_server 读取以检测 server 就绪状态
+        """
         if not self._process:
             return
 
-        async def read_stream(stream, name):
-            try:
-                while True:
-                    line = await stream.readline()
-                    if not line:
-                        break
-                    msg = line.decode("utf-8", errors="replace").rstrip()
-                    if msg:
-                        logger.info(f"[SCRCPY_SERVER:{name}] {msg}")
-            except Exception:
-                pass
-
-        await asyncio.gather(
-            read_stream(self._process.stdout, "stdout"),
-            read_stream(self._process.stderr, "stderr"),
-            return_exceptions=True,
-        )
+        try:
+            while True:
+                # 只读取 stderr，stdout 由 _start_server 处理
+                line = await self._process.stderr.readline()
+                if not line:
+                    break
+                msg = line.decode("utf-8", errors="replace").rstrip()
+                if msg:
+                    logger.info(f"[SCRCPY_SERVER:stderr] {msg}")
+        except Exception:
+            pass
+        
         # 进程退出时记录
-        if self._process.returncode is not None:
+        if self._process and self._process.returncode is not None:
             logger.warning(f"[SCRCPY_SERVER] 进程退出, returncode={self._process.returncode}")
 
     async def stop(
@@ -671,6 +732,11 @@ class ScrcpyClient:
     ) -> None:
         """停止屏幕捕获"""
         self._running = False
+
+        # 设置启动事件，防止等待卡住
+        if not self._start_event.is_set():
+            self._start_error = "已停止"
+            self._start_event.set()
 
         # 关闭控制 socket
         if self._control_socket:
