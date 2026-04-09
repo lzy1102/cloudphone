@@ -565,11 +565,22 @@ export class WebRTCDeviceClient {
  * 检查浏览器是否支持 WebRTC
  */
 export function isWebRTCSupported(): boolean {
-  return !!(
+  const supported = !!(
     window.RTCPeerConnection &&
     window.RTCSessionDescription &&
     window.RTCIceCandidate
   )
+
+  if (!supported) {
+    return false
+  }
+
+  if (!window.isSecureContext) {
+    console.log('[WebRTC] Insecure context detected, skip WebRTC auto-connect and use WebSocket directly')
+    return false
+  }
+
+  return true
 }
 
 /**

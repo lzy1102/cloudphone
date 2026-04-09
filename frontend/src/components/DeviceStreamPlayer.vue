@@ -77,6 +77,11 @@
         </el-tooltip>
       </div>
       <div class="control-right">
+        <!-- 连接状态指示器 -->
+        <div class="connection-status" :class="connectionStatusClass">
+          <span class="status-dot"></span>
+          <span>{{ connectionStatusLabel }}</span>
+        </div>
         <!-- 延迟指示器（常驻显示） -->
         <div class="latency-badge" :class="latencyStatusClass" v-show="connected">
           <span class="latency-dot"></span>
@@ -307,6 +312,19 @@ const latencyStatusClass = computed(() => {
   return 'latency-high'
 })
 
+// 连接状态
+const connectionStatusClass = computed(() => {
+  if (loading.value) return 'status-connecting'
+  if (connected.value) return 'status-connected'
+  return 'status-disconnected'
+})
+
+const connectionStatusLabel = computed(() => {
+  if (loading.value) return '连接中...'
+  if (connected.value) return '已连接'
+  return '未连接'
+})
+
 // 初始化
 onMounted(() => {
   if (canvasRef.value) {
@@ -512,13 +530,35 @@ async function disconnect() {
 }
 
 /**
- * 重新连接
+ * 重新连接（获取新session_key后重连）
  */
+let reconnectAttempts = 0
+const MAX_RECONNECT_ATTEMPTS = 10
+
 function reconnect() {
+  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+    console.warn('[Player] Max reconnect attempts reached, stopping')
+    emit('error', new Error('重连次数已达上限'))
+    return
+  }
+  reconnectAttempts++
+  const delay = Math.min(1000 * Math.pow(1.5, reconnectAttempts - 1), 15000)
+  console.log(`[Player] Reconnecting in ${delay}ms (attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`)
+
+  // 先完全断开（释放旧session）
   disconnect()
-  setTimeout(() => {
-    connect()
-  }, 500)
+
+  setTimeout(async () => {
+    // 重新连接时会自动获取新session_key
+    await connect()
+  }, delay)
+}
+
+// 连接成功时重置重连计数器
+const originalHandleConnect = handleConnect
+handleConnect = function(protocol: 'webrtc' | 'websocket') {
+  reconnectAttempts = 0
+  originalHandleConnect(protocol)
 }
 
 /**
@@ -964,6 +1004,8 @@ defineExpose({
   justify-content: center;
   align-items: center;
   aspect-ratio: 9/16;
+  max-width: 320px;
+  max-height: 568px;
 }
 
 .zoom-container {
@@ -1084,6 +1126,50 @@ defineExpose({
   height: 8px;
   border-radius: 50%;
   display: inline-block;
+}
+
+/* 连接状态指示器 */
+.connection-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  transition: all 0.3s ease;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  animation: pulse 2s infinite;
+}
+
+.status-connecting {
+  background-color: #ff9800;
+}
+.status-connecting .status-dot {
+  background-color: #fff;
+  animation: pulse 1s infinite;
+}
+
+.status-connected {
+  background-color: #4caf50;
+}
+.status-connected .status-dot {
+  background-color: #fff;
+  animation: none;
+}
+
+.status-disconnected {
+  background-color: #f44336;
+}
+.status-disconnected .status-dot {
+  background-color: #fff;
+  animation: pulse 1.5s infinite;
 }
 
 .latency-low {

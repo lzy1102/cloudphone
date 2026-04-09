@@ -19,6 +19,8 @@ from stream.scrcpy import (
     get_scrcpy_manager,
 )
 from stream.scrcpy_control import TouchAction
+from core.nats_client import nats_client
+from core.config import get_settings
 
 
 @dataclass
@@ -398,6 +400,49 @@ class StreamServerClient:
         else:
             logger.info(f"[MONITOR] 设备 {device_id} 不重连（已禁用或已停止）")
 
+    async def _request_new_session_key(self, device_id: str) -> Optional[str]:
+        """
+        通过 NATS 向 API Gateway 请求新的 session_key
+        
+        Args:
+            device_id: 设备 ID
+            
+        Returns:
+            新的 session_key 或 None
+        """
+        try:
+            settings = get_settings()
+            subject = f"stream.session.request.{settings.agent_id}"
+            
+            logger.info(f"[RECONNECT] 通过 NATS 请求新的 session_key，device_id={device_id}")
+            
+            response = await nats_client.request(
+                subject,
+                {
+                    "device_id": device_id,
+                    "agent_id": settings.agent_id,
+                    "action": "create_session"
+                },
+                timeout=10.0,
+            )
+            
+            if response and response.get("success"):
+                new_session_key = response.get("agent_token") or response.get("session_key")
+                if new_session_key:
+                    logger.info(f"[RECONNECT] ✓ 成功获取新的 session_key")
+                    return new_session_key
+                else:
+                    logger.error(f"[RECONNECT] ✗ NATS 响应中没有 session_key")
+                    return None
+            else:
+                error_msg = response.get("error", "unknown error") if response else "no response"
+                logger.error(f"[RECONNECT] ✗ 获取 session_key 失败: {error_msg}")
+                return None
+                
+        except Exception as e:
+            logger.error(f"[RECONNECT] ✗ 请求 session_key 时发生异常: {e}")
+            return None
+
     async def _reconnect(
         self,
         conn: StreamConnection,
@@ -405,7 +450,7 @@ class StreamServerClient:
         bitrate: int,
     ) -> None:
         """
-        自动重连逻辑（指数退避）
+        自动重连逻辑（指数退避）- 改进版：获取新 session_key
 
         Args:
             conn: 连接对象
@@ -433,18 +478,31 @@ class StreamServerClient:
             # 清理旧连接
             await self._cleanup_connection(device_id)
 
+            # 尝试获取新的 session_key
+            new_session_key = await self._request_new_session_key(device_id)
+            
+            if new_session_key:
+                logger.info(f"[RECONNECT] 使用新的 session_key 进行重连")
+                session_key_to_use = new_session_key
+            else:
+                logger.warning(f"[RECONNECT] 无法获取新的 session_key，尝试使用旧的 session_key")
+                session_key_to_use = conn.session_key
+
             # 尝试重新连接
             logger.info(f"[RECONNECT] 设备 {device_id} 开始重连...")
             success = await self.connect(
                 device_id=device_id,
                 stream_url=conn.stream_url,
-                session_key=conn.session_key,
+                session_key=session_key_to_use,
                 fps=fps,
                 bitrate=bitrate,
             )
 
             if success:
                 logger.info(f"[RECONNECT] ✓ 设备 {device_id} 重连成功！")
+                # 更新连接对象中的 session_key
+                if new_session_key:
+                    conn.session_key = new_session_key
                 # 重置重试计数
                 conn._retry_count = 0
                 return

@@ -525,33 +525,34 @@ Created comprehensive unit tests for the refactored handlers, including:
 - **Clear Separation of Concerns**: Each handler handles only its specific domain
 - **Consistent Error Handling**:统一的错误处理模式 across all handlers
 
-## Scrcpy Video Stream Protocol (scrcpy 2.4)
+## Scrcpy Video Stream Protocol (scrcpy 3.3.4)
 
-Agent 使用 scrcpy 2.4 server 捕获 redroid 屏幕视频流。视频流通过 WebSocket 中转到浏览器。
+Agent 使用 scrcpy 3.3.4 server 捕获 redroid 屏幕视频流。视频流通过 WebSocket 中转到浏览器。
 
-### scrcpy 2.4 协议格式
+### scrcpy 3.3.4 协议格式
 
-视频 socket 上的字节布局：
+基于 scrcpy 源码 (Streamer.java, demuxer.c)。视频 socket 上的字节布局：
 
 ```
-[设备名称: 64 bytes, null-padded]
-[Dummy byte: 1 byte]
-[Codec ID: 4 bytes, big-endian int32] (H264=27, H265=173)
+[Dummy byte: 1 byte, 0x00]
+[Device name: 64 bytes, null-padded UTF-8]
+[Codec ID: 4 bytes, big-endian uint32]  (H264=0x68323634, H265=0x68323635)
+[Width: 4 bytes, big-endian uint32]
+[Height: 4 bytes, big-endian uint32]
 [帧数据循环...]
 ```
 
-每个帧的格式（`send_frame_meta=true`）：
+每个帧的格式（固定 12 字节帧头）：
 ```
-[Flags: 1 byte]
-  - bit 0 (0x01): 关键帧 (I-frame)
-  - bit 1 (0x02): 编码器配置 (SPS/PPS)
-  - bit 2 (0x04): PTS 存在
-[PTS: 8 bytes, big-endian int64] (仅 bit 2 设置时)
-[Size: 4 bytes, big-endian int32]
-[Frame Data: size bytes]
+[pts_and_flags: 8 bytes, big-endian int64]
+  - bit 63 (0x8000000000000000): config packet (SPS/PPS)
+  - bit 62 (0x4000000000000000): key frame (IDR)
+  - bits 0-61: PTS in microseconds
+[packet_size: 4 bytes, big-endian int32]
+[Frame Data: packet_size bytes]
 ```
 
-**关键**：设备元数据只有 64 字节（设备名称），不包含宽高。宽高从配置或 SPS NAL 解析。
+**关键**：Codec ID 是 ASCII 打包的 uint32（"h264"=0x68323634），不是 Android MediaCodec 常量。帧头固定 12 字节，标志位在 pts_and_flags 的高 2 位。
 
 ### Handler 初始化注意事项
 
@@ -568,10 +569,11 @@ Agent 使用 scrcpy 2.4 server 捕获 redroid 屏幕视频流。视频流通过 
 3. **备份接口 404** — `/api/v1/devices/:id/backups` 路由只在 admin 组下，普通用户访问设备详情页会触发。已添加到用户设备路由组
 4. **前端 logo.svg 404** — `index.html` 引用 `/logo.svg` 但文件在 `src/assets/` 下，Vite 不处理 HTML 中的路径。已复制到 `public/`
 5. **备份功能对普通用户可见** — 设备详情页 `onMounted` 无条件调用 `fetchBackups()`，备份按钮和信息卡片对普通用户应隐藏（`v-if="isAdmin"`）
-6. **scrcpy 协议解析错误** — `_receive_frames()` 三个错误导致黑屏：
-   - 设备元数据读 72 字节（实际 64 字节）
-   - 帧头读 12 字节（实际 flags:1 + pts:8 + size:4 = 13 字节）
-   - 关键帧检测用 `frame_data[4] & 0x20`（应用帧头 flags bit 0）
+6. **scrcpy 协议解析错误** — 升级到 v3.3.4 并基于源码重写协议解析：
+   - Dummy byte 在设备名称之前（不是之后）
+   - Codec meta 12 字节必须读取（codec_id + width + height）
+   - 帧头固定 12 字节（8 bytes pts_and_flags + 4 bytes size），标志位在高 2 位
+   - Codec ID 是 ASCII 打包 uint32（H264=0x68323634），不是 MediaCodec 常量
 
 ## Environment Configuration
 

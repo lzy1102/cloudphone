@@ -77,7 +77,10 @@ export class DeviceWebSocketClient {
   private isConnecting = false
   private isIntentionallyClosed = false
   private pingInterval: ReturnType<typeof setInterval> | null = null
+  private visibilityHandler: (() => void) | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private lastPingTime = 0
+  private wasHidden = false
   private stats = {
     framesReceived: 0,
     bytesReceived: 0,
@@ -92,6 +95,7 @@ export class DeviceWebSocketClient {
       fastReconnect: true,
       ...options,
     }
+    this.bindVisibilityChange()
   }
 
   /**
@@ -123,7 +127,7 @@ export class DeviceWebSocketClient {
       this.ws.onopen = () => {
         this.isConnecting = false
         this.resetReconnectAttempts()
-        console.log('[WebSocket] Connected to device:', this.options.deviceId)
+        console.log('[WS] Connected to device:', this.options.deviceId, 'binaryType:', this.ws!.binaryType)
 
         // 发送连接消息
         this.send(MessageType.CONNECT, {
@@ -137,6 +141,12 @@ export class DeviceWebSocketClient {
       }
 
       this.ws.onmessage = (event) => {
+        // 所有消息都打印，确认是否有二进制帧
+        if (this.stats.framesReceived < 10 || this.stats.framesReceived % 500 === 0) {
+          const type = event.data instanceof ArrayBuffer ? `Binary(${event.data.byteLength}B)` : `Text(${typeof event.data})`
+          console.log(`[WS] onMessage #${this.stats.framesReceived}: ${type}`)
+        }
+
         if (event.data instanceof ArrayBuffer) {
           this.handleBinaryMessage(event.data)
         } else {
@@ -174,6 +184,7 @@ export class DeviceWebSocketClient {
   disconnect(): void {
     this.isIntentionallyClosed = true
     this.stopPing()
+    this.unbindVisibilityChange()
     this.clearReconnectTimer()
 
     if (this.ws) {
@@ -272,15 +283,30 @@ export class DeviceWebSocketClient {
       const view = new DataView(data)
       const headerLen = view.getUint32(0, false) // big-endian
 
+      // 前 5 帧打印原始二进制 hex
+      if (this.stats.framesReceived < 5) {
+        const rawHex = Array.from(new Uint8Array(data, 0, Math.min(data.byteLength, 80)))
+          .map(b => b.toString(16).padStart(2, '0')).join(' ')
+        console.log(`[WS] RAW binary #${this.stats.framesReceived}: totalLen=${data.byteLength} headerLen=${headerLen} hex=${rawHex}`)
+      }
+
       const headerBytes = new Uint8Array(data, 4, headerLen)
       const header = JSON.parse(new TextDecoder().decode(headerBytes))
 
       const frameData = new Uint8Array(data, 4 + headerLen)
 
+      // 前 5 帧打印帧数据 hex
+      if (this.stats.framesReceived < 5) {
+        const hex = Array.from(frameData.slice(0, 32)).map(b => b.toString(16).padStart(2, '0')).join(' ')
+        console.log(`[WS] Frame #${this.stats.framesReceived}: type=${header.frame_type} codec=${header.codec} ${header.width}x${header.height} frameLen=${frameData.length} hex=${hex}`)
+      }
+
+      const payload = frameData.slice()
+
       const frame: VideoFrame = {
         frame_type: header.frame_type,
         timestamp: header.timestamp,
-        data: frameData.buffer,
+        data: payload.buffer,
       }
 
       this.stats.framesReceived++
@@ -298,11 +324,64 @@ export class DeviceWebSocketClient {
    * 启动心跳
    */
   private startPing(): void {
+    this.stopPing()
+    this.lastPingTime = Date.now()
     this.pingInterval = setInterval(() => {
       if (this.ws?.readyState === WebSocket.OPEN) {
         this.send(MessageType.PING, {})
+        this.lastPingTime = Date.now()
       }
-    }, 30000) // 30秒心跳
+    }, 10000) // 10秒心跳（缩短以应对浏览器后台节流）
+  }
+
+  /**
+   * 绑定页面可见性变化事件
+   */
+  private bindVisibilityChange(): void {
+    if (typeof document === 'undefined') return
+    this.visibilityHandler = () => this.handleVisibilityChange()
+    document.addEventListener('visibilitychange', this.visibilityHandler)
+  }
+
+  /**
+   * 解绑页面可见性变化事件
+   */
+  private unbindVisibilityChange(): void {
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler)
+      this.visibilityHandler = null
+    }
+  }
+
+  /**
+   * 处理页面可见性变化
+   */
+  private handleVisibilityChange(): void {
+    if (document.hidden) {
+      this.wasHidden = true
+      console.log('[WebSocket] Page hidden, connection may be throttled')
+    } else {
+      console.log('[WebSocket] Page visible again, checking connection...')
+      const timeSinceLastPing = Date.now() - this.lastPingTime
+      // 放宽阈值：从15秒增加到60秒，避免频繁重连
+      if (this.wasHidden && timeSinceLastPing > 60000) {
+        // 后台超过60秒，检查连接状态
+        console.log(`[WebSocket] Was hidden for ${timeSinceLastPing}ms, checking connection`)
+        if (this.ws?.readyState === WebSocket.OPEN) {
+          // 连接仍然打开，只发送心跳更新状态
+          this.send(MessageType.PING, {})
+          this.lastPingTime = Date.now()
+          console.log('[WebSocket] Connection still open, sending ping')
+        } else if (!this.isIntentionallyClosed) {
+          // 连接确实断开了，才触发重连
+          console.log('[WebSocket] Connection lost while hidden, reconnecting...')
+          this.attemptReconnect()
+        }
+      } else {
+        console.log(`[WebSocket] Page visible, connection OK (hidden for ${timeSinceLastPing}ms)`)
+      }
+      this.wasHidden = false
+    }
   }
 
   /**

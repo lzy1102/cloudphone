@@ -214,7 +214,7 @@ export class UnifiedDeviceClient {
       let wsUrl = this.options.websocketUrl
       if (!wsUrl) {
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-        const wsHost = import.meta.env.VITE_WS_HOST || window.location.host
+        const wsHost = window.location.host
         wsUrl = `${wsProtocol}//${wsHost}/ws/device/${this.options.deviceId}`
       }
 
@@ -234,6 +234,11 @@ export class UnifiedDeviceClient {
         onFrame: (frame) => {
           this.stats.bytesReceived += frame.data.byteLength
           this.stats.framesReceived = (this.stats.framesReceived || 0) + 1
+          // 前 3 帧日志
+          if (this.stats.framesReceived <= 3) {
+            console.log('[UnifiedClient] onFrame #', this.stats.framesReceived,
+              'type:', frame.frame_type, 'size:', frame.data.byteLength)
+          }
           this.options.onFrame?.(frame)
         },
       })

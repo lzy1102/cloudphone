@@ -89,6 +89,9 @@ export class FrameDecoder {
   private rafId: number | null = null
   private pendingFrame: globalThis.VideoFrame | null = null
 
+  // 时间戳计数器 (用于 WebCodecs，单调递增)
+  private _timestamp = 0
+
   // 解码队列管理
   private decodeQueueSize = 0
   private readonly maxDecodeQueueSize = 10
@@ -134,10 +137,15 @@ export class FrameDecoder {
    * 初始化原生 WebCodecs 解码器（延迟配置，动态检测编解码器）
    */
   private async initNativeDecoder(codecInfo: CodecInfo): Promise<boolean> {
+    this.debugInfo.decoderInitAttempted = true
+
     if (!('VideoDecoder' in window)) {
       console.log('[FrameDecoder] WebCodecs not available, using fallback')
+      this.debugInfo.webCodecsAvailable = false
+      this.debugInfo.lastError = 'WebCodecs not available'
       return false
     }
+    this.debugInfo.webCodecsAvailable = true
 
     // 如果解码器已配置且编解码器匹配，无需重新初始化
     if (this.decoder && this.codecInfo && this.codecInfo.codec === codecInfo.codec) {
@@ -157,13 +165,16 @@ export class FrameDecoder {
     try {
       this.decoder = new VideoDecoder({
         output: (frame) => {
+          this.debugInfo.framesDecoded++
           this.scheduleRender(frame)
         },
         error: (e) => {
           console.error('[FrameDecoder] Decoder error:', e)
+          this.debugInfo.lastError = `Decoder error: ${e}`
           // 重置解码器状态，下次将重新初始化
           this.useNativeDecoder = false
           this.codecInfo = null
+          this.debugInfo.decoderInitSuccess = false
         },
       })
 
@@ -172,90 +183,167 @@ export class FrameDecoder {
         optimizeForLatency: true,
       }
 
-      // 添加 SPS/PPS description（如果有）
-      if (codecInfo.description) {
-        ;(decoderConfig as any).description = codecInfo.description
-      }
+      // 不提供 AVCC description — 直接喂 Annex B 数据，让解码器自动从流中检测 SPS/PPS
+      // 参考 ws-scrcpy 的做法
 
       // 检查浏览器是否支持此编解码器配置
-      const support = VideoDecoder.isConfigSupported(decoderConfig)
+      const support = await VideoDecoder.isConfigSupported(decoderConfig)
       if (!support.supported) {
         console.warn('[FrameDecoder] Codec not supported:', codecInfo.codec, support)
+        this.debugInfo.lastError = `Codec not supported: ${codecInfo.codec}`
         return false
       }
 
       this.decoder.configure(decoderConfig)
       this.codecInfo = codecInfo
       this.useNativeDecoder = true
+      this._timestamp = 0
+      this.debugInfo.decoderInitSuccess = true
       console.log('[FrameDecoder] Native decoder initialized with codec:', codecInfo.codec)
       return true
     } catch (e) {
       console.warn('[FrameDecoder] Failed to init native decoder:', e)
+      this.debugInfo.lastError = String(e)
       return false
     }
   }
 
+  // 调试状态 (供外部查询)
+  debugInfo = {
+    webCodecsAvailable: false,
+    decoderInitAttempted: false,
+    decoderInitSuccess: false,
+    codecString: '',
+    spsFound: false,
+    ppsFound: false,
+    lastError: '',
+    framesDecoded: 0,
+  }
+
   /**
    * 从 H.264 帧中检测编解码器信息
-   * 尝试提取 SPS/PPS 用于更精确的解码器配置
+   * 提取 codec string 用于 WebCodecs 解码器配置
+   * 不构建 AVCC description — 直接喂 Annex B 数据，让解码器自动检测 SPS/PPS
    */
   private detectCodecInfo(frame: VideoFrame): CodecInfo | null {
     const data = new Uint8Array(frame.data)
 
-    // 默认 H.264 Baseline Profile Level 3.0 (兼容性最好)
-    const codec = 'avc1.42E01E'
+    if (frame.frame_type !== 'keyframe') {
+      return null
+    }
 
-    // 尝试从关键帧中提取 SPS/PPS
-    if (frame.frame_type === 'keyframe') {
-      let sps: Uint8Array | null = null
-      let pps: Uint8Array | null = null
+    console.log(`[FrameDecoder] Analyzing keyframe, data length: ${data.length}`)
+    // 打印前 50 字节的十六进制数据，用于调试
+    const hexPrefix = Array.from(data.slice(0, 50)).map(b => b.toString(16).padStart(2, '0')).join(' ')
+    console.log(`[FrameDecoder] Keyframe prefix: ${hexPrefix}`)
 
-      // 查找 NAL 单元 (以 0x00000001 开头)
-      for (let i = 0; i < data.length - 4; i++) {
-        if (data[i] === 0x00 && data[i + 1] === 0x00 && data[i + 2] === 0x00 && data[i + 3] === 0x01) {
-          const nalType = data[i + 4] & 0x1F
+    // 查找所有 NAL 单元边界 (Annex B: 00 00 00 01 或 00 00 01 start code)
+    let spsFound = false
+    let ppsFound = false
+    let profileIdc = 0
+    let levelIdc = 0
 
-          if (nalType === 7) {
-            // SPS (Sequence Parameter Set)
-            const start = i
-            let end = start + 4
-            while (end < data.length - 4) {
-              if (data[end] === 0x00 && data[end + 1] === 0x00 && data[end + 2] === 0x00 && data[end + 3] === 0x01) {
-                break
-              }
-              end++
-            }
-            sps = data.slice(start, end)
-          } else if (nalType === 8) {
-            // PPS (Picture Parameter Set)
-            const start = i
-            let end = start + 4
-            while (end < data.length - 4) {
-              if (data[end] === 0x00 && data[end + 1] === 0x00 && data[end + 2] === 0x00 && data[end + 3] === 0x01) {
-                break
-              }
-              end++
-            }
-            pps = data.slice(start, end)
+    let i = 0
+    let nalUnitsFound = 0
+    while (i < data.length - 3) {
+      let nalStartPos = -1
+      let startCodeLength = 0
+      
+      // 检查 4 字节 start code: 00 00 00 01
+      if (i + 3 < data.length && data[i] === 0x00 && data[i + 1] === 0x00 && data[i + 2] === 0x00 && data[i + 3] === 0x01) {
+        nalStartPos = i + 4
+        startCodeLength = 4
+      }
+      // 检查 3 字节 start code: 00 00 01
+      else if (data[i] === 0x00 && data[i + 1] === 0x00 && data[i + 2] === 0x01) {
+        nalStartPos = i + 3
+        startCodeLength = 3
+      }
+      
+      if (nalStartPos !== -1) {
+        nalUnitsFound++
+        const nalType = data[nalStartPos] & 0x1F
+        console.log(`[FrameDecoder] Found NAL unit #${nalUnitsFound} at position ${nalStartPos}, type: ${nalType} (${this.getNalTypeName(nalType)})`)
+
+        if (nalType === 7 && !spsFound) {
+          // SPS: [nal_header:1][profile_idc:1][constraint:1][level_idc:1]
+          if (nalStartPos + 7 < data.length) {
+            spsFound = true
+            profileIdc = data[nalStartPos + 1]
+            levelIdc = data[nalStartPos + 3]
+            console.log(`[FrameDecoder] Found SPS: profileIdc=0x${profileIdc.toString(16)}, levelIdc=0x${levelIdc.toString(16)}`)
+          } else {
+            console.warn(`[FrameDecoder] SPS found but not enough data: ${data.length} bytes, need at least ${nalStartPos + 8} bytes`)
           }
+        } else if (nalType === 8) {
+          ppsFound = true
+          console.log(`[FrameDecoder] Found PPS`)
         }
 
-        if (sps && pps) break
-      }
+        // SPS/PPS 都找到就可以提前退出
+        if (spsFound && ppsFound) {
+          console.log(`[FrameDecoder] Found both SPS and PPS, exiting early`)
+          break
+        }
 
-      if (sps && pps) {
-        // 组合 SPS + PPS 作为 decoder description
-        const description = new Uint8Array(sps.length + pps.length)
-        description.set(sps, 0)
-        description.set(pps, sps.length)
-
-        console.log('[FrameDecoder] Extracted SPS/PPS from keyframe')
-        return { codec, description }
+        i = nalStartPos + 1
+      } else {
+        i++
       }
     }
 
-    // 返回默认配置（无 description）
+    this.debugInfo.spsFound = spsFound
+    this.debugInfo.ppsFound = ppsFound
+
+    console.log(`[FrameDecoder] SPS found: ${spsFound}, PPS found: ${ppsFound}, NAL units found: ${nalUnitsFound}`)
+
+    if (!spsFound || !ppsFound) {
+      console.warn('[FrameDecoder] SPS/PPS not found in keyframe')
+      // 打印更多数据用于调试
+      if (data.length > 100) {
+        const hexData = Array.from(data.slice(0, 100)).map(b => b.toString(16).padStart(2, '0')).join(' ')
+        console.log(`[FrameDecoder] Full keyframe data (first 100 bytes): ${hexData}`)
+      }
+      return null
+    }
+
+    // Build codec string: avc1.{profileHex}{levelHex}
+    const profileHex = profileIdc.toString(16).padStart(2, '0').toUpperCase()
+    const levelHex = levelIdc.toString(16).padStart(2, '0').toUpperCase()
+    const codec = `avc1.${profileHex}${levelHex}`
+
+    this.debugInfo.codecString = codec
+    console.log(`[FrameDecoder] Codec: ${codec} (profile=0x${profileHex}, level=0x${levelHex})`)
     return { codec }
+  }
+
+  /**
+   * 获取 NAL 单元类型的名称
+   */
+  private getNalTypeName(nalType: number): string {
+    const nalTypes: { [key: number]: string } = {
+      0: 'Unspecified',
+      1: 'Coded slice of a non-IDR picture',
+      2: 'Coded slice data partition A',
+      3: 'Coded slice data partition B',
+      4: 'Coded slice data partition C',
+      5: 'Coded slice of an IDR picture',
+      6: 'Supplemental enhancement information (SEI)',
+      7: 'Sequence parameter set (SPS)',
+      8: 'Picture parameter set (PPS)',
+      9: 'Access unit delimiter',
+      10: 'End of sequence',
+      11: 'End of stream',
+      12: 'Filler data',
+      13: 'Sequence parameter set extension',
+      14: 'Prefix NAL unit',
+      15: 'Subset sequence parameter set',
+      16: 'Depth parameter set',
+      17: 'Coded slice of an auxiliary coded picture without partitioning',
+      18: 'Coded slice extension',
+      19: 'Coded slice extension for depth view components',
+    }
+    return nalTypes[nalType] || `Unknown (${nalType})`
   }
 
   /**
@@ -326,7 +414,7 @@ export class FrameDecoder {
     try {
       const chunk = new EncodedVideoChunk({
         type: frame.frame_type === 'keyframe' ? 'key' : 'delta',
-        timestamp: frame.timestamp * 1000, // 转换为微秒
+        timestamp: this._timestamp++,
         data: new Uint8Array(frame.data),
       })
 

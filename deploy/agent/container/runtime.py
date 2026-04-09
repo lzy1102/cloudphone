@@ -76,6 +76,9 @@ class ContainerRuntime(ABC):
         devices: Optional[List[str]] = None,
         cap_add: Optional[List[str]] = None,
         security_opt: Optional[List[str]] = None,
+        entrypoint: Optional[str] = None,
+        stdin_open: bool = False,
+        tty: bool = False,
     ) -> str:
         """创建容器，返回容器ID"""
         pass
@@ -386,12 +389,20 @@ class DockerRuntime(ContainerRuntime):
         privileged: bool = False,
         devices: Optional[List[str]] = None,
         cap_add: Optional[List[str]] = None,
+        security_opt: Optional[List[str]] = None,
+        entrypoint: Optional[str] = None,
+        stdin_open: bool = False,
+        tty: bool = False,
     ) -> str:
         """创建容器"""
         args = ["create"]
 
         # 名称
         args.extend(["--name", name])
+
+        # Entrypoint 覆盖
+        if entrypoint:
+            args.extend(["--entrypoint", entrypoint])
 
         # 环境变量
         if environment:
@@ -431,6 +442,12 @@ class DockerRuntime(ContainerRuntime):
         if privileged:
             args.append("--privileged")
 
+        # 交互模式
+        if stdin_open:
+            args.append("-i")
+        if tty:
+            args.append("-t")
+
         # 安全选项
         if security_opt:
             for opt in security_opt:
@@ -452,6 +469,8 @@ class DockerRuntime(ContainerRuntime):
         # 命令
         if command:
             args.extend(command)
+
+        logger.info(f"[DOCKER] docker {' '.join(args)}")
 
         exit_code, stdout, stderr = await self._run_command(args, timeout=120)
 

@@ -35,7 +35,7 @@ func NewHandler(hub *Hub, log *zap.Logger, sessionSecret string) *Handler {
 	return &Handler{
 		hub:        hub,
 		log:        log,
-		sessionMgr: jwt.NewSessionManager(sessionSecret, "cloudphone-stream", 5*time.Minute),
+		sessionMgr: jwt.NewSessionManager(sessionSecret, "cloudphone-stream", 30*time.Minute),
 	}
 }
 

@@ -156,10 +156,7 @@ stream: prepare-dirs
 # ==================== 构建前端 ====================
 frontend: prepare-dirs
 	@echo "$(GREEN)[INFO]$(NC) 构建前端..."
-	@if [ -z "$(VITE_WS_HOST)" ]; then \
-		echo "$(YELLOW)[WARN]$(NC) VITE_WS_HOST 未设置，使用默认值"; \
-	fi
-	@cd $(FRONTEND_DIR) && VITE_WS_HOST=$(or $(VITE_WS_HOST),192.168.3.62:8081) npm run build
+	@cd $(FRONTEND_DIR) && npm run build
 	@rm -rf $(DEPLOY_DIR)/frontend/dist
 	@mkdir -p $(DEPLOY_DIR)/frontend/dist
 	@cp -r $(FRONTEND_DIR)/dist/* $(DEPLOY_DIR)/frontend/dist/
@@ -333,6 +330,7 @@ deploy-agent: agent
 		--include='docker-compose.agent.yml' \
 		--include='agent/***' \
 		--include='configs/***' \
+		--include='scripts/***' \
 		--exclude='*' \
 		$(DEPLOY_DIR)/ $(DEPLOY_HOST):/opt/cloudphone/
 	@echo "$(GREEN)[SUCCESS]$(NC) Agent 部署完成！"
@@ -341,10 +339,9 @@ deploy-agent: agent
 	@echo "启动命令:"
 	@echo "  ssh $(DEPLOY_HOST)"
 	@echo "  cd /opt/cloudphone"
-	@echo "  # 如果服务器不支持 KVM，添加 ANDROID_USE_KVM=false"
+	@echo "  # 首次部署建议先运行环境检查: bash scripts/setup-agent-host.sh --fix"
 	@echo "  AGENT_ID=$(AGENT_ID) NATS_URL=nats://<NATS地址>:4222 \\"
-	@echo "  ANDROID_USE_KVM=\$$ANDROID_USE_KVM \\"
-	@echo "  docker-compose -f docker-compose.agent.yml up -d"
+	@echo "  docker-compose -f docker-compose.agent.yml up -d --build"
 
 # ==================== 开发模式 ====================
 dev:

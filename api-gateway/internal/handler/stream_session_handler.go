@@ -23,6 +23,7 @@ type DeviceServiceInterface interface {
 type StreamClientInterface interface {
 	GenerateSessionTokens(ctx context.Context, deviceID, userID, agentID string, expiry time.Duration) (*service.SessionTokens, error)
 	ReleaseDeviceLock(ctx context.Context, deviceID, sessionID string) error
+	RefreshDeviceLock(ctx context.Context, deviceID, sessionID string, ttl time.Duration) error
 }
 
 // StreamSessionHandler 流会话处理器
@@ -75,7 +76,7 @@ func (h *StreamSessionHandler) GetStreamSession(c *gin.Context) {
 		device.DeviceID,
 		userID.Hex(),
 		agentID,
-		5*time.Minute, // 会话有效期
+		30*time.Second, // 锁 TTL，异常退出后自动释放
 	)
 	if err != nil {
 		response.Error(c, err)
@@ -143,7 +144,7 @@ func (h *StreamSessionHandler) BatchStreamSessions(c *gin.Context) {
 			device.DeviceID,
 			userID.Hex(),
 			agentID,
-			5*time.Minute,
+			30*time.Second,
 		)
 		if err != nil {
 			errors[deviceIDStr] = err.Error()
@@ -200,5 +201,39 @@ func (h *StreamSessionHandler) ReleaseSession(c *gin.Context) {
 
 	response.Success(c, gin.H{
 		"message": "Session released",
+	})
+}
+
+// RefreshSession 刷新设备锁（续期）
+// 前端在连接期间每 10 秒调用一次，防止锁自动过期
+func (h *StreamSessionHandler) RefreshSession(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	device, err := h.deviceService.GetDevice(c.Request.Context(), id, userID)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.SessionID == "" {
+		response.BadRequest(c, "缺少 session_id")
+		return
+	}
+
+	if err := h.streamClient.RefreshDeviceLock(c.Request.Context(), device.DeviceID, req.SessionID, 30*time.Second); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{
+		"message": "Session refreshed",
 	})
 }

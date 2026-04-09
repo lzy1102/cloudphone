@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebSocket 测试工具</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        h1 {
+            color: #333;
+        }
+        .section {
+            background: white;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .log-container {
+            background: #1e1e1e;
+            color: #d4d4d4;
+            padding: 15px;
+            border-radius: 4px;
+            height: 400px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            white-space: pre-wrap;
+        }
+        .log-entry {
+            margin: 2px 0;
+            padding: 2px 5px;
+        }
+        .log-info { color: #4fc1ff; }
+        .log-error { color: #f48771; }
+        .log-warn { color: #dcdcaa; }
+        .log-success { color: #4ec9b0; }
+        .controls {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin: 10px 0;
+        }
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.3s;
+        }
+        .btn-primary {
+            background: #007acc;
+            color: white;
+        }
+        .btn-primary:hover {
+            background: #005a9e;
+        }
+        .btn-danger {
+            background: #dc3545;
+            color: white;
+        }
+        .btn-danger:hover {
+            background: #c82333;
+        }
+        .btn-secondary {
+            background: #6c757d;
+            color: white;
+        }
+        .btn-secondary:hover {
+            background: #5a6268;
+        }
+        input[type="text"] {
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            width: 300px;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 10px;
+            margin: 10px 0;
+        }
+        .stat-box {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 4px;
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #007acc;
+        }
+        .stat-label {
+            font-size: 12px;
+            color: #666;
+            margin-top: 5px;
+        }
+        #videoContainer {
+            width: 100%;
+            max-width: 400px;
+            aspect-ratio: 9/16;
+            background: #000;
+            margin: 20px auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #666;
+            border-radius: 8px;
+        }
+        #videoElement {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+        .touch-area {
+            position: relative;
+            width: 100%;
+            max-width: 400px;
+            aspect-ratio: 9/16;
+            background: #222;
+            margin: 20px auto;
+            border-radius: 8px;
+            overflow: hidden;
+            cursor: crosshair;
+        }
+        .touch-indicator {
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            background: rgba(0, 122, 204, 0.5);
+            border: 2px solid #007acc;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            transition: opacity 0.3s;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔌 WebSocket 测试工具</h1>
+
+    <div class="section">
+        <h2>连接配置</h2>
+        <div class="controls">
+            <input type="text" id="sessionKey" placeholder="输入 session_key" value="">
+            <button class="btn-primary" onclick="connect()">连接</button>
+            <button class="btn-danger" onclick="disconnect()">断开</button>
+            <button class="btn-secondary" onclick="clearLogs()">清空日志</button>
+        </div>
+        <div class="controls">
+            <button class="btn-secondary" onclick="sendPing()">发送 Ping</button>
+            <button class="btn-secondary" onclick="simulateTouch()">模拟触摸</button>
+            <button class="btn-secondary" onclick="checkConnection()">检查连接状态</button>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>统计信息</h2>
+        <div class="stats">
+            <div class="stat-box">
+                <div class="stat-value" id="statStatus">未连接</div>
+                <div class="stat-label">连接状态</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-value" id="statFrames">0</div>
+                <div class="stat-label">接收帧数</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-value" id="statBytes">0</div>
+                <div class="stat-label">接收字节</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-value" id="statLatency">0ms</div>
+                <div class="stat-label">延迟</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-value" id="statReconnects">0</div>
+                <div class="stat-label">重连次数</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>视频显示</h2>
+        <div class="touch-area" id="touchArea" onclick="handleTouch(event)">
+            <div id="videoContainer">
+                <video id="videoElement" autoplay playsinline muted></video>
+            </div>
+            <div class="touch-indicator" id="touchIndicator" style="display: none;"></div>
+        </div>
+        <p style="text-align: center; color: #666;">点击区域模拟触摸操作</p>
+    </div>
+
+    <div class="section">
+        <h2>日志输出</h2>
+        <div class="log-container" id="logContainer"></div>
+    </div>
+
+    <script>
+        let ws = null;
+        let reconnectAttempts = 0;
+        let framesReceived = 0;
+        let bytesReceived = 0;
+        let lastPingTime = 0;
+        let pingInterval = null;
+        let jmuxer = null;
+
+        // 日志函数
+        function log(message, type = 'info') {
+            const container = document.getElementById('logContainer');
+            const entry = document.createElement('div');
+            entry.className = `log-entry log-${type}`;
+            const timestamp = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+            entry.textContent = `[${timestamp}] ${message}`;
+            container.appendChild(entry);
+            container.scrollTop = container.scrollHeight;
+            console.log(`[${type.toUpperCase()}] ${message}`);
+        }
+
+        // 清空日志
+        function clearLogs() {
+            document.getElementById('logContainer').innerHTML = '';
+            log('日志已清空', 'info');
+        }
+
+        // 更新统计
+        function updateStats() {
+            document.getElementById('statFrames').textContent = framesReceived;
+            document.getElementById('statBytes').textContent = formatBytes(bytesReceived);
+            document.getElementById('statReconnects').textContent = reconnectAttempts;
+        }
+
+        // 格式化字节
+        function formatBytes(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        // 连接 WebSocket
+        function connect() {
+            const sessionKey = document.getElementById('sessionKey').value.trim();
+            if (!sessionKey) {
+                log('请输入 session_key', 'error');
+                return;
+            }
+
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                log('已经连接，请先断开', 'warn');
+                return;
+            }
+
+            const url = `ws://192.168.3.60:8081/ws/user?session_key=${sessionKey}`;
+            log(`正在连接: ${url.substring(0, 80)}...`, 'info');
+
+            try {
+                ws = new WebSocket(url);
+                ws.binaryType = 'arraybuffer';
+
+                ws.onopen = () => {
+                    log('✓ WebSocket 连接成功', 'success');
+                    document.getElementById('statStatus').textContent = '已连接';
+                    document.getElementById('statStatus').style.color = '#4ec9b0';
+                    reconnectAttempts = 0;
+                    
+                    // 发送连接消息
+                    sendMessage('connect', { device_id: 'D69CCBC73' });
+                    
+                    // 启动心跳
+                    startPing();
+                };
+
+                ws.onmessage = (event) => {
+                    if (event.data instanceof ArrayBuffer) {
+                        handleBinaryMessage(event.data);
+                    } else {
+                        handleTextMessage(event.data);
+                    }
+                };
+
+                ws.onerror = (error) => {
+                    log(`✗ WebSocket 错误: ${error}`, 'error');
+                };
+
+                ws.onclose = (event) => {
+                    log(`WebSocket 关闭: code=${event.code}, reason=${event.reason}`, 'warn');
+                    document.getElementById('statStatus').textContent = '已断开';
+                    document.getElementById('statStatus').style.color = '#f48771';
+                    stopPing();
+                    
+                    // 尝试重连
+                    if (event.code !== 1000) {
+                        reconnectAttempts++;
+                        updateStats();
+                        setTimeout(() => {
+                            log(`尝试重连 (${reconnectAttempts})...`, 'info');
+                            connect();
+                        }, 3000);
+                    }
+                };
+
+            } catch (error) {
+                log(`连接失败: ${error.message}`, 'error');
+            }
+        }
+
+        // 断开连接
+        function disconnect() {
+            if (ws) {
+                sendMessage('disconnect', {});
+                ws.close(1000, 'User disconnect');
+                ws = null;
+                log('已断开连接', 'info');
+            }
+            stopPing();
+        }
+
+        // 发送消息
+        function sendMessage(type, data) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                const message = JSON.stringify({
+                    type,
+                    ...data,
+                    timestamp: Date.now()
+                });
+                ws.send(message);
+                log(`发送: ${type}`, 'info');
+            } else {
+                log('WebSocket 未连接', 'error');
+            }
+        }
+
+        // 处理文本消息
+        function handleTextMessage(data) {
+            try {
+                const message = JSON.parse(data);
+                log(`收到文本: ${message.type}`, 'info');
+                
+                if (message.type === 'pong') {
+                    const latency = Date.now() - lastPingTime;
+                    document.getElementById('statLatency').textContent = latency + 'ms';
+                }
+            } catch (error) {
+                log(`解析消息失败: ${error.message}`, 'error');
+            }
+        }
+
+        // 处理二进制消息（视频帧）
+        function handleBinaryMessage(data) {
+            framesReceived++;
+            bytesReceived += data.byteLength;
+            updateStats();
+
+            // 解析帧头
+            const view = new DataView(data);
+            const headerLen = view.getUint32(0, false);
+            
+            if (framesReceived <= 5 || framesReceived % 100 === 0) {
+                log(`收到视频帧 #${framesReceived}: ${data.byteLength} bytes, headerLen=${headerLen}`, 'success');
+            }
+
+            // 尝试解码视频帧
+            try {
+                const headerBytes = new Uint8Array(data, 4, headerLen);
+                const header = JSON.parse(new TextDecoder().decode(headerBytes));
+                const frameData = new Uint8Array(data, 4 + headerLen);
+
+                // 使用 jmuxer 播放视频
+                if (!jmuxer && window.JMuxmer) {
+                    jmuxer = new window.JMuxmer({
+                        node: 'videoElement',
+                        mode: 'video',
+                        flushingTime: 0
+                    });
+                }
+
+                if (jmuxer) {
+                    jmuxer.feed({
+                        video: frameData
+                    });
+                }
+            } catch (error) {
+                log(`解码视频帧失败: ${error.message}`, 'error');
+            }
+        }
+
+        // 发送 Ping
+        function sendPing() {
+            lastPingTime = Date.now();
+            sendMessage('ping', {});
+        }
+
+        // 启动心跳
+        function startPing() {
+            stopPing();
+            pingInterval = setInterval(() => {
+                sendPing();
+            }, 10000);
+            log('心跳已启动 (10秒)', 'info');
+        }
+
+        // 停止心跳
+        function stopPing() {
+            if (pingInterval) {
+                clearInterval(pingInterval);
+                pingInterval = null;
+                log('心跳已停止', 'info');
+            }
+        }
+
+        // 模拟触摸
+        function simulateTouch() {
+            const x = Math.floor(Math.random() * 400);
+            const y = Math.floor(Math.random() * 720);
+            sendMessage('touch', {
+                action: 'tap',
+                x,
+                y
+            });
+            log(`模拟触摸: (${x}, ${y})`, 'info');
+        }
+
+        // 处理触摸事件
+        function handleTouch(event) {
+            const touchArea = document.getElementById('touchArea');
+            const rect = touchArea.getBoundingClientRect();
+            const x = Math.floor((event.clientX - rect.left) * (408 / rect.width));
+            const y = Math.floor((event.clientY - rect.top) * (720 / rect.height));
+
+            // 显示触摸指示器
+            const indicator = document.getElementById('touchIndicator');
+            indicator.style.left = (event.clientX - rect.left) + 'px';
+            indicator.style.top = (event.clientY - rect.top) + 'px';
+            indicator.style.display = 'block';
+            setTimeout(() => {
+                indicator.style.display = 'none';
+            }, 500);
+
+            sendMessage('touch', {
+                action: 'tap',
+                x,
+                y
+            });
+            log(`触摸操作: (${x}, ${y})`, 'info');
+        }
+
+        // 检查连接状态
+        function checkConnection() {
+            if (ws) {
+                const states = ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'];
+                log(`连接状态: ${states[ws.readyState]}`, 'info');
+            } else {
+                log('WebSocket 未初始化', 'warn');
+            }
+        }
+
+        // 页面加载时记录
+        log('测试工具已加载', 'info');
+        log('请输入 session_key 并点击连接', 'info');
+    </script>
+    
+    <!-- 引入 jmuxer 用于视频解码 -->
+    <script src="https://cdn.jsdelivr.net/npm/jmuxer@2.0.4/dist/jmuxer.min.js"></script>
+</body>
+</html>

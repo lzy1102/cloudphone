@@ -38,7 +38,7 @@ func NewStreamClient(lb *loadbalancer.StreamLoadBalancer, jwtSecret string, logg
 	return &StreamClient{
 		lb:         lb,
 		logger:     logger,
-		sessionMgr: jwt.NewSessionManager(jwtSecret, "cloudphone-stream", 5*time.Minute),
+		sessionMgr: jwt.NewSessionManager(jwtSecret, "cloudphone-stream", 30*time.Minute),
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
@@ -58,7 +58,7 @@ func NewStreamClientWithRedis(
 	return &StreamClient{
 		lb:         lb,
 		logger:     logger,
-		sessionMgr: jwt.NewSessionManager(jwtSecret, "cloudphone-stream", 5*time.Minute),
+		sessionMgr: jwt.NewSessionManager(jwtSecret, "cloudphone-stream", 30*time.Minute),
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
@@ -122,17 +122,29 @@ func (c *StreamClient) GenerateSessionTokens(
 		err := c.deviceLock.LockDevice(lockCtx, deviceID, sessionID, ttl)
 		if err != nil {
 			if err == redispkg.ErrLockNotAcquired {
-				c.logger.Warn("Device is locked by another session",
+				// 锁被占用：可能是同一用户刷新页面导致旧锁未释放
+				// 强制释放旧锁并重试
+				c.logger.Info("Device locked, force releasing stale lock",
 					zap.String("device_id", deviceID),
+					zap.String("user_id", userID),
 				)
-				return nil, appErrors.ErrDeviceBusy
+				_ = c.deviceLock.ForceUnlockDevice(ctx, deviceID)
+
+				// 重试获取锁
+				retryCtx, retryCancel := context.WithTimeout(ctx, 2*time.Second)
+				defer retryCancel()
+				err = c.deviceLock.LockDevice(retryCtx, deviceID, sessionID, ttl)
+				if err != nil {
+					return nil, appErrors.ErrDeviceBusy
+				}
+				} else {
+					c.logger.Error("Failed to acquire device lock",
+						zap.String("device_id", deviceID),
+						zap.Error(err),
+					)
+					return nil, fmt.Errorf("failed to acquire device lock: %w", err)
+				}
 			}
-			c.logger.Error("Failed to acquire device lock",
-				zap.String("device_id", deviceID),
-				zap.Error(err),
-			)
-			return nil, fmt.Errorf("failed to acquire device lock: %w", err)
-		}
 
 		c.logger.Info("Device lock acquired",
 			zap.String("device_id", deviceID),

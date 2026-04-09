@@ -616,6 +616,14 @@ func (d *DeviceLock) UnlockDevice(ctx context.Context, deviceID, sessionID strin
 	return lock.Unlock(ctx)
 }
 
+// ForceUnlockDevice 强制释放设备锁（不管持有者是谁）
+// 用于页面刷新等场景：旧锁的 session 心跳已停止，但 TTL 未过期
+func (d *DeviceLock) ForceUnlockDevice(ctx context.Context, deviceID string) error {
+	key := "device:lock:" + deviceID
+	lock := d.manager.NewLock(key, "")
+	return lock.ForceUnlock(ctx)
+}
+
 // IsDeviceLocked 检查设备是否被锁定
 func (d *DeviceLock) IsDeviceLocked(ctx context.Context, deviceID string) (bool, string, error) {
 	key := "device:lock:" + deviceID

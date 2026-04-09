@@ -165,11 +165,12 @@ const decoderConfig: FrameDecoderConfig = {
 }
 
 // Canvas style
-const canvasStyle = computed(() => ({
-  width: `${props.width}px`,
-  height: `${props.height}px`,
-  aspectRatio: `${props.width} / ${props.height}`,
-}))
+const canvasStyle = computed(() => {
+  return {
+    width: '100%',
+    height: '100%',
+  };
+})
 
 // Status class
 const statusClass = computed(() => {
@@ -553,6 +554,7 @@ defineExpose({
 .preview-canvas {
   width: 100%;
   height: 100%;
+  object-fit: contain;
 }
 
 .loading-overlay,

@@ -35,9 +35,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     procps \
     && rm -rf /var/lib/apt/lists/*
 
-# 安装 scrcpy server
-RUN mkdir -p /usr/local/share/scrcpy && \
-    wget -q https://github.com/Genymobile/scrcpy/releases/download/v2.4/scrcpy-server-v2.4 -O /usr/local/share/scrcpy/scrcpy-server.jar
+# 安装 scrcpy server (使用本地文件，避免从 GitHub 下载)
+COPY scrcpy-server-v3.3.4 /usr/local/share/scrcpy/scrcpy-server.jar
 
 # 复制依赖
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages

@@ -60,7 +60,7 @@ func NewWebRTCHandler(hub *Hub, log *zap.Logger, sessionSecret string, nc *nats.
 	h := &WebRTCHandler{
 		hub:        hub,
 		log:        log,
-		sessionMgr: jwt.NewSessionManager(sessionSecret, "cloudphone-webrtc", 5*time.Minute),
+		sessionMgr: jwt.NewSessionManager(sessionSecret, "cloudphone-webrtc", 30*time.Minute),
 		nc:         nc,
 	}
 

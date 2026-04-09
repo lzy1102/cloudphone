@@ -213,7 +213,6 @@ class TextMessage(ControlMessage):
         ) + text_bytes
 
 
-@dataclass
 class TouchMessage(ControlMessage):
     """
     触摸消息 (scrcpy 2.3+)
@@ -221,15 +220,6 @@ class TouchMessage(ControlMessage):
 
     position 是一个 64 位值，高 32 位是 x，低 32 位是 y
     """
-    action: TouchAction
-    pointer_id: int
-    x: int
-    y: int
-    screen_width: int
-    screen_height: int
-    pressure: float = 1.0
-    action_button: int = 0
-    buttons: int = 0
 
     def __init__(
         self,

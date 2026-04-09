@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/cloudphone/api-gateway/pkg/registry"
 	"github.com/cloudphone/api-gateway/pkg/storage"
 	"github.com/gin-gonic/gin"
+	"github.com/nats-io/nats.go"
 	"go.uber.org/zap"
 )
 
@@ -206,6 +208,88 @@ func main() {
 	} else {
 		streamClient.SetNatsClient(natsClient)
 		log.Info("NATS client initialized for stream commands")
+
+		// 订阅 Agent 的 session 请求 - 用于 Agent 重连时获取新的 session_key
+		go func() {
+			subject := "stream.session.request.*"
+			sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
+				// 从 subject 中提取 agent_id
+				// subject 格式: stream.session.request.{agent_id}
+				agentID := msg.Subject[len("stream.session.request."):]
+
+				log.Info("Received session request from Agent",
+					zap.String("agent_id", agentID),
+					zap.String("subject", msg.Subject),
+				)
+
+				// 解析请求
+				var req struct {
+					DeviceID string `json:"device_id"`
+					UserID   string `json:"user_id"`
+				}
+				if err := json.Unmarshal(msg.Data, &req); err != nil {
+					log.Error("Failed to unmarshal session request", zap.Error(err))
+					reply := map[string]interface{}{
+						"success": false,
+						"error":   "invalid request format",
+					}
+					replyData, _ := json.Marshal(reply)
+					msg.Respond(replyData)
+					return
+				}
+
+				// 生成新的 session tokens
+				ctx := context.Background()
+				tokens, err := streamClient.GenerateSessionTokens(ctx, req.DeviceID, req.UserID, agentID, 30*time.Minute)
+				if err != nil {
+					log.Error("Failed to generate session tokens",
+						zap.Error(err),
+						zap.String("device_id", req.DeviceID),
+						zap.String("agent_id", agentID),
+					)
+					reply := map[string]interface{}{
+						"success": false,
+						"error":   err.Error(),
+					}
+					replyData, _ := json.Marshal(reply)
+					msg.Respond(replyData)
+					return
+				}
+
+				log.Info("Generated new session tokens for Agent",
+					zap.String("agent_id", agentID),
+					zap.String("device_id", req.DeviceID),
+					zap.String("session_id", tokens.SessionID),
+				)
+
+				// 返回新的 session_key
+				reply := map[string]interface{}{
+					"success":     true,
+					"session_key": tokens.AgentToken,
+					"stream_url":  tokens.AgentWSURL,
+					"expires_at":  tokens.ExpiresAt,
+				}
+				replyData, err := json.Marshal(reply)
+				if err != nil {
+					log.Error("Failed to marshal session response", zap.Error(err))
+					return
+				}
+
+				if err := msg.Respond(replyData); err != nil {
+					log.Error("Failed to respond to session request", zap.Error(err))
+				}
+			})
+
+			if err != nil {
+				log.Error("Failed to subscribe to session requests", zap.Error(err))
+			} else {
+				log.Info("Subscribed to Agent session requests", zap.String("subject", subject))
+			}
+
+			// 保持订阅活跃，直到程序退出
+			<-make(chan struct{})
+			_ = sub
+		}()
 	}
 
 	deviceService.SetStreamClient(streamClient) // 注入 StreamClient
