@@ -636,15 +636,21 @@ class StreamServerClient:
         try:
             if input_type == "touch":
                 action = data.get("action", "tap")
-                x = data.get("x", 0)
-                y = data.get("y", 0)
-                logger.info(f"[INPUT] touch: action={action}, x={x}, y={y}, device_id={device_id}")
+                x_raw = data.get("x", 0)
+                y_raw = data.get("y", 0)
 
-                # 前端直接发送设备像素坐标
-                x = int(x)
-                y = int(y)
-
+                # 前端发送归一化坐标 (0-10000)，用 scrcpy 真实分辨率转换为像素
                 client = scrcpy_manager.get_client(device_id)
+                x = int(x_raw)
+                y = int(y_raw)
+                if client:
+                    vw, vh = client.screen_size
+                    if vw > 0 and vh > 0 and (x <= 10000 or y <= 10000):
+                        x = int(x_raw * vw / 10000)
+                        y = int(y_raw * vh / 10000)
+
+                logger.info(f"[INPUT] touch: action={action}, x_raw={x_raw}, y_raw={y_raw}, x={x}, y={y}, client={client is not None}, screen={client.screen_size if client else 'N/A'}, device_id={device_id}")
+
                 if action == "tap":
                     return await scrcpy_manager.send_tap(device_id, x, y)
                 elif action == "long_press":
@@ -661,11 +667,25 @@ class StreamServerClient:
                         return await client.send_touch(x, y, TouchAction.MOVE)
 
             elif input_type == "swipe":
-                x1 = int(data.get("x1", 0))
-                y1 = int(data.get("y1", 0))
-                x2 = int(data.get("x2", 0))
-                y2 = int(data.get("y2", 0))
+                x1_raw = int(data.get("x1", 0))
+                y1_raw = int(data.get("y1", 0))
+                x2_raw = int(data.get("x2", 0))
+                y2_raw = int(data.get("y2", 0))
                 duration = data.get("duration", 300)
+
+                # 归一化坐标转换为像素
+                client = scrcpy_manager.get_client(device_id)
+                if client:
+                    vw, vh = client.screen_size
+                    if vw > 0 and vh > 0 and (x1_raw <= 10000 or y1_raw <= 10000):
+                        x1 = int(x1_raw * vw / 10000)
+                        y1 = int(y1_raw * vh / 10000)
+                        x2 = int(x2_raw * vw / 10000)
+                        y2 = int(y2_raw * vh / 10000)
+                    else:
+                        x1, y1, x2, y2 = x1_raw, y1_raw, x2_raw, y2_raw
+                else:
+                    x1, y1, x2, y2 = x1_raw, y1_raw, x2_raw, y2_raw
 
                 return await scrcpy_manager.send_swipe(device_id, x1, y1, x2, y2, duration)
 
@@ -681,12 +701,20 @@ class StreamServerClient:
                 return await scrcpy_manager.send_text(device_id, text)
 
             elif input_type == "scroll":
-                x = int(data.get("x", 0))
-                y = int(data.get("y", 0))
+                x_raw = int(data.get("x", 0))
+                y_raw = int(data.get("y", 0))
                 dx = data.get("dx", 0)
                 dy = data.get("dy", 0)
 
-                # 前端直接发像素坐标和滚动量 (-1.0 ~ +1.0)
+                # 归一化坐标转换为像素
+                client = scrcpy_manager.get_client(device_id)
+                x, y = x_raw, y_raw
+                if client:
+                    vw, vh = client.screen_size
+                    if vw > 0 and vh > 0 and (x_raw <= 10000 or y_raw <= 10000):
+                        x = int(x_raw * vw / 10000)
+                        y = int(y_raw * vh / 10000)
+
                 hscroll = max(-1.0, min(float(dx), 1.0))
                 vscroll = max(-1.0, min(float(dy), 1.0))
 

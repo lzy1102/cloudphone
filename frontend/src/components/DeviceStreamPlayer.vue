@@ -732,13 +732,10 @@ function screenToDevice(screenX: number, screenY: number): { x: number; y: numbe
   }
   if (contentW <= 0 || contentH <= 0) return { x: 0, y: 0 }
   if (contentX < 0 || contentY < 0 || contentX > contentW || contentY > contentH) return { x: 0, y: 0 }
-  // 直接返回设备像素坐标
-  const deviceW = videoWidth.value || props.width
-  const deviceH = videoHeight.value || props.height
-  if (deviceW <= 0 || deviceH <= 0) return { x: 0, y: 0 }
+  // 返回归一化坐标 (0-10000)，Agent 用 scrcpy 真实分辨率转换为像素
   return {
-    x: Math.round((contentX / contentW) * deviceW),
-    y: Math.round((contentY / contentH) * deviceH),
+    x: Math.round((contentX / contentW) * 10000),
+    y: Math.round((contentY / contentH) * 10000),
   }
 }
 
@@ -751,10 +748,8 @@ function showTouchIndicator(x: number, y: number) {
   if (!targetEl) return
   const wrapperRect = videoWrapperRef.value.getBoundingClientRect()
   const targetRect = targetEl.getBoundingClientRect()
-  const deviceW = videoWidth.value || props.width
-  const deviceH = videoHeight.value || props.height
-  const relX = deviceW > 0 ? Math.max(0, Math.min(1, x / deviceW)) : 0
-  const relY = deviceH > 0 ? Math.max(0, Math.min(1, y / deviceH)) : 0
+  const relX = Math.max(0, Math.min(1, x / 10000))
+  const relY = Math.max(0, Math.min(1, y / 10000))
   let indicatorX: number, indicatorY: number
   if (targetEl instanceof HTMLVideoElement) {
     const naturalW = targetEl.videoWidth || videoWidth.value || props.width
