@@ -120,12 +120,14 @@ class StreamServerClient:
             # Check if already connected
             if device_id in self._connections:
                 conn = self._connections[device_id]
-                if conn.connected:
-                    logger.warning(f"[WS_CONNECT] 设备 {device_id} 已连接，跳过")
+                # 检查 scrcpy 是否真的还在工作，不能只看 WebSocket 连接状态
+                scrcpy_alive = conn._scrcpy_started and self._scrcpy_manager and self._scrcpy_manager.is_capturing(device_id)
+                if conn.connected and scrcpy_alive:
+                    logger.warning(f"[WS_CONNECT] 设备 {device_id} 已连接且 scrcpy 正常，跳过")
                     return True
                 else:
-                    # Clean up old connection
-                    logger.info(f"[WS_CONNECT] 清理旧连接: {device_id}")
+                    # 旧连接 scrcpy 已死或 WebSocket 已断，必须清理重建
+                    logger.warning(f"[WS_CONNECT] 清理旧连接: {device_id}, connected={conn.connected}, scrcpy_alive={scrcpy_alive}")
                     await self._cleanup_connection(device_id)
 
             # Build WebSocket URL
@@ -582,6 +584,9 @@ class StreamServerClient:
                         data = json.loads(msg.data)
                         msg_type = data.get("type")
 
+                        # 记录所有收到的控制消息
+                        logger.info(f"[CONTROL] 收到消息: type={msg_type}, device_id={device_id}, data={data}")
+
                         if msg_type == "touch":
                             await self.send_input(device_id, "touch", data)
                         elif msg_type == "key":
@@ -633,47 +638,59 @@ class StreamServerClient:
                 action = data.get("action", "tap")
                 x = data.get("x", 0)
                 y = data.get("y", 0)
+                logger.info(f"[INPUT] touch: action={action}, x={x}, y={y}, device_id={device_id}")
 
+                # 前端直接发送设备像素坐标
+                x = int(x)
+                y = int(y)
+
+                client = scrcpy_manager.get_client(device_id)
                 if action == "tap":
                     return await scrcpy_manager.send_tap(device_id, x, y)
                 elif action == "long_press":
                     duration = data.get("duration", 500)
                     return await scrcpy_manager.send_long_press(device_id, x, y, duration)
                 elif action == "down":
-                    client = scrcpy_manager.get_client(device_id)
                     if client:
                         return await client.send_touch(x, y, TouchAction.DOWN)
                 elif action == "up":
-                    client = scrcpy_manager.get_client(device_id)
                     if client:
                         return await client.send_touch(x, y, TouchAction.UP)
                 elif action == "move":
-                    client = scrcpy_manager.get_client(device_id)
                     if client:
                         return await client.send_touch(x, y, TouchAction.MOVE)
 
             elif input_type == "swipe":
-                x1 = data.get("x1", 0)
-                y1 = data.get("y1", 0)
-                x2 = data.get("x2", 0)
-                y2 = data.get("y2", 0)
+                x1 = int(data.get("x1", 0))
+                y1 = int(data.get("y1", 0))
+                x2 = int(data.get("x2", 0))
+                y2 = int(data.get("y2", 0))
                 duration = data.get("duration", 300)
+
                 return await scrcpy_manager.send_swipe(device_id, x1, y1, x2, y2, duration)
 
             elif input_type == "key":
                 keycode = data.get("keycode", 0)
-                return await scrcpy_manager.send_key_press(device_id, keycode)
+                logger.info(f"[INPUT] key: keycode={keycode}, device_id={device_id}")
+                result = await scrcpy_manager.send_key_press(device_id, keycode)
+                logger.info(f"[INPUT] key result: {result}")
+                return result
 
             elif input_type == "text":
                 text = data.get("text", "")
                 return await scrcpy_manager.send_text(device_id, text)
 
             elif input_type == "scroll":
-                x = data.get("x", 0)
-                y = data.get("y", 0)
+                x = int(data.get("x", 0))
+                y = int(data.get("y", 0))
                 dx = data.get("dx", 0)
                 dy = data.get("dy", 0)
-                return await scrcpy_manager.send_scroll(device_id, x, y, dx, dy)
+
+                # 前端直接发像素坐标和滚动量 (-1.0 ~ +1.0)
+                hscroll = max(-1.0, min(float(dx), 1.0))
+                vscroll = max(-1.0, min(float(dy), 1.0))
+
+                return await scrcpy_manager.send_scroll(device_id, x, y, hscroll, vscroll)
 
             elif input_type == "pinch":
                 center_x = data.get("center_x", 0)

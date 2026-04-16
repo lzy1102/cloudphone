@@ -850,7 +850,7 @@ class ScrcpyClient:
             logger.warning("Control protocol not initialized")
             return False
 
-        msg = self._control_protocol.create_keycode_message(keycode, action, metastate)
+        msg = self._control_protocol.create_keycode_message(keycode, action, 0, metastate)
         return await self.send_control_message(msg)
 
     async def send_key_press(self, keycode: int, metastate: int = MetaState.NONE) -> bool:
@@ -1230,8 +1230,17 @@ class ScrcpyManager:
         """
         async with self._lock:
             if device_id in self._clients:
-                logger.warning(f"Capture already running for {device_id}")
-                return True
+                old_client = self._clients[device_id]
+                if old_client.is_running:
+                    logger.warning(f"Capture already running for {device_id}")
+                    return True
+                else:
+                    logger.warning(f"[SCRCPY] 清理残留的 client: {device_id}")
+                    await old_client.stop(device_serial)
+                    del self._clients[device_id]
+
+            # 清理设备上的残留 scrcpy-server 进程和端口转发
+            await self._cleanup_stale_scrcpy(device_serial)
 
             client = ScrcpyClient(
                 adb_path=self.adb_path,
@@ -1249,6 +1258,62 @@ class ScrcpyManager:
                 await client.stop(device_serial, port)
 
             return success
+
+    async def _cleanup_stale_scrcpy(self, device_serial: str) -> None:
+        """
+        清理设备上残留的 scrcpy-server 进程和端口转发
+
+        Args:
+            device_serial: 设备序列号
+        """
+        # 1. 杀掉设备上残留的 scrcpy-server 进程
+        try:
+            kill_cmd = [
+                self.adb_path, "-s", device_serial,
+                "shell", "pkill -f 'com.genymobile.scrcpy.Server'"
+            ]
+            process = await asyncio.create_subprocess_exec(
+                *kill_cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            await process.communicate()
+            logger.info(f"[SCRCPY_CLEANUP] 已清理设备上的 scrcpy-server 残留进程")
+        except Exception as e:
+            logger.debug(f"[SCRCPY_CLEANUP] 清理 scrcpy-server 进程失败 (非致命): {e}")
+
+        # 2. 移除所有残留的端口转发 (tcp:27183~28182)
+        try:
+            list_cmd = [self.adb_path, "-s", device_serial, "forward", "--list"]
+            process = await asyncio.create_subprocess_exec(
+                *list_cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await process.communicate()
+            output = stdout.decode().strip()
+            for line in output.splitlines():
+                if "tcp:27" in line and "localabstract:scrcpy" in line:
+                    try:
+                        port_str = line.split("tcp:")[1].split()[0]
+                        logger.info(f"[SCRCPY_CLEANUP] 移除残留端口转发: tcp:{port_str}")
+                        rm_cmd = [
+                            self.adb_path, "-s", device_serial,
+                            "forward", "--remove", f"tcp:{port_str}"
+                        ]
+                        rm_process = await asyncio.create_subprocess_exec(
+                            *rm_cmd,
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.PIPE,
+                        )
+                        await rm_process.communicate()
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.debug(f"[SCRCPY_CLEANUP] 清理端口转发失败 (非致命): {e}")
+
+        # 3. 短暂等待，确保进程和端口释放
+        await asyncio.sleep(0.5)
 
     async def stop_capture(self, device_id: str, device_serial: str) -> None:
         """停止设备屏幕捕获"""

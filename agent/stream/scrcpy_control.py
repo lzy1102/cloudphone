@@ -12,23 +12,19 @@ from loguru import logger
 
 
 class ControlMessageType(IntEnum):
-    """控制消息类型"""
+    """控制消息类型 (scrcpy 2.7+ / 3.3.4)"""
     KEYCODE = 0
     TEXT = 1
-    MOUSE = 2
-    BACK_OR_SCREEN_ON = 3
-    EXPAND_NOTIFICATION_PANEL = 4
-    COLLAPSE_NOTIFICATION_PANEL = 5
-    GET_CLIPBOARD = 6
-    SET_CLIPBOARD = 7
-    SET_SCREEN_POWER_MODE = 8
-    ROTATE_DEVICE = 9
-    # scrcpy 2.0+
-    OPEN_HARD_KEYBOARD_SETTINGS = 10
-    TEXT_INPUT = 11  # 新版文本输入，支持更复杂的输入
-    # scrcpy 2.3+ (触控事件)
-    TOUCH = 4  # 在 scrcpy 2.3+ 中，TOUCH 使用消息类型 4
-    SCROLL = 5  # 滚动使用消息类型 5
+    TOUCH = 2
+    SCROLL = 3
+    BACK_OR_SCREEN_ON = 4
+    EXPAND_NOTIFICATION_PANEL = 5
+    EXPAND_SETTINGS = 6
+    COLLAPSE_NOTIFICATION_PANEL = 7
+    GET_CLIPBOARD = 8
+    SET_CLIPBOARD = 9
+    SET_SCREEN_POWER_MODE = 10
+    ROTATE_DEVICE = 11
 
 
 class KeyEventAction(IntEnum):
@@ -56,7 +52,8 @@ class MouseButton(IntEnum):
 class ScreenPowerMode(IntEnum):
     """屏幕电源模式"""
     OFF = 0
-    ON = 1
+    LOW_POWER = 1  # 低功耗/Doze 模式
+    ON = 2  # 正常模式 (全亮)
 
 
 # Android Keycode 常量
@@ -165,29 +162,33 @@ class ControlMessage:
 class KeyCodeMessage(ControlMessage):
     """
     按键码消息
-    格式: [type:1][action:1][keycode:4][metastate:4]
+    格式: [type:1][action:1][keycode:4][repeat:4][metastate:4]
     """
     action: KeyEventAction
     keycode: int
+    repeat: int = 0
     metastate: int = MetaState.NONE
 
     def __init__(
         self,
         action: KeyEventAction,
         keycode: int,
+        repeat: int = 0,
         metastate: int = MetaState.NONE,
     ):
         super().__init__(ControlMessageType.KEYCODE)
         self.action = action
         self.keycode = keycode
+        self.repeat = repeat
         self.metastate = metastate
 
     def serialize(self) -> bytes:
         return struct.pack(
-            ">BBII",
+            ">BBIII",
             self.msg_type,
             self.action,
             self.keycode,
+            self.repeat,
             self.metastate,
         )
 
@@ -215,10 +216,12 @@ class TextMessage(ControlMessage):
 
 class TouchMessage(ControlMessage):
     """
-    触摸消息 (scrcpy 2.3+)
-    格式: [type:1][action:1][pointer_id:8][position:8][pressure:4][action_button:4][buttons:4]
+    触摸消息 (scrcpy 2.7+)
+    格式: [type:1][action:1][pointer_id:8][x:4][y:4][screen_w:2][screen_h:2][pressure:2][action_button:4][buttons:4]
 
-    position 是一个 64 位值，高 32 位是 x，低 32 位是 y
+    x, y 是绝对像素坐标
+    screen_w, screen_h 是参考分辨率
+    pressure 是 u16 定点数 (0.0-1.0 → 0-0xFFFF)
     """
 
     def __init__(
@@ -243,54 +246,48 @@ class TouchMessage(ControlMessage):
         self.buttons = 0
 
     def serialize(self) -> bytes:
-        # 位置编码：将 x 和 y 归一化到 0-0xFFFFFFF 范围
-        # scrcpy 使用定点数表示位置
-        if self.screen_width > 0 and self.screen_height > 0:
-            x_normalized = int((self.x / self.screen_width) * 0xFFFFFF)
-            y_normalized = int((self.y / self.screen_height) * 0xFFFFFF)
-        else:
-            x_normalized = self.x
-            y_normalized = self.y
+        # 坐标是绝对像素值，screen_w/h 限制为 uint16 范围
+        x = max(0, min(int(self.x), 0x7FFFFFFF))
+        y = max(0, min(int(self.y), 0x7FFFFFFF))
+        screen_w = max(0, min(self.screen_width, 0xFFFF))
+        screen_h = max(0, min(self.screen_height, 0xFFFF))
 
-        position = (x_normalized << 32) | y_normalized
+        # 压力值: float 0.0-1.0 → u16 定点数 (0-65535)
+        pressure_clamped = max(0.0, min(self.pressure, 1.0))
+        pressure_u16 = min(int(pressure_clamped * 65536), 0xFFFF)
 
-        # 压力值转换为定点数 (0.0-1.0 -> 0-0xFFFFFFFF)
-        pressure_fixed = int(self.pressure * 0xFFFFFFFF)
-
-        # 确保所有值都在有效范围内
-        pointer_id = max(0, min(self.pointer_id, 0xFFFFFFFFFFFFFFFF))
-        position = max(0, min(position, 0xFFFFFFFFFFFFFFFF))
-        pressure_fixed = max(0, min(pressure_fixed, 0xFFFFFFFF))
-        action_button = max(0, min(self.action_button, 0xFFFFFFFF))
-        buttons = max(0, min(self.buttons, 0xFFFFFFFF))
-
+        # 格式: type(1) action(1) pointer_id(8) x(i32) y(i32) screen_w(u16) screen_h(u16) pressure(u16) action_button(i32) buttons(i32)
         return struct.pack(
-            ">BBQQIIII",
+            ">BBQiiHHHII",
             self.msg_type,
             self.action,
-            pointer_id,
-            position,
-            pressure_fixed,
-            action_button,
-            buttons,
+            self.pointer_id,
+            x,
+            y,
+            screen_w,
+            screen_h,
+            pressure_u16,
+            self.action_button,
+            self.buttons,
         )
 
 
 @dataclass
 class ScrollMessage(ControlMessage):
     """
-    滚动消息
-    格式: [type:1][position:8][delta:8]
+    滚动消息 (scrcpy 2.7+)
+    格式: [type:1][x:4][y:4][screen_w:2][screen_h:2][hscroll:2][vscroll:2][buttons:4]
 
-    position: 高32位是 x，低32位是 y
-    delta: 高32位是 dx，低32位是 dy
+    x, y 是绝对像素坐标
+    screen_w, screen_h 是参考分辨率
+    hscroll, vscroll 是 i16 定点数 (-1.0 ~ +1.0 → -32768 ~ 32767)
     """
     x: int
     y: int
     screen_width: int
     screen_height: int
-    dx: float = 0.0
-    dy: float = 0.0
+    hscroll: float = 0.0
+    vscroll: float = 0.0
 
     def __init__(
         self,
@@ -298,37 +295,38 @@ class ScrollMessage(ControlMessage):
         y: int,
         screen_width: int,
         screen_height: int,
-        dx: float = 0.0,
-        dy: float = 0.0,
+        hscroll: float = 0.0,
+        vscroll: float = 0.0,
     ):
         super().__init__(ControlMessageType.SCROLL)
         self.x = x
         self.y = y
         self.screen_width = screen_width
         self.screen_height = screen_height
-        self.dx = dx
-        self.dy = dy
+        self.hscroll = hscroll
+        self.vscroll = vscroll
 
     def serialize(self) -> bytes:
-        # 位置编码
-        if self.screen_width > 0 and self.screen_height > 0:
-            x_normalized = int((self.x / self.screen_width) * 0xFFFFFF)
-            y_normalized = int((self.y / self.screen_height) * 0xFFFFFF)
-        else:
-            x_normalized = self.x
-            y_normalized = self.y
+        x = max(0, min(int(self.x), 0x7FFFFFFF))
+        y = max(0, min(int(self.y), 0x7FFFFFFF))
+        screen_w = max(0, min(self.screen_width, 0xFFFF))
+        screen_h = max(0, min(self.screen_height, 0xFFFF))
 
-        # delta 编码 (浮点数转定点数)
-        dx_fixed = int(self.dx * 0xFFFF)
-        dy_fixed = int(self.dy * 0xFFFF)
+        # 滚动量: float -1.0~+1.0 → i16 定点数 (-32768~32767)
+        h_fp = max(-32768, min(int(self.hscroll * 32768), 32767))
+        v_fp = max(-32768, min(int(self.vscroll * 32768), 32767))
 
+        # 格式: type(1) x(i32) y(i32) screen_w(u16) screen_h(u16) hscroll(i16) vscroll(i16) buttons(i32)
         return struct.pack(
-            ">BIIii",
+            ">BiiHHhhI",
             self.msg_type,
-            x_normalized,
-            y_normalized,
-            dx_fixed,
-            dy_fixed,
+            x,
+            y,
+            screen_w,
+            screen_h,
+            h_fp,
+            v_fp,
+            0,  # buttons
         )
 
 
@@ -430,6 +428,7 @@ class ScrcpyControlProtocol:
         self,
         keycode: int,
         action: KeyEventAction = KeyEventAction.DOWN,
+        repeat: int = 0,
         metastate: int = MetaState.NONE,
     ) -> KeyCodeMessage:
         """
@@ -438,12 +437,13 @@ class ScrcpyControlProtocol:
         Args:
             keycode: Android 按键码
             action: 动作 (DOWN 或 UP)
+            repeat: 重复次数 (0=首次)
             metastate: Meta 键状态
 
         Returns:
             按键码消息
         """
-        return KeyCodeMessage(action, keycode, metastate)
+        return KeyCodeMessage(action, keycode, repeat, metastate)
 
     def create_text_message(self, text: str) -> TextMessage:
         """
@@ -499,10 +499,10 @@ class ScrcpyControlProtocol:
         创建滚动消息
 
         Args:
-            x: X 坐标
-            y: Y 坐标
-            dx: 水平滚动距离
-            dy: 垂直滚动距离
+            x: X 坐标 (绝对像素)
+            y: Y 坐标 (绝对像素)
+            dx: 水平滚动量 (-1.0 ~ +1.0)
+            dy: 垂直滚动量 (-1.0 ~ +1.0)
 
         Returns:
             滚动消息
@@ -512,8 +512,8 @@ class ScrcpyControlProtocol:
             y=y,
             screen_width=self.screen_width,
             screen_height=self.screen_height,
-            dx=dx,
-            dy=dy,
+            hscroll=dx,
+            vscroll=dy,
         )
 
     def create_back_message(self) -> BackOrScreenOnMessage:

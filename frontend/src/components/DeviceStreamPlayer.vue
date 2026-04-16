@@ -1,5 +1,6 @@
 <template>
-  <div class="device-player" ref="containerRef" @wheel.prevent="handleZoomWheel">
+  <div class="device-player" ref="containerRef" tabindex="0" @wheel.prevent="handleZoomWheel" @keydown="handleKeyDown" @keyup="handleKeyUp" @mousedown="focusPlayer">
+    <div class="video-wrapper" ref="videoWrapperRef">
     <div class="zoom-container">
     <!-- 视频元素 (WebRTC 或 jmuxer MSE fallback) -->
     <video
@@ -56,105 +57,47 @@
       <p>设备已断开</p>
       <el-button type="primary" @click="reconnect">重新连接</el-button>
     </div>
+    </div>
 
-    <!-- 控制栏 -->
+    <!-- 控制栏 (视频下方，不遮挡视频) -->
     <div class="control-bar" v-show="connected">
-      <div class="control-left">
-        <el-tooltip content="返回键" placement="top">
-          <el-button circle size="small" @click="sendBackKey">
-            <el-icon><ArrowLeft /></el-icon>
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="主页键" placement="top">
-          <el-button circle size="small" @click="sendHomeKey">
-            <el-icon><HomeFilled /></el-icon>
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="菜单键" placement="top">
-          <el-button circle size="small" @click="sendMenuKey">
-            <el-icon><Menu /></el-icon>
-          </el-button>
-        </el-tooltip>
-      </div>
-      <div class="control-right">
-        <!-- 连接状态指示器 -->
-        <div class="connection-status" :class="connectionStatusClass">
-          <span class="status-dot"></span>
-          <span>{{ connectionStatusLabel }}</span>
-        </div>
-        <!-- 延迟指示器（常驻显示） -->
-        <div class="latency-badge" :class="latencyStatusClass" v-show="connected">
-          <span class="latency-dot"></span>
-          <span>{{ latency }}ms</span>
-        </div>
-        <el-tooltip :content="protocolTooltip" placement="top">
-          <el-tag :type="protocolTagType" size="small">
-            {{ protocolLabel }}
-          </el-tag>
-        </el-tooltip>
-        <el-tooltip content="截图" placement="top">
-          <el-button circle size="small" @click="takeScreenshot">
-            <el-icon><Camera /></el-icon>
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="全屏" placement="top">
-          <el-button circle size="small" @click="toggleFullscreen">
-            <el-icon><FullScreen /></el-icon>
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="缩小" placement="top">
-          <el-button circle size="small" @click="zoomOut">
-            <el-icon><ZoomOut /></el-icon>
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="放大" placement="top">
-          <el-button circle size="small" @click="zoomIn">
-            <el-icon><ZoomIn /></el-icon>
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="适应窗口" placement="top">
-          <el-button circle size="small" @click="zoomReset">
-            <el-icon><Rank /></el-icon>
-          </el-button>
-        </el-tooltip>
-      </div>
-    </div>
-
-    <!-- 统计信息 -->
-    <div class="stats-overlay" v-if="showStats && connected">
-      <div>协议: {{ activeProtocol?.toUpperCase() }}</div>
-      <div>FPS: {{ fps }}</div>
-      <div class="latency-info">
-        <span>延迟: {{ latency }}ms</span>
-        <span class="latency-indicator" :class="latencyStatusClass"></span>
-      </div>
-      <div>帧: {{ frameCount }}</div>
-      <div v-if="droppedFrames > 0" class="stat-warning">丢帧: {{ droppedFrames }}</div>
-      <div v-if="jitter > 0">抖动: {{ jitter.toFixed(2) }}ms</div>
-      <div v-if="decoderStats && decoderStats.latency" class="stat-detail">
-        P95: {{ decoderStats.latency.p95.toFixed(1) }}ms
-      </div>
-    </div>
-
-    <!-- 调试覆盖层 (诊断黑屏问题) -->
-    <div class="debug-overlay" v-if="connected && activeProtocol === 'websocket'">
-      <div :class="useJmuxer ? 'debug-ok' : (debugInfo.webCodecsAvailable ? 'debug-ok' : 'debug-err')">
-        {{ useJmuxer ? 'MSE(jmuxer)' : (debugInfo.webCodecsAvailable ? 'WebCodecs' : 'NO Decoder') }}
-      </div>
-      <div v-if="!useJmuxer" :class="debugInfo.decoderInitSuccess ? 'debug-ok' : 'debug-err'">
-        Decoder: {{ debugInfo.decoderInitSuccess ? 'OK' : 'FAIL' }}
-      </div>
-      <div>Codec: {{ debugInfo.codecString || '---' }}</div>
-      <div>SPS: {{ debugInfo.spsFound ? 'OK' : 'NO' }} | PPS: {{ debugInfo.ppsFound ? 'OK' : 'NO' }}</div>
-      <div>Frames: {{ frameCount }} | Decoded: {{ debugInfo.framesDecoded }}</div>
-      <div v-if="debugInfo.lastError" class="debug-err">ERR: {{ debugInfo.lastError }}</div>
+      <el-tooltip content="返回键" placement="top">
+        <el-button circle size="small" @click="sendBackKey">
+          <el-icon><ArrowLeft /></el-icon>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="主页键" placement="top">
+        <el-button circle size="small" @click="sendHomeKey">
+          <el-icon><HomeFilled /></el-icon>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="菜单键" placement="top">
+        <el-button circle size="small" @click="sendMenuKey">
+          <el-icon><Menu /></el-icon>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="截图" placement="top">
+        <el-button circle size="small" @click="takeScreenshot">
+          <el-icon><Camera /></el-icon>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="音量+" placement="top">
+        <el-button circle size="small" @click="sendVolumeUp">
+          <el-icon><Microphone /></el-icon>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="音量-" placement="top">
+        <el-button circle size="small" @click="sendVolumeDown">
+          <el-icon><Mute /></el-icon>
+        </el-button>
+      </el-tooltip>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { Loading, VideoPause, ArrowLeft, HomeFilled, Menu, Camera, FullScreen, ZoomIn, ZoomOut, Rank } from '@element-plus/icons-vue'
+import { Loading, VideoPause, ArrowLeft, HomeFilled, Menu, Camera, Microphone, Mute } from '@element-plus/icons-vue'
 import {
   UnifiedDeviceClient,
   createUnifiedDeviceClient,
@@ -208,6 +151,7 @@ const userStore = useUserStore()
 
 // Refs
 const containerRef = ref<HTMLDivElement>()
+const videoWrapperRef = ref<HTMLDivElement>()
 const canvasRef = ref<HTMLCanvasElement>()
 const videoRef = ref<HTMLVideoElement>()
 const loading = ref(true)
@@ -227,6 +171,8 @@ const fps = ref(0)
 const latency = ref(0)
 const jitter = ref(0)
 const frameCount = ref(0)
+const videoWidth = ref(0)
+const videoHeight = ref(0)
 const bytesReceived = ref(0)
 const droppedFrames = ref(0)  // 丢帧数
 const decoderStats = ref<FrameStats | null>(null)  // 解码器统计
@@ -333,12 +279,12 @@ onMounted(() => {
   }
 
   // 自动适应容器大小
-  if (containerRef.value) {
+  if (videoWrapperRef.value) {
     calculateFitScale()
     resizeObserver = new ResizeObserver(() => {
       calculateFitScale()
     })
-    resizeObserver.observe(containerRef.value)
+    resizeObserver.observe(videoWrapperRef.value)
   }
 
   if (props.autoConnect) {
@@ -651,6 +597,16 @@ function handleError(error: Error) {
 function handleFrame(frame: VideoFrame) {
   if (activeProtocol.value !== 'websocket') return
 
+  // 记录视频实际分辨率
+  if (frame.width && frame.height && !videoWidth.value) {
+    videoWidth.value = frame.width
+    videoHeight.value = frame.height
+    if (canvasRef.value) {
+      canvasRef.value.width = frame.width
+      canvasRef.value.height = frame.height
+    }
+  }
+
   if (useJmuxer && jmuxerInstance) {
     // jmuxer MSE fallback — 直接喂 Annex B 数据（参考 manatee 项目用法，不传 duration）
     const data = new Uint8Array(frame.data)
@@ -729,21 +685,60 @@ function handleStateChange(state: ConnectionState) {
 }
 
 /**
- * 坐标转换：屏幕坐标 -> 设备坐标
+ * 坐标转换：屏幕坐标 -> 设备相对坐标 (0.0-1.0)
+ * 返回相对坐标，Agent 会根据实际设备尺寸进行转换
  */
+function getObjectFitContentRect(el: HTMLElement, naturalWidth: number, naturalHeight: number) {
+  const rect = el.getBoundingClientRect()
+  const elWidth = rect.width
+  const elHeight = rect.height
+  if (naturalWidth <= 0 || naturalHeight <= 0 || elWidth <= 0 || elHeight <= 0) {
+    return { left: 0, top: 0, width: elWidth, height: elHeight }
+  }
+  const elRatio = elWidth / elHeight
+  const contentRatio = naturalWidth / naturalHeight
+  let contentWidth: number, contentHeight: number
+  if (contentRatio > elRatio) {
+    contentWidth = elWidth
+    contentHeight = elWidth / contentRatio
+  } else {
+    contentHeight = elHeight
+    contentWidth = elHeight * contentRatio
+  }
+  return { left: (elWidth - contentWidth) / 2, top: (elHeight - contentHeight) / 2, width: contentWidth, height: contentHeight }
+}
+
 function screenToDevice(screenX: number, screenY: number): { x: number; y: number } {
   const targetEl = (activeProtocol.value === 'webrtc' || useJmuxer) ? videoRef.value : canvasRef.value
   if (!targetEl) return { x: 0, y: 0 }
-
   const rect = targetEl.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 }
-
-  const x = Math.max(0, Math.min(rect.width, screenX - rect.left))
-  const y = Math.max(0, Math.min(rect.height, screenY - rect.top))
-
+  const relX = screenX - rect.left
+  const relY = screenY - rect.top
+  let contentX: number, contentY: number, contentW: number, contentH: number
+  if (targetEl instanceof HTMLVideoElement) {
+    const naturalW = targetEl.videoWidth || videoWidth.value || props.width
+    const naturalH = targetEl.videoHeight || videoHeight.value || props.height
+    const contentRect = getObjectFitContentRect(targetEl, naturalW, naturalH)
+    contentX = relX - contentRect.left
+    contentY = relY - contentRect.top
+    contentW = contentRect.width
+    contentH = contentRect.height
+  } else {
+    contentX = relX
+    contentY = relY
+    contentW = rect.width
+    contentH = rect.height
+  }
+  if (contentW <= 0 || contentH <= 0) return { x: 0, y: 0 }
+  if (contentX < 0 || contentY < 0 || contentX > contentW || contentY > contentH) return { x: 0, y: 0 }
+  // 直接返回设备像素坐标
+  const deviceW = videoWidth.value || props.width
+  const deviceH = videoHeight.value || props.height
+  if (deviceW <= 0 || deviceH <= 0) return { x: 0, y: 0 }
   return {
-    x: Math.round((x / rect.width) * props.deviceWidth),
-    y: Math.round((y / rect.height) * props.deviceHeight),
+    x: Math.round((contentX / contentW) * deviceW),
+    y: Math.round((contentY / contentH) * deviceH),
   }
 }
 
@@ -751,23 +746,27 @@ function screenToDevice(screenX: number, screenY: number): { x: number; y: numbe
  * 显示触摸指示器
  */
 function showTouchIndicator(x: number, y: number) {
-  if (!containerRef.value) return
-
+  if (!videoWrapperRef.value) return
   const targetEl = (activeProtocol.value === 'webrtc' || useJmuxer) ? videoRef.value : canvasRef.value
   if (!targetEl) return
-
-  const containerRect = containerRef.value.getBoundingClientRect()
+  const wrapperRect = videoWrapperRef.value.getBoundingClientRect()
   const targetRect = targetEl.getBoundingClientRect()
-  const relX = Math.max(0, Math.min(1, x / props.deviceWidth))
-  const relY = Math.max(0, Math.min(1, y / props.deviceHeight))
-
-  touchIndicator.value = {
-    show: true,
-    style: {
-      left: `${targetRect.left - containerRect.left + relX * targetRect.width}px`,
-      top: `${targetRect.top - containerRect.top + relY * targetRect.height}px`,
-    },
+  const deviceW = videoWidth.value || props.width
+  const deviceH = videoHeight.value || props.height
+  const relX = deviceW > 0 ? Math.max(0, Math.min(1, x / deviceW)) : 0
+  const relY = deviceH > 0 ? Math.max(0, Math.min(1, y / deviceH)) : 0
+  let indicatorX: number, indicatorY: number
+  if (targetEl instanceof HTMLVideoElement) {
+    const naturalW = targetEl.videoWidth || videoWidth.value || props.width
+    const naturalH = targetEl.videoHeight || videoHeight.value || props.height
+    const contentRect = getObjectFitContentRect(targetEl, naturalW, naturalH)
+    indicatorX = targetRect.left - wrapperRect.left + contentRect.left + relX * contentRect.width
+    indicatorY = targetRect.top - wrapperRect.top + contentRect.top + relY * contentRect.height
+  } else {
+    indicatorX = targetRect.left - wrapperRect.left + relX * targetRect.width
+    indicatorY = targetRect.top - wrapperRect.top + relY * targetRect.height
   }
+  touchIndicator.value = { show: true, style: { left: `${indicatorX}px`, top: `${indicatorY}px` } }
 }
 
 /**
@@ -885,6 +884,97 @@ function sendMenuKey() {
   sendKeyEvent({ keycode: 187, action: 'press' })
 }
 
+function sendVolumeUp() {
+  sendKeyEvent({ keycode: 24, action: 'press' })
+}
+
+function sendVolumeDown() {
+  sendKeyEvent({ keycode: 25, action: 'press' })
+}
+
+const AndroidKey: Record<string, number> = {
+  A: 29, B: 30, C: 31, D: 32, E: 33, F: 34, G: 35, H: 36,
+  I: 37, J: 38, K: 39, L: 40, M: 41, N: 42, O: 43, P: 44,
+  Q: 45, R: 46, S: 47, T: 48, U: 49, V: 50, W: 51, X: 52,
+  Y: 53, Z: 54,
+  KEY_0: 7, KEY_1: 8, KEY_2: 9, KEY_3: 10, KEY_4: 11,
+  KEY_5: 12, KEY_6: 13, KEY_7: 14, KEY_8: 15, KEY_9: 16,
+  ENTER: 66, BACKSPACE: 67, TAB: 61, SPACE: 62,
+  DPAD_UP: 19, DPAD_DOWN: 20, DPAD_LEFT: 21, DPAD_RIGHT: 22,
+  DEL: 112, FORWARD_DEL: 112, MOVE_HOME: 122, MOVE_END: 123,
+  ESCAPE: 111,
+  F1: 131, F2: 132, F3: 133, F4: 134, F5: 135,
+  F6: 136, F7: 137, F8: 138, F9: 139, F10: 140, F11: 141, F12: 142,
+  PAGE_UP: 92, PAGE_DOWN: 93,
+  COMMA: 55, PERIOD: 56, SLASH: 76, SEMICOLON: 74,
+  APOSTROPHE: 75, GRAVE: 68, LEFT_BRACKET: 71, RIGHT_BRACKET: 72,
+  BACKSLASH: 73, MINUS: 69, EQUALS: 70,
+}
+
+function codeToAndroid(code: string): number | null {
+  const map: Record<string, number> = {
+    KeyA: AndroidKey.A, KeyB: AndroidKey.B, KeyC: AndroidKey.C, KeyD: AndroidKey.D,
+    KeyE: AndroidKey.E, KeyF: AndroidKey.F, KeyG: AndroidKey.G, KeyH: AndroidKey.H,
+    KeyI: AndroidKey.I, KeyJ: AndroidKey.J, KeyK: AndroidKey.K, KeyL: AndroidKey.L,
+    KeyM: AndroidKey.M, KeyN: AndroidKey.N, KeyO: AndroidKey.O, KeyP: AndroidKey.P,
+    KeyQ: AndroidKey.Q, KeyR: AndroidKey.R, KeyS: AndroidKey.S, KeyT: AndroidKey.T,
+    KeyU: AndroidKey.U, KeyV: AndroidKey.V, KeyW: AndroidKey.W, KeyX: AndroidKey.X,
+    KeyY: AndroidKey.Y, KeyZ: AndroidKey.Z,
+    Digit0: AndroidKey.KEY_0, Digit1: AndroidKey.KEY_1, Digit2: AndroidKey.KEY_2,
+    Digit3: AndroidKey.KEY_3, Digit4: AndroidKey.KEY_4, Digit5: AndroidKey.KEY_5,
+    Digit6: AndroidKey.KEY_6, Digit7: AndroidKey.KEY_7, Digit8: AndroidKey.KEY_8,
+    Digit9: AndroidKey.KEY_9,
+    Enter: AndroidKey.ENTER, Backspace: AndroidKey.BACKSPACE, Tab: AndroidKey.TAB,
+    Space: AndroidKey.SPACE,
+    ArrowUp: AndroidKey.DPAD_UP, ArrowDown: AndroidKey.DPAD_DOWN,
+    ArrowLeft: AndroidKey.DPAD_LEFT, ArrowRight: AndroidKey.DPAD_RIGHT,
+    Delete: AndroidKey.DEL, Home: AndroidKey.MOVE_HOME, End: AndroidKey.MOVE_END,
+    Escape: AndroidKey.ESCAPE,
+    F1: AndroidKey.F1, F2: AndroidKey.F2, F3: AndroidKey.F3, F4: AndroidKey.F4,
+    F5: AndroidKey.F5, F6: AndroidKey.F6, F7: AndroidKey.F7, F8: AndroidKey.F8,
+    F9: AndroidKey.F9, F10: AndroidKey.F10, F11: AndroidKey.F11, F12: AndroidKey.F12,
+    PageUp: AndroidKey.PAGE_UP, PageDown: AndroidKey.PAGE_DOWN,
+    Comma: AndroidKey.COMMA, Period: AndroidKey.PERIOD, Slash: AndroidKey.SLASH,
+    Semicolon: AndroidKey.SEMICOLON, Quote: AndroidKey.APOSTROPHE,
+    BracketLeft: AndroidKey.LEFT_BRACKET, BracketRight: AndroidKey.RIGHT_BRACKET,
+    Backslash: AndroidKey.BACKSLASH, Minus: AndroidKey.MINUS, Equal: AndroidKey.EQUALS,
+    Backquote: AndroidKey.GRAVE,
+  }
+  return map[code] ?? null
+}
+
+function focusPlayer() {
+  containerRef.value?.focus()
+}
+
+function handleKeyDown(e: KeyboardEvent) {
+  if (!client || !connected.value) return
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault()
+    return
+  }
+  if (e.key.length === 1 && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault()
+    client.sendText({ text: e.key })
+    return
+  }
+  const keycode = codeToAndroid(e.code)
+  if (keycode !== null) {
+    e.preventDefault()
+    sendKeyEvent({ keycode, action: 'down' })
+  }
+}
+
+function handleKeyUp(e: KeyboardEvent) {
+  if (!client || !connected.value) return
+  if (e.ctrlKey || e.metaKey) return
+  const keycode = codeToAndroid(e.code)
+  if (keycode !== null) {
+    e.preventDefault()
+    sendKeyEvent({ keycode, action: 'up' })
+  }
+}
+
 function takeScreenshot() {
   const targetEl = (activeProtocol.value === 'webrtc' || useJmuxer) ? videoRef.value : canvasRef.value
   if (!targetEl) return
@@ -893,8 +983,8 @@ function takeScreenshot() {
 
   if (targetEl instanceof HTMLVideoElement) {
     const tempCanvas = document.createElement('canvas')
-    tempCanvas.width = props.width
-    tempCanvas.height = props.height
+    tempCanvas.width = videoWidth.value || props.width
+    tempCanvas.height = videoHeight.value || props.height
     const ctx = tempCanvas.getContext('2d')
     if (!ctx) return
 
@@ -925,10 +1015,10 @@ function toggleFullscreen() {
 
 // 自动适应容器大小
 function calculateFitScale() {
-  if (!containerRef.value) return
+  if (!videoWrapperRef.value) return
   nextTick(() => {
-    if (!containerRef.value) return
-    const rect = containerRef.value.getBoundingClientRect()
+    if (!videoWrapperRef.value) return
+    const rect = videoWrapperRef.value.getBoundingClientRect()
     if (rect.width <= 0) return
 
     // 可用最大高度 (视口减去 UI 元素占用)
@@ -996,18 +1086,31 @@ defineExpose({
   position: relative;
   background: #000;
   border-radius: 8px;
-  overflow: hidden;
+  overflow: visible;
   user-select: none;
   width: 100%;
+  max-width: 320px;
   margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.device-player:focus {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
+}
+.video-wrapper {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  background: #000;
+  border-radius: 8px;
+  overflow: hidden;
   display: flex;
   justify-content: center;
   align-items: center;
-  aspect-ratio: 9/16;
-  max-width: 320px;
-  max-height: 568px;
 }
-
 .zoom-container {
   width: 100%;
   height: 100%;
@@ -1015,23 +1118,20 @@ defineExpose({
   justify-content: center;
   align-items: center;
 }
-
 .webrtc-video {
   display: block;
   cursor: pointer;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
-  width: 100%;
-  height: 100%;
 }
-
 .video-canvas {
   display: block;
   cursor: pointer;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
-  width: 100%;
-  height: 100%;
 }
-
 .touch-indicator {
   position: absolute;
   width: 40px;
@@ -1043,18 +1143,10 @@ defineExpose({
   pointer-events: none;
   animation: touch-pulse 0.3s ease-out;
 }
-
 @keyframes touch-pulse {
-  0% {
-    transform: translate(-50%, -50%) scale(0.5);
-    opacity: 1;
-  }
-  100% {
-    transform: translate(-50%, -50%) scale(1);
-    opacity: 0.5;
-  }
+  0% { transform: translate(-50%, -50%) scale(0.5); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: 0.5; }
 }
-
 .loading-overlay,
 .disconnect-overlay {
   position: absolute;
@@ -1067,204 +1159,16 @@ defineExpose({
   color: #fff;
   gap: 16px;
 }
-
 .control-bar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
   display: flex;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
-  padding: 8px 16px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.7));
-  opacity: 0;
-  transition: opacity 0.3s;
-}
-
-.device-player:hover .control-bar {
-  opacity: 1;
-}
-
-.control-left,
-.control-right {
-  display: flex;
-  align-items: center;
+  padding: 4px 8px;
+  width: 100%;
   gap: 8px;
+  flex-wrap: wrap;
 }
-
 .stats-overlay {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 8px 12px;
-  background: rgba(0, 0, 0, 0.6);
-  border-radius: 4px;
-  font-size: 12px;
-  color: #fff;
-  font-family: monospace;
-  line-height: 1.6;
-}
-
-.stat-warning {
-  color: #ff9800;
-}
-
-.stat-detail {
-  color: #4caf50;
-  font-size: 11px;
-}
-
-.latency-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.latency-indicator {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-/* 连接状态指示器 */
-.connection-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #fff;
-  transition: all 0.3s ease;
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  animation: pulse 2s infinite;
-}
-
-.status-connecting {
-  background-color: #ff9800;
-}
-.status-connecting .status-dot {
-  background-color: #fff;
-  animation: pulse 1s infinite;
-}
-
-.status-connected {
-  background-color: #4caf50;
-}
-.status-connected .status-dot {
-  background-color: #fff;
-  animation: none;
-}
-
-.status-disconnected {
-  background-color: #f44336;
-}
-.status-disconnected .status-dot {
-  background-color: #fff;
-  animation: pulse 1.5s infinite;
-}
-
-.latency-low {
-  background-color: #4caf50;
-  box-shadow: 0 0 5px #4caf50;
-}
-
-.latency-medium {
-  background-color: #ff9800;
-  box-shadow: 0 0 5px #ff9800;
-}
-
-.latency-high {
-  background-color: #f44336;
-  box-shadow: 0 0 5px #f44336;
-  animation: pulse 1.5s infinite;
-}
-
-/* 控制栏延迟徽章（常驻显示） */
-.latency-badge {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 600;
-  font-family: monospace;
-  color: #fff;
-  transition: all 0.3s ease;
-}
-
-.latency-badge .latency-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  animation: pulse-dot 2s infinite;
-}
-
-.latency-badge.latency-low {
-  background: rgba(76, 175, 80, 0.85);
-}
-.latency-badge.latency-low .latency-dot {
-  background: #a5d6a7;
-}
-
-.latency-badge.latency-medium {
-  background: rgba(255, 152, 0, 0.85);
-}
-.latency-badge.latency-medium .latency-dot {
-  background: #ffcc80;
-}
-
-.latency-badge.latency-high {
-  background: rgba(244, 67, 54, 0.85);
-}
-.latency-badge.latency-high .latency-dot {
-  background: #ef9a9a;
-}
-
-@keyframes pulse {
-  0% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(1.2);
-    opacity: 0.8;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-.debug-overlay {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  padding: 6px 10px;
-  background: rgba(0, 0, 0, 0.75);
-  border-radius: 4px;
-  font-size: 11px;
-  color: #ccc;
-  font-family: monospace;
-  line-height: 1.5;
-  pointer-events: none;
-  z-index: 10;
-}
-
-.debug-ok {
-  color: #4caf50;
-}
-
-.debug-err {
-  color: #f44336;
+  display: none;
 }
 </style>
