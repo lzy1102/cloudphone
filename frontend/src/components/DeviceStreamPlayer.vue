@@ -948,11 +948,15 @@ function handleKeyDown(e: KeyboardEvent) {
     e.preventDefault()
     return
   }
+  // 可打印字符：只用 sendText，首次 keydown 发送，忽略 repeat
   if (e.key.length === 1 && !e.altKey && !e.ctrlKey && !e.metaKey) {
     e.preventDefault()
-    client.sendText({ text: e.key })
+    if (!e.repeat) {
+      client.sendText({ text: e.key })
+    }
     return
   }
+  // 特殊键：用 sendKeyEvent
   const keycode = codeToAndroid(e.code)
   if (keycode !== null) {
     e.preventDefault()
@@ -963,6 +967,9 @@ function handleKeyDown(e: KeyboardEvent) {
 function handleKeyUp(e: KeyboardEvent) {
   if (!client || !connected.value) return
   if (e.ctrlKey || e.metaKey) return
+  // 可打印字符：忽略（已由 keydown 的 sendText 处理）
+  if (e.key.length === 1) return
+  // 特殊键：用 sendKeyEvent
   const keycode = codeToAndroid(e.code)
   if (keycode !== null) {
     e.preventDefault()
