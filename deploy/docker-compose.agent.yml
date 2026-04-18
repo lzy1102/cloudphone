@@ -42,6 +42,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - agent_data:/data
+      - ./agent:/app          # 本地代码挂载，改代码后 restart 即可生效
       # KVM 设备 - 已禁用，防止服务器崩溃
       # - /dev/kvm:/dev/kvm
     extra_hosts:

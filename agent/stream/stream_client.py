@@ -362,7 +362,7 @@ class StreamServerClient:
                                 
                                 scrcpy_success = await scrcpy_manager.start_capture(
                                     device_id=conn.device_id,
-                                    adb_serial=adb_serial,
+                                    device_serial=adb_serial,
                                     frame_callback=frame_callback,
                                 )
                                 if scrcpy_success:
@@ -715,9 +715,12 @@ class StreamServerClient:
                             # 取消监控任务（防止触发重连）
                             if conn._monitor_task and not conn._monitor_task.done():
                                 conn._monitor_task.cancel()
-                            # 清理连接（关闭 WebSocket、停止 scrcpy）
-                            await self._cleanup_connection(device_id)
-                            logger.info(f"[CONTROL] 设备 {device_id} 连接已清理")
+                            # 注意：不能在这里调用 _cleanup_connection！
+                            # _cleanup_connection 会 cancel _receive_task（即当前任务自身），
+                            # 导致 CancelledError 在清理 scrcpy 和关闭 WebSocket 之前就中断。
+                            # scrcpy 的清理由 _start_scrcpy_capture 的 finally 块负责。
+                            # WebSocket 关闭由 Stream Server 端（DisconnectAgent）负责。
+                            break
                         # 忽略其他消息类型 (video_frame 是二进制，不在这里处理)
 
                     except json.JSONDecodeError:
@@ -727,6 +730,7 @@ class StreamServerClient:
 
                 elif msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSED):
                     logger.info(f"[CONTROL] WebSocket 已关闭, device_id: {device_id}")
+                    conn.connected = False  # 通知 scrcpy 推流循环退出
                     break
 
         except asyncio.CancelledError:
@@ -734,6 +738,11 @@ class StreamServerClient:
         except Exception as e:
             logger.error(f"[CONTROL] 接收控制消息异常, device_id: {device_id}, error: {e}")
         finally:
+            # 无论因何种原因退出，都设置 _stop_event 阻止 monitor 自动重连
+            # 场景：WebSocket 被 Stream Server 关闭（用户断开后服务端断开 Agent WebSocket），
+            # 但 user_disconnected 消息可能还没到达或根本没发。
+            # 不设置 _stop_event 的话，monitor 会认为是临时断网而触发重连 → 死循环。
+            conn._stop_event.set()
             logger.info(f"[CONTROL] 控制消息接收器已停止, device_id: {device_id}")
 
     async def send_input(self, device_id: str, input_type: str, data: dict) -> bool:

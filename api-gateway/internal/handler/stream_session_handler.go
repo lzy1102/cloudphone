@@ -27,17 +27,24 @@ type StreamClientInterface interface {
 	RefreshDeviceLock(ctx context.Context, deviceID, sessionID string, ttl time.Duration) error
 }
 
+// AgentStreamClient Agent 流命令接口
+type AgentStreamClient interface {
+	DisconnectStream(ctx context.Context, agentID, deviceID string) error
+}
+
 // StreamSessionHandler 流会话处理器
 type StreamSessionHandler struct {
 	deviceService DeviceServiceInterface
 	streamClient  StreamClientInterface
+	agentClient   AgentStreamClient
 }
 
 // NewStreamSessionHandler 创建流会话处理器
-func NewStreamSessionHandler(deviceService DeviceServiceInterface, streamClient StreamClientInterface) *StreamSessionHandler {
+func NewStreamSessionHandler(deviceService DeviceServiceInterface, streamClient StreamClientInterface, agentClient AgentStreamClient) *StreamSessionHandler {
 	return &StreamSessionHandler{
 		deviceService: deviceService,
 		streamClient:  streamClient,
+		agentClient:   agentClient,
 	}
 }
 
@@ -209,6 +216,18 @@ func (h *StreamSessionHandler) ReleaseSession(c *gin.Context) {
 		// 其他错误返回给客户端
 		response.Error(c, err)
 		return
+	}
+
+	// 通过 NATS 通知 Agent 停止推流（更可靠，不依赖 WS 链路）
+	if h.agentClient != nil && device.AgentID != "" {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := h.agentClient.DisconnectStream(ctx, device.AgentID, device.DeviceID); err != nil {
+				// 非致命错误：Agent 可能已经断开或设备不存在
+				// Stream Server 的 WS 断开仍会兜底清理
+			}
+		}()
 	}
 
 	response.Success(c, gin.H{

@@ -104,14 +104,14 @@ func (m *mockWebSocketConn) GetSentMessages() [][]byte {
 
 // TestHub_NewHub 测试 Hub 创建
 func TestHub_NewHub(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	assert.NotNil(t, hub)
 	assert.True(t, hub.running)
 }
 
 // TestHub_ConnectUserByJWT 测试用户通过 JWT 连接
 func TestHub_ConnectUserByJWT(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -158,7 +158,7 @@ func TestHub_ConnectUserByJWT(t *testing.T) {
 
 // TestHub_ConnectAgentByJWT 测试 Agent 通过 JWT 连接
 func TestHub_ConnectAgentByJWT(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -194,7 +194,7 @@ func TestHub_ConnectAgentByJWT(t *testing.T) {
 
 // TestHub_DeviceOccupancy 测试设备占用检查
 func TestHub_DeviceOccupancy(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	deviceID := "device-001"
@@ -241,7 +241,7 @@ func TestHub_DeviceOccupancy(t *testing.T) {
 
 // TestHub_RouteToAgent 测试消息路由到 Agent
 func TestHub_RouteToAgent(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -294,7 +294,7 @@ func TestHub_RouteToAgent(t *testing.T) {
 
 // TestHub_RouteToUser 测试消息路由到用户
 func TestHub_RouteToUser(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -350,7 +350,7 @@ func TestHub_RouteToUser(t *testing.T) {
 
 // TestHub_DisconnectUser 测试用户断开连接
 func TestHub_DisconnectUser(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -404,7 +404,7 @@ func TestHub_DisconnectUser(t *testing.T) {
 
 // TestHub_DisconnectAgent 测试 Agent 断开连接
 func TestHub_DisconnectAgent(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -454,7 +454,7 @@ func TestHub_DisconnectAgent(t *testing.T) {
 
 // TestHub_CleanupSession 测试会话清理
 func TestHub_CleanupSession(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -495,7 +495,7 @@ func TestHub_CleanupSession(t *testing.T) {
 
 // TestHub_GetStats 测试获取统计信息
 func TestHub_GetStats(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	// 初始状态
@@ -547,7 +547,7 @@ func TestHub_GetStats(t *testing.T) {
 
 // TestHub_ConcurrentConnections 测试并发连接
 func TestHub_ConcurrentConnections(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	var wg sync.WaitGroup
@@ -608,7 +608,7 @@ func TestHub_ConcurrentConnections(t *testing.T) {
 
 // TestHub_MultipleSessionsPerDevice 测试同一设备多会话
 func TestHub_MultipleSessionsPerDevice(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	deviceID := "device-shared"
@@ -650,7 +650,7 @@ func TestHub_MultipleSessionsPerDevice(t *testing.T) {
 
 // TestHub_MessageOrdering 测试消息顺序
 func TestHub_MessageOrdering(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -732,7 +732,7 @@ func TestHub_SessionExpiration(t *testing.T) {
 
 // TestHub_BufferOverflow 测试缓冲区溢出处理
 func TestHub_BufferOverflow(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -780,7 +780,7 @@ func TestHub_BufferOverflow(t *testing.T) {
 
 // TestHub_GetAgentSession 测试获取 Agent 会话
 func TestHub_GetAgentSession(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -810,7 +810,7 @@ func TestHub_GetAgentSession(t *testing.T) {
 
 // TestHub_FullSessionLifeCycle 测试完整会话生命周期
 func TestHub_FullSessionLifeCycle(t *testing.T) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -892,7 +892,7 @@ func TestHub_FullSessionLifeCycle(t *testing.T) {
 
 // BenchmarkHub_RouteToUser 基准测试：用户路由性能
 func BenchmarkHub_RouteToUser(b *testing.B) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()
@@ -921,7 +921,7 @@ func BenchmarkHub_RouteToUser(b *testing.B) {
 
 // BenchmarkHub_RouteToAgent 基准测试：Agent 路由性能
 func BenchmarkHub_RouteToAgent(b *testing.B) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	sessionID := jwt.GenerateSessionID()

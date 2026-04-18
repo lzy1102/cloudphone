@@ -22,7 +22,7 @@ func init() {
 
 // setupTestHandler 设置测试用的 handler
 func setupTestHandler(t *testing.T) (*Handler, *Hub, *jwt.SessionManager) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 	handler := NewHandler(hub, zap.NewNop(), "test-secret")
 
@@ -652,7 +652,7 @@ func TestIntegration(t *testing.T) {
 
 // BenchmarkHub_SessionCreation 基准测试：会话创建性能
 func BenchmarkHub_SessionCreation(b *testing.B) {
-	hub := NewHub(zap.NewNop())
+	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
 
 	b.ResetTimer()

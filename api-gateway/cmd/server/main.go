@@ -306,7 +306,7 @@ func main() {
 	recycleHandler := handler.NewRecycleHandler(recycleService)
 	proxyHandler := handler.NewProxyHandler(deviceService)
 	billingHandler := handler.NewBillingHandler(billingService)
-	streamSessionHandler := handler.NewStreamSessionHandler(deviceService, streamClient)
+	streamSessionHandler := handler.NewStreamSessionHandler(deviceService, streamClient, agentClient)
 
 	// 初始化 WebSocket Hub 和 Handler (本地模式，兼容单机部署)
 	wsHub := websocket.NewHub(log, deviceRepo)

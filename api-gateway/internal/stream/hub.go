@@ -4,10 +4,12 @@
 package stream
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/cloudphone/api-gateway/pkg/jwt"
+	"github.com/nats-io/nats.go"
 	"go.uber.org/zap"
 )
 
@@ -59,6 +61,9 @@ type Hub struct {
 	// 设备会话映射: deviceID -> sessionID（确保一设备一会话）
 	deviceSessions sync.Map
 
+	// NATS 连接（用于通知 Agent 断开）
+	nc *nats.Conn
+
 	// 日志
 	log *zap.Logger
 
@@ -81,9 +86,10 @@ type HubStats struct {
 }
 
 // NewHub 创建 Hub
-func NewHub(log *zap.Logger) *Hub {
+func NewHub(log *zap.Logger, nc *nats.Conn) *Hub {
 	return &Hub{
 		log:     log,
+		nc:      nc,
 		running: true,
 	}
 }
@@ -113,7 +119,7 @@ func (h *Hub) ConnectUserByJWT(claims *jwt.SessionClaims, userConn *UserConnecti
 	sessionID := claims.SessionID
 	deviceID := claims.DeviceID
 
-	// ⭐ 关键修复：检查设备是否已有旧会话（可能是残留的），清理后再创建新会话
+	// 检查设备是否已有旧会话（可能是残留的），清理后再创建新会话
 	if existingSessionID, ok := h.deviceSessions.Load(deviceID); ok {
 		if existingSession, ok := h.sessions.Load(existingSessionID); ok {
 			s := existingSession.(*Session)
@@ -124,17 +130,16 @@ func (h *Hub) ConnectUserByJWT(claims *jwt.SessionClaims, userConn *UserConnecti
 					zap.String("old_session_id", s.ID),
 					zap.String("new_session_id", sessionID),
 				)
+				// 通过 NATS 通知旧 Agent 停止推流
+				if h.nc != nil && s.AgentID != "" {
+					go h.nc.Publish(fmt.Sprintf("command.%s.stream.disconnect", s.AgentID), []byte(fmt.Sprintf(`{"device_id":"%s"}`, deviceID)))
+				}
 				// 关闭旧连接
 				if s.UserConn != nil {
 					s.UserConn.Conn.Close()
 					s.UserConn = nil
 				}
 				if s.AgentConn != nil {
-					// 通知 Agent 旧会话被清理
-					select {
-					case s.AgentConn.Send <- []byte(`{"type":"session_replaced"}`):
-					default:
-					}
 					s.AgentConn.Conn.Close()
 					s.AgentConn = nil
 				}
@@ -279,34 +284,13 @@ func (h *Hub) DisconnectUser(sessionID string) {
 			zap.String("device_id", session.DeviceID),
 		)
 
-		// ⭐ 关键修复：通知 Agent 停止推流（防止推流到新设备时旧流仍在推送）
-		if session.AgentConn != nil {
-			select {
-			case session.AgentConn.Send <- []byte(`{"type":"user_disconnected"}`):
-				h.log.Info("Sent user_disconnected notification to Agent",
-					zap.String("session_id", sessionID),
-					zap.String("device_id", session.DeviceID),
-				)
-			default:
-				h.log.Warn("Failed to notify Agent, buffer full",
-					zap.String("session_id", sessionID),
-				)
-			}
-		}
+		// Agent 通知已改为通过 NATS (ReleaseSession API → command.{agentID}.stream.disconnect)
+		// 不再通过 WebSocket 直发，避免 WS buffer 满导致消息丢失
+		// WS 断开时 Agent 端 _receive_control_messages 的 finally 块会兜底清理 scrcpy
 
-		// ⭐ 关键修复：用户断开后，立即清理设备映射和会话（释放设备占用）
-		// 原因：用户退出后不应继续占用设备，新用户连接时需要新 session
-		// 注意：Agent 连接也会随之断开（因为收到 user_disconnected 后会自动关闭）
-		if session.AgentConn != nil {
-			// 给 Agent 一点时间处理通知，然后清理
-			go func() {
-				time.Sleep(500 * time.Millisecond)
-				h.cleanupSession(sessionID)
-			}()
-		} else {
-			// Agent 已经断开，立即清理
-			h.cleanupSession(sessionID)
-		}
+		// 立即清理会话，释放设备占用
+		// 不使用延迟 goroutine，避免与 ConnectUserByJWT 产生 TOCTOU 竞态
+		h.cleanupSession(sessionID)
 	}
 }
 
@@ -343,7 +327,10 @@ func (h *Hub) cleanupSession(sessionID string) {
 	if session, ok := h.sessions.Load(sessionID); ok {
 		s := session.(*Session)
 		h.sessions.Delete(sessionID)
-		h.deviceSessions.Delete(s.DeviceID)
+		// 使用 CompareAndDelete 防止 TOCTOU 竞态：
+		// 只有当 deviceSessions[deviceID] 仍然指向当前 sessionID 时才删除，
+		// 避免误删 ConnectUserByJWT 刚创建的新 session 的设备映射
+		h.deviceSessions.CompareAndDelete(s.DeviceID, sessionID)
 
 		h.stats.mu.Lock()
 		h.stats.activeSessions--
@@ -451,11 +438,11 @@ func (h *Hub) GetStats() map[string]interface{} {
 	defer h.stats.mu.Unlock()
 
 	return map[string]interface{}{
-		"active_sessions":   sessionCount,
-		"total_sessions":    h.stats.totalSessions,
-		"bytes_sent":        h.stats.totalBytesSent,
-		"bytes_recv":        h.stats.totalBytesRecv,
-		"messages_in":       h.stats.totalMessagesIn,
-		"messages_out":      h.stats.totalMessagesOut,
+		"active_sessions": sessionCount,
+		"total_sessions":  h.stats.totalSessions,
+		"bytes_sent":      h.stats.totalBytesSent,
+		"bytes_recv":      h.stats.totalBytesRecv,
+		"messages_in":     h.stats.totalMessagesIn,
+		"messages_out":    h.stats.totalMessagesOut,
 	}
 }

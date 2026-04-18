@@ -19,6 +19,8 @@ from stream.scrcpy import (
     get_scrcpy_manager,
 )
 from stream.scrcpy_control import TouchAction
+from core.nats_client import nats_client
+from core.config import get_settings
 
 
 @dataclass
@@ -118,12 +120,14 @@ class StreamServerClient:
             # Check if already connected
             if device_id in self._connections:
                 conn = self._connections[device_id]
-                if conn.connected:
-                    logger.warning(f"[WS_CONNECT] 设备 {device_id} 已连接，跳过")
+                # 检查 scrcpy 是否真的还在工作，不能只看 WebSocket 连接状态
+                scrcpy_alive = conn._scrcpy_started and self._scrcpy_manager and self._scrcpy_manager.is_capturing(device_id)
+                if conn.connected and scrcpy_alive:
+                    logger.warning(f"[WS_CONNECT] 设备 {device_id} 已连接且 scrcpy 正常，跳过")
                     return True
                 else:
-                    # Clean up old connection
-                    logger.info(f"[WS_CONNECT] 清理旧连接: {device_id}")
+                    # 旧连接 scrcpy 已死或 WebSocket 已断，必须清理重建
+                    logger.warning(f"[WS_CONNECT] 清理旧连接: {device_id}, connected={conn.connected}, scrcpy_alive={scrcpy_alive}")
                     await self._cleanup_connection(device_id)
 
             # Build WebSocket URL
@@ -218,15 +222,18 @@ class StreamServerClient:
             conn.connected = False
             return
 
-        # Create scrcpy config - 低延迟优化版本
+        # Create scrcpy config - redroid 兼容配置
+        # 注意: max_size=480 会导致 scrcpy 不推帧，必须用 720
+        # redroid 虚拟显示在低分辨率下有 bug (dequeueBuffer error -32)
+        # 使用 720 + 自动重启机制来保持视频流稳定
         config = ScrcpyConfig(
-            max_size=720,  # 优化: 降低分辨率减少数据量
-            bit_rate=bitrate,
-            max_fps=fps,
+            max_size=720,
+            bit_rate=min(bitrate, 4000000),
+            max_fps=min(fps, 30),
             codec=ScrcpyCodec.H264,
-            control=True,  # Enable control channel for input
+            control=True,
         )
-        logger.info(f"[SCRCPY] 配置: max_size=720, bit_rate={bitrate}, max_fps={fps}, codec=H264")
+        logger.info(f"[SCRCPY] 配置: max_size=720, bit_rate={config.bit_rate}, max_fps={config.max_fps}, codec=H264")
 
         # Define frame callback - 低延迟优化版本 + 背压控制
         frame_count = 0
@@ -326,10 +333,60 @@ class StreamServerClient:
                 conn._scrcpy_started = True
                 logger.info(f"[SCRCPY] ✓ scrcpy 视频采集已启动，device_id: {conn.device_id}")
 
-                # Wait for connection to close
+                # Wait for connection to close or scrcpy to stop
                 logger.info(f"[SCRCPY] 开始推流循环，等待连接关闭...")
+                startup_grace_period = True  # scrcpy 启动保护期
+                scrcpy_restart_count = 0
+                max_consecutive_failures = 5  # 连续失败最大次数
+                consecutive_failures = 0
+
                 while conn.connected and not conn._stop_event.is_set():
-                    await asyncio.sleep(0.5)
+                    # 检查 scrcpy 是否还在工作
+                    if self._scrcpy_manager and not self._scrcpy_manager.is_capturing(conn.device_id):
+                        if startup_grace_period:
+                            startup_grace_period = False
+                            await asyncio.sleep(1)
+                            if self._scrcpy_manager and self._scrcpy_manager.is_capturing(conn.device_id):
+                                continue
+
+                        # scrcpy 停止了，但 WebSocket 还在
+                        # 尝试只重启 scrcpy，不断开 WebSocket
+                        scrcpy_restart_count += 1
+                        consecutive_failures += 1
+                        if consecutive_failures <= max_consecutive_failures:
+                            logger.warning(f"[SCRCPY] scrcpy 采集已停止，尝试第 {scrcpy_restart_count} 次重启 (连续失败 {consecutive_failures}/{max_consecutive_failures})")
+                            try:
+                                await scrcpy_manager.stop_capture(conn.device_id, adb_serial)
+                                conn._scrcpy_started = False
+                                await asyncio.sleep(0.5)
+                                
+                                scrcpy_success = await scrcpy_manager.start_capture(
+                                    device_id=conn.device_id,
+                                    adb_serial=adb_serial,
+                                    frame_callback=frame_callback,
+                                )
+                                if scrcpy_success:
+                                    conn._scrcpy_started = True
+                                    startup_grace_period = True
+                                    consecutive_failures = 0  # 重置连续失败计数
+                                    logger.info(f"[SCRCPY] ✓ scrcpy 重启成功 (第 {scrcpy_restart_count} 次)")
+                                    continue
+                                else:
+                                    logger.warning(f"[SCRCPY] scrcpy 重启失败")
+                            except Exception as e:
+                                logger.error(f"[SCRCPY] scrcpy 重启异常: {e}")
+
+                        # 超过最大连续失败次数，触发 WebSocket 重连
+                        logger.error(f"[SCRCPY] ⚠️ scrcpy 连续重启失败 {consecutive_failures} 次，触发重连")
+                        conn.connected = False
+                        break
+
+                    # 启动保护期（scrcpy 启动后 3 秒内不响应断开信号）
+                    if startup_grace_period:
+                        await asyncio.sleep(0.2)
+                    else:
+                        await asyncio.sleep(0.5)
+
                 logger.info(f"[SCRCPY] 推流循环结束，connected={conn.connected}")
             else:
                 logger.error(f"[SCRCPY] ✗ scrcpy 启动失败")
@@ -341,10 +398,19 @@ class StreamServerClient:
             logger.error(f"[SCRCPY] 堆栈跟踪:\n{traceback.format_exc()}")
             conn.connected = False
         finally:
-            # Stop scrcpy capture
+            # Stop scrcpy capture - 但要检查是否有新的连接已经启动
             if conn._scrcpy_started:
-                logger.info(f"[SCRCPY] 停止 scrcpy 采集...")
-                await scrcpy_manager.stop_capture(conn.device_id, adb_serial)
+                # 检查当前是否有新的 scrcpy client (由新连接创建)
+                has_new_client = self._scrcpy_manager and self._scrcpy_manager.is_capturing(conn.device_id)
+                
+                if has_new_client:
+                    # 有新连接在使用,不要停止它
+                    logger.info(f"[SCRCPY] 设备 {conn.device_id} 已有新的 scrcpy client,跳过清理")
+                else:
+                    # 没有新连接,安全清理
+                    logger.info(f"[SCRCPY] 停止 scrcpy 采集...")
+                    await scrcpy_manager.stop_capture(conn.device_id, adb_serial)
+                
                 conn._scrcpy_started = False
                 logger.info(f"[SCRCPY] ✓ scrcpy 已停止")
             logger.info(f"[SCRCPY] ====== scrcpy 采集结束 ======")
@@ -395,8 +461,57 @@ class StreamServerClient:
         if self._reconnect_enabled and not conn._stop_event.is_set():
             logger.info(f"[MONITOR] 启动设备 {device_id} 的自动重连")
             await self._reconnect(conn, fps, bitrate)
+        elif conn._stop_event.is_set():
+            logger.info(f"[MONITOR] 设备 {device_id} 已停止（用户主动断开），不重连")
         else:
             logger.info(f"[MONITOR] 设备 {device_id} 不重连（已禁用或已停止）")
+
+    async def _request_new_session_key(self, device_id: str) -> Optional[dict]:
+        """
+        通过 NATS 向 API Gateway 请求新的 session_key 和 stream_url
+        
+        Args:
+            device_id: 设备 ID
+            
+        Returns:
+            包含 session_key 和 stream_url 的字典,或 None
+        """
+        try:
+            settings = get_settings()
+            subject = f"stream.session.request.{settings.agent_id}"
+            
+            logger.info(f"[RECONNECT] 通过 NATS 请求新的 session_key,device_id={device_id}")
+            
+            response = await nats_client.request(
+                subject,
+                {
+                    "device_id": device_id,
+                    "agent_id": settings.agent_id,
+                    "action": "create_session"
+                },
+                timeout=10.0,
+            )
+            
+            if response and response.get("success"):
+                new_session_key = response.get("agent_token") or response.get("session_key")
+                new_stream_url = response.get("stream_url")
+                if new_session_key:
+                    result = {"session_key": new_session_key}
+                    if new_stream_url:
+                        result["stream_url"] = new_stream_url
+                    logger.info(f"[RECONNECT] ✓ 成功获取新的 session_key")
+                    return result
+                else:
+                    logger.error(f"[RECONNECT] ✗ NATS 响应中没有 session_key")
+                    return None
+            else:
+                error_msg = response.get("error", "unknown error") if response else "no response"
+                logger.error(f"[RECONNECT] ✗ 获取 session_key 失败: {error_msg}")
+                return None
+                
+        except Exception as e:
+            logger.error(f"[RECONNECT] ✗ 请求 session_key 时发生异常: {e}")
+            return None
 
     async def _reconnect(
         self,
@@ -405,7 +520,7 @@ class StreamServerClient:
         bitrate: int,
     ) -> None:
         """
-        自动重连逻辑（指数退避）
+        自动重连逻辑（指数退避）- 改进版：获取新 session_key 和 stream_url
 
         Args:
             conn: 连接对象
@@ -413,6 +528,7 @@ class StreamServerClient:
             bitrate: 目标码率
         """
         device_id = conn.device_id
+        original_conn_id = id(conn)  # 记录原始连接对象 ID
         retry_count = 0
 
         while retry_count < self._max_retries and not conn._stop_event.is_set():
@@ -430,23 +546,68 @@ class StreamServerClient:
 
             await asyncio.sleep(delay)
 
+            # 检查是否已有新连接（由新的 stream.start 命令创建）
+            # 必须在 _cleanup_connection 之前检查，避免清理新连接
+            if device_id in self._connections:
+                existing_conn = self._connections[device_id]
+                # 如果是新的连接对象，取消重连
+                if id(existing_conn) != original_conn_id:
+                    logger.info(f"[RECONNECT] 设备 {device_id} 已有新连接（ID: {id(existing_conn)} vs 原始: {original_conn_id}），取消重连")
+                    return
+                else:
+                    logger.info(f"[RECONNECT] 设备 {device_id} 仍是旧连接，继续重连流程")
+
+            # 先获取新的 session_key 和 stream_url
+            session_info = await self._request_new_session_key(device_id)
+            
+            if not session_info:
+                logger.warning(f"[RECONNECT] 无法获取新的 session_key，重连失败")
+                continue
+            
+            logger.info(f"[RECONNECT] 使用新的 session_key 和 stream_url 进行重连")
+            session_key_to_use = session_info["session_key"]
+            stream_url_to_use = session_info.get("stream_url")
+            
+            if not stream_url_to_use:
+                # 如果没有返回 stream_url，使用基础 URL + session_key 构建
+                base_url = conn.stream_url.split("?")[0] if "?" in conn.stream_url else conn.stream_url
+                if not base_url or "ws://" not in base_url:
+                    settings = get_settings()
+                    base_url = f"ws://{settings.stream_host}:8081/ws/agent"
+                stream_url_to_use = f"{base_url}?session_key={session_key_to_use}"
+                logger.info(f"[RECONNECT] 构建 stream_url: {stream_url_to_use[:100]}...")
+
             # 清理旧连接
             await self._cleanup_connection(device_id)
+
+            # 再次检查是否有新连接（可能在 _cleanup_connection 期间创建）
+            if device_id in self._connections:
+                logger.info(f"[RECONNECT] 设备 {device_id} 在清理期间收到新连接，取消重连")
+                return
+
+            # 最后一次检查是否有新连接
+            if device_id in self._connections:
+                logger.info(f"[RECONNECT] 设备 {device_id} 在请求 session_key 期间收到新连接，取消重连")
+                return
 
             # 尝试重新连接
             logger.info(f"[RECONNECT] 设备 {device_id} 开始重连...")
             success = await self.connect(
                 device_id=device_id,
-                stream_url=conn.stream_url,
-                session_key=conn.session_key,
+                stream_url=stream_url_to_use,
+                session_key=session_key_to_use,
                 fps=fps,
                 bitrate=bitrate,
             )
 
             if success:
                 logger.info(f"[RECONNECT] ✓ 设备 {device_id} 重连成功！")
-                # 重置重试计数
-                conn._retry_count = 0
+                # 更新连接对象中的 session_key 和 stream_url
+                new_conn = self._connections.get(device_id)
+                if new_conn:
+                    new_conn.session_key = session_key_to_use
+                    new_conn.stream_url = stream_url_to_use
+                    new_conn._retry_count = 0
                 return
             else:
                 logger.warning(f"[RECONNECT] ✗ 设备 {device_id} 第 {retry_count} 次重连失败")
@@ -485,7 +646,7 @@ class StreamServerClient:
             except asyncio.CancelledError:
                 pass
 
-        # Stop scrcpy capture
+        # Stop scrcpy capture - 先停止 scrcpy，再关闭 WebSocket
         if conn._scrcpy_started:
             from container import get_android_manager
             android_manager = get_android_manager()
@@ -493,7 +654,14 @@ class StreamServerClient:
             if device_info:
                 scrcpy_manager = self._get_scrcpy_manager()
                 await scrcpy_manager.stop_capture(device_id, device_info.adb_serial)
+                # 强制清理 scrcpy_manager 中的残留 client
+                if device_id in scrcpy_manager._clients:
+                    logger.warning(f"[CLEANUP] 强制清理残留 scrcpy client: {device_id}")
+                    del scrcpy_manager._clients[device_id]
             conn._scrcpy_started = False
+
+        # 给 scrcpy 进程一点时间退出
+        await asyncio.sleep(0.3)
 
         # Close WebSocket
         if conn.websocket and not conn.websocket.closed:
@@ -524,6 +692,9 @@ class StreamServerClient:
                         data = json.loads(msg.data)
                         msg_type = data.get("type")
 
+                        # 记录所有收到的控制消息
+                        logger.info(f"[CONTROL] 收到消息: type={msg_type}, device_id={device_id}, data={data}")
+
                         if msg_type == "touch":
                             await self.send_input(device_id, "touch", data)
                         elif msg_type == "key":
@@ -537,7 +708,19 @@ class StreamServerClient:
                         elif msg_type == "connect":
                             logger.debug(f"[CONTROL] Connect acknowledged for {device_id}")
                         elif msg_type == "user_disconnected":
-                            logger.info(f"[CONTROL] User disconnected from {device_id}")
+                            logger.info(f"[CONTROL] 用户主动断开设备 {device_id} 的连接")
+                            # 用户主动断开，设置停止事件以防止自动重连
+                            conn._stop_event.set()
+                            conn.connected = False
+                            # 取消监控任务（防止触发重连）
+                            if conn._monitor_task and not conn._monitor_task.done():
+                                conn._monitor_task.cancel()
+                            # 注意：不能在这里调用 _cleanup_connection！
+                            # _cleanup_connection 会 cancel _receive_task（即当前任务自身），
+                            # 导致 CancelledError 在清理 scrcpy 和关闭 WebSocket 之前就中断。
+                            # scrcpy 的清理由 _start_scrcpy_capture 的 finally 块负责。
+                            # WebSocket 关闭由 Stream Server 端（DisconnectAgent）负责。
+                            break
                         # 忽略其他消息类型 (video_frame 是二进制，不在这里处理)
 
                     except json.JSONDecodeError:
@@ -573,8 +756,20 @@ class StreamServerClient:
         try:
             if input_type == "touch":
                 action = data.get("action", "tap")
-                x = data.get("x", 0)
-                y = data.get("y", 0)
+                x_raw = data.get("x", 0)
+                y_raw = data.get("y", 0)
+
+                # 前端发送归一化坐标 (0-10000)，用 scrcpy 真实分辨率转换为像素
+                client = scrcpy_manager.get_client(device_id)
+                x = int(x_raw)
+                y = int(y_raw)
+                if client:
+                    vw, vh = client.screen_size
+                    if vw > 0 and vh > 0 and (x <= 10000 or y <= 10000):
+                        x = int(x_raw * vw / 10000)
+                        y = int(y_raw * vh / 10000)
+
+                logger.info(f"[INPUT] touch: action={action}, x_raw={x_raw}, y_raw={y_raw}, x={x}, y={y}, client={client is not None}, screen={client.screen_size if client else 'N/A'}, device_id={device_id}")
 
                 if action == "tap":
                     return await scrcpy_manager.send_tap(device_id, x, y)
@@ -582,40 +777,68 @@ class StreamServerClient:
                     duration = data.get("duration", 500)
                     return await scrcpy_manager.send_long_press(device_id, x, y, duration)
                 elif action == "down":
-                    client = scrcpy_manager.get_client(device_id)
                     if client:
                         return await client.send_touch(x, y, TouchAction.DOWN)
                 elif action == "up":
-                    client = scrcpy_manager.get_client(device_id)
                     if client:
                         return await client.send_touch(x, y, TouchAction.UP)
                 elif action == "move":
-                    client = scrcpy_manager.get_client(device_id)
                     if client:
                         return await client.send_touch(x, y, TouchAction.MOVE)
 
             elif input_type == "swipe":
-                x1 = data.get("x1", 0)
-                y1 = data.get("y1", 0)
-                x2 = data.get("x2", 0)
-                y2 = data.get("y2", 0)
+                x1_raw = int(data.get("x1", 0))
+                y1_raw = int(data.get("y1", 0))
+                x2_raw = int(data.get("x2", 0))
+                y2_raw = int(data.get("y2", 0))
                 duration = data.get("duration", 300)
+
+                # 归一化坐标转换为像素
+                client = scrcpy_manager.get_client(device_id)
+                if client:
+                    vw, vh = client.screen_size
+                    if vw > 0 and vh > 0 and (x1_raw <= 10000 or y1_raw <= 10000):
+                        x1 = int(x1_raw * vw / 10000)
+                        y1 = int(y1_raw * vh / 10000)
+                        x2 = int(x2_raw * vw / 10000)
+                        y2 = int(y2_raw * vh / 10000)
+                    else:
+                        x1, y1, x2, y2 = x1_raw, y1_raw, x2_raw, y2_raw
+                else:
+                    x1, y1, x2, y2 = x1_raw, y1_raw, x2_raw, y2_raw
+
                 return await scrcpy_manager.send_swipe(device_id, x1, y1, x2, y2, duration)
 
             elif input_type == "key":
                 keycode = data.get("keycode", 0)
-                return await scrcpy_manager.send_key_press(device_id, keycode)
+                logger.info(f"[INPUT] key: keycode={keycode}, device_id={device_id}")
+                result = await scrcpy_manager.send_key_press(device_id, keycode)
+                logger.info(f"[INPUT] key result: {result}")
+                return result
 
             elif input_type == "text":
                 text = data.get("text", "")
                 return await scrcpy_manager.send_text(device_id, text)
 
             elif input_type == "scroll":
-                x = data.get("x", 0)
-                y = data.get("y", 0)
+                x_raw = int(data.get("x", 0))
+                y_raw = int(data.get("y", 0))
                 dx = data.get("dx", 0)
                 dy = data.get("dy", 0)
-                return await scrcpy_manager.send_scroll(device_id, x, y, dx, dy)
+
+                # 归一化坐标转换为像素
+                client = scrcpy_manager.get_client(device_id)
+                x, y = x_raw, y_raw
+                if client:
+                    vw, vh = client.screen_size
+                    if vw > 0 and vh > 0 and (x_raw <= 10000 or y_raw <= 10000):
+                        x = int(x_raw * vw / 10000)
+                        y = int(y_raw * vh / 10000)
+
+                hscroll = max(-1.0, min(float(dx), 1.0))
+                vscroll = max(-1.0, min(float(dy), 1.0))
+
+                return await scrcpy_manager.send_scroll(device_id, x, y, hscroll, vscroll)
 
             elif input_type == "pinch":
                 center_x = data.get("center_x", 0)

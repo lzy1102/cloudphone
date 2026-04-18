@@ -67,7 +67,7 @@ func main() {
 	}
 
 	// 创建 Stream Hub（无状态设计）
-	hub := stream.NewHub(log)
+	hub := stream.NewHub(log, nc)
 
 	// 创建 Stream Handler (带 JWT 验证)
 	handler := stream.NewHandler(hub, log, jwtSecret)

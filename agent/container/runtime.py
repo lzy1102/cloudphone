@@ -750,6 +750,24 @@ class DockerRuntime(ContainerRuntime):
                 else:
                     labels = {}
 
+                # 解析端口映射
+                # 格式: "0.0.0.0:5556->5555/tcp, [::]:5556->5555/tcp"
+                ports = {}
+                raw_ports = data.get("Ports", "")
+                if raw_ports:
+                    for mapping in raw_ports.split(", "):
+                        if "->" in mapping:
+                            # 只取 IPv4 映射，跳过 [::] IPv6 重复项
+                            if mapping.startswith("["):
+                                continue
+                            try:
+                                host_part, container_part = mapping.split("->")
+                                host_port = int(host_part.split(":")[-1])
+                                # container_part 格式: "5555/tcp"
+                                ports[container_part] = host_port
+                            except (ValueError, IndexError):
+                                pass
+
                 containers.append(ContainerInfo(
                     id=data["ID"],
                     name=data["Names"],
@@ -757,6 +775,7 @@ class DockerRuntime(ContainerRuntime):
                     image=data.get("Image", ""),
                     created=datetime.now(),  # 简化处理
                     labels=labels,
+                    ports=ports,
                 ))
         except Exception as e:
             logger.error(f"Failed to parse container list: {e}")

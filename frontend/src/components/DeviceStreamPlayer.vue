@@ -214,6 +214,10 @@ const latencyTracker = getLatencyTracker({ enableLogging: false, maxSamples: 300
 let fpsCounter = 0
 let fpsTimer: ReturnType<typeof setInterval> | null = null
 
+// 断开类型标记
+let isUnmounted = false   // 组件已卸载（主动离开页面）
+let isReconnecting = false // 正在重连中（防止重复触发）
+
 // 设备锁续期定时器 (每 10 秒续期一次，TTL 30 秒)
 let lockRefreshTimer: ReturnType<typeof setInterval> | null = null
 
@@ -324,6 +328,7 @@ onMounted(() => {
 
 // 清理
 onUnmounted(() => {
+  isUnmounted = true
   disconnect()
 
   if (fpsTimer) {
@@ -487,30 +492,46 @@ let reconnectAttempts = 0
 const MAX_RECONNECT_ATTEMPTS = 10
 
 function reconnect() {
+  if (isUnmounted) {
+    console.log('[Player] Component unmounted, skip reconnect')
+    return
+  }
   if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
     console.warn('[Player] Max reconnect attempts reached, stopping')
+    loading.value = false
     emit('error', new Error('重连次数已达上限'))
     return
   }
+  isReconnecting = true
   reconnectAttempts++
   const delay = Math.min(1000 * Math.pow(1.5, reconnectAttempts - 1), 15000)
   console.log(`[Player] Reconnecting in ${delay}ms (attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`)
+  loading.value = true
+  loadingText.value = `重新连接中 (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...`
 
   // 先完全断开（释放旧session）
   disconnect()
 
   setTimeout(async () => {
+    isReconnecting = false
+    if (isUnmounted) {
+      console.log('[Player] Component unmounted during reconnect delay, abort')
+      return
+    }
     // 重新连接时会自动获取新session_key
     await connect()
   }, delay)
 }
 
 // 连接成功时重置重连计数器
-const originalHandleConnect = handleConnect
-handleConnect = function(protocol: 'webrtc' | 'websocket') {
-  reconnectAttempts = 0
-  originalHandleConnect(protocol)
+function wrapHandleConnect(fn: (protocol: 'webrtc' | 'websocket') => void) {
+  return function(protocol: 'webrtc' | 'websocket') {
+    reconnectAttempts = 0
+    isReconnecting = false
+    fn(protocol)
+  }
 }
+handleConnect = wrapHandleConnect(handleConnect)
 
 /**
  * 处理连接成功
@@ -580,12 +601,19 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
 
 /**
  * 处理断开连接
+ * 被动断开（网络问题）时自动重连，主动断开（离开页面）时不重连
  */
 function handleDisconnect() {
-  console.log('[Player] handleDisconnect')
+  console.log('[Player] handleDisconnect, isUnmounted:', isUnmounted, ', isReconnecting:', isReconnecting)
   connected.value = false
   activeProtocol.value = null
   emit('disconnect')
+
+  // 自动重连条件：组件未卸载 且 非正在重连中的断开
+  if (!isUnmounted && !isReconnecting) {
+    console.log('[Player] Passive disconnect detected, auto-reconnecting...')
+    reconnect()
+  }
 }
 
 /**

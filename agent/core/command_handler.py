@@ -650,3 +650,13 @@ class CommandHandler:
             return {"success": True}
         except Exception as e:
             return {"success": False, "error": str(e)}
+
+    async def _handle_stream_disconnect(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """用户主动断开远程，停止推流并清理资源"""
+        device_id = data.get("device_id")
+
+        try:
+            await self.device_manager.stop_stream(device_id)
+            return {"success": True}
+        except Exception as e:
+            return {"success": False, "error": str(e)}

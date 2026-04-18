@@ -300,14 +300,10 @@ class AndroidContainerManager:
         if config.internal_network:
             config.internal_network = False
 
-        # 分配端口 - 为每个服务单独分配端口
+        # 分配端口 - 只需要 ADB 端口（视频走 scrcpy + WebSocket，不暴露 VNC）
         adb_port = await self.port_manager.allocate(device_id, PortType.ADB)
-        novnc_port = await self.port_manager.allocate(device_id, PortType.VNC)
-        vnc_port = await self.port_manager.allocate(device_id, PortType.STREAM)  # 使用 STREAM 范围作为 VNC 端口
         ports = {
             PortType.ADB: adb_port,
-            PortType.VNC: novnc_port,
-            PortType.STREAM: vnc_port,
         }
 
         proxy_container_id = None
@@ -373,11 +369,9 @@ class AndroidContainerManager:
                 # ADB 连接将使用容器名:端口
                 logger.info(f"Using internal network mode for device {device_id}")
             else:
-                # 传统模式 - 映射端口到宿主机
+                # 传统模式 - 只映射 ADB 端口到宿主机
                 port_mappings = {
-                    "5555/tcp": ports[PortType.ADB],       # ADB
-                    "6080/tcp": ports[PortType.VNC],       # noVNC/Web
-                    "5900/tcp": ports[PortType.STREAM],    # VNC (使用 STREAM 范围)
+                    "5555/tcp": ports[PortType.ADB],
                 }
 
             # 标签
