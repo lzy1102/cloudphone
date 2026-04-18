@@ -350,7 +350,7 @@ class ScrcpyClient:
             raise RuntimeError("视频流初始化超时")
 
     def _build_server_args(self) -> list[str]:
-        """构建 scrcpy server 参数 (scrcpy 3.3.4)"""
+        """构建 scrcpy server 参数 (scrcpy 3.3.4) - 针对 redroid 软件渲染优化"""
         args = [
             "log_level=info",
             f"max_size={self.config.max_size}",
@@ -367,7 +367,7 @@ class ScrcpyClient:
             "power_off_on_close=false",
             "clipboard_autosync=false",
             "downsize_on_error=true",
-            "capture_orientation=0",  # v3.x: 原 lock_video_orientation
+            "capture_orientation=0",
             "display_id=0",
         ]
 
@@ -1239,8 +1239,10 @@ class ScrcpyManager:
                     await old_client.stop(device_serial)
                     del self._clients[device_id]
 
-            # 清理设备上的残留 scrcpy-server 进程和端口转发
-            await self._cleanup_stale_scrcpy(device_serial)
+            # 只在必要时清理残留进程（避免误杀正常工作的 scrcpy server）
+            # 只有当 _clients 中没有该设备时，才说明可能是残留进程
+            if device_id not in self._clients:
+                await self._cleanup_stale_scrcpy(device_serial)
 
             client = ScrcpyClient(
                 adb_path=self.adb_path,

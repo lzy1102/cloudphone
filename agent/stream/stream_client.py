@@ -222,15 +222,18 @@ class StreamServerClient:
             conn.connected = False
             return
 
-        # Create scrcpy config - 低延迟优化版本
+        # Create scrcpy config - redroid 兼容配置
+        # 注意: max_size=480 会导致 scrcpy 不推帧，必须用 720
+        # redroid 虚拟显示在低分辨率下有 bug (dequeueBuffer error -32)
+        # 使用 720 + 自动重启机制来保持视频流稳定
         config = ScrcpyConfig(
-            max_size=720,  # 优化: 降低分辨率减少数据量
-            bit_rate=bitrate,
-            max_fps=fps,
+            max_size=720,
+            bit_rate=min(bitrate, 4000000),
+            max_fps=min(fps, 30),
             codec=ScrcpyCodec.H264,
-            control=True,  # Enable control channel for input
+            control=True,
         )
-        logger.info(f"[SCRCPY] 配置: max_size=720, bit_rate={bitrate}, max_fps={fps}, codec=H264")
+        logger.info(f"[SCRCPY] 配置: max_size=720, bit_rate={config.bit_rate}, max_fps={config.max_fps}, codec=H264")
 
         # Define frame callback - 低延迟优化版本 + 背压控制
         frame_count = 0
@@ -333,19 +336,49 @@ class StreamServerClient:
                 # Wait for connection to close or scrcpy to stop
                 logger.info(f"[SCRCPY] 开始推流循环，等待连接关闭...")
                 startup_grace_period = True  # scrcpy 启动保护期
+                scrcpy_restart_count = 0
+                max_consecutive_failures = 5  # 连续失败最大次数
+                consecutive_failures = 0
 
                 while conn.connected and not conn._stop_event.is_set():
                     # 检查 scrcpy 是否还在工作
                     if self._scrcpy_manager and not self._scrcpy_manager.is_capturing(conn.device_id):
                         if startup_grace_period:
-                            # 启动保护期内，忽略 scrcpy 停止（可能是正常初始化过程）
                             startup_grace_period = False
                             await asyncio.sleep(1)
-                            # 再次检查
                             if self._scrcpy_manager and self._scrcpy_manager.is_capturing(conn.device_id):
                                 continue
-                        logger.error(f"[SCRCPY] ⚠️ scrcpy 采集已停止，但连接还在")
-                        conn.connected = False  # 触发重连
+
+                        # scrcpy 停止了，但 WebSocket 还在
+                        # 尝试只重启 scrcpy，不断开 WebSocket
+                        scrcpy_restart_count += 1
+                        consecutive_failures += 1
+                        if consecutive_failures <= max_consecutive_failures:
+                            logger.warning(f"[SCRCPY] scrcpy 采集已停止，尝试第 {scrcpy_restart_count} 次重启 (连续失败 {consecutive_failures}/{max_consecutive_failures})")
+                            try:
+                                await scrcpy_manager.stop_capture(conn.device_id, adb_serial)
+                                conn._scrcpy_started = False
+                                await asyncio.sleep(0.5)
+                                
+                                scrcpy_success = await scrcpy_manager.start_capture(
+                                    device_id=conn.device_id,
+                                    adb_serial=adb_serial,
+                                    frame_callback=frame_callback,
+                                )
+                                if scrcpy_success:
+                                    conn._scrcpy_started = True
+                                    startup_grace_period = True
+                                    consecutive_failures = 0  # 重置连续失败计数
+                                    logger.info(f"[SCRCPY] ✓ scrcpy 重启成功 (第 {scrcpy_restart_count} 次)")
+                                    continue
+                                else:
+                                    logger.warning(f"[SCRCPY] scrcpy 重启失败")
+                            except Exception as e:
+                                logger.error(f"[SCRCPY] scrcpy 重启异常: {e}")
+
+                        # 超过最大连续失败次数，触发 WebSocket 重连
+                        logger.error(f"[SCRCPY] ⚠️ scrcpy 连续重启失败 {consecutive_failures} 次，触发重连")
+                        conn.connected = False
                         break
 
                     # 启动保护期（scrcpy 启动后 3 秒内不响应断开信号）
