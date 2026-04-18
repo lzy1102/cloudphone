@@ -330,10 +330,30 @@ class StreamServerClient:
                 conn._scrcpy_started = True
                 logger.info(f"[SCRCPY] ✓ scrcpy 视频采集已启动，device_id: {conn.device_id}")
 
-                # Wait for connection to close
+                # Wait for connection to close or scrcpy to stop
                 logger.info(f"[SCRCPY] 开始推流循环，等待连接关闭...")
+                startup_grace_period = True  # scrcpy 启动保护期
+
                 while conn.connected and not conn._stop_event.is_set():
-                    await asyncio.sleep(0.5)
+                    # 检查 scrcpy 是否还在工作
+                    if self._scrcpy_manager and not self._scrcpy_manager.is_capturing(conn.device_id):
+                        if startup_grace_period:
+                            # 启动保护期内，忽略 scrcpy 停止（可能是正常初始化过程）
+                            startup_grace_period = False
+                            await asyncio.sleep(1)
+                            # 再次检查
+                            if self._scrcpy_manager and self._scrcpy_manager.is_capturing(conn.device_id):
+                                continue
+                        logger.error(f"[SCRCPY] ⚠️ scrcpy 采集已停止，但连接还在")
+                        conn.connected = False  # 触发重连
+                        break
+
+                    # 启动保护期（scrcpy 启动后 3 秒内不响应断开信号）
+                    if startup_grace_period:
+                        await asyncio.sleep(0.2)
+                    else:
+                        await asyncio.sleep(0.5)
+
                 logger.info(f"[SCRCPY] 推流循环结束，connected={conn.connected}")
             else:
                 logger.error(f"[SCRCPY] ✗ scrcpy 启动失败")
@@ -345,10 +365,19 @@ class StreamServerClient:
             logger.error(f"[SCRCPY] 堆栈跟踪:\n{traceback.format_exc()}")
             conn.connected = False
         finally:
-            # Stop scrcpy capture
+            # Stop scrcpy capture - 但要检查是否有新的连接已经启动
             if conn._scrcpy_started:
-                logger.info(f"[SCRCPY] 停止 scrcpy 采集...")
-                await scrcpy_manager.stop_capture(conn.device_id, adb_serial)
+                # 检查当前是否有新的 scrcpy client (由新连接创建)
+                has_new_client = self._scrcpy_manager and self._scrcpy_manager.is_capturing(conn.device_id)
+                
+                if has_new_client:
+                    # 有新连接在使用,不要停止它
+                    logger.info(f"[SCRCPY] 设备 {conn.device_id} 已有新的 scrcpy client,跳过清理")
+                else:
+                    # 没有新连接,安全清理
+                    logger.info(f"[SCRCPY] 停止 scrcpy 采集...")
+                    await scrcpy_manager.stop_capture(conn.device_id, adb_serial)
+                
                 conn._scrcpy_started = False
                 logger.info(f"[SCRCPY] ✓ scrcpy 已停止")
             logger.info(f"[SCRCPY] ====== scrcpy 采集结束 ======")
@@ -399,24 +428,26 @@ class StreamServerClient:
         if self._reconnect_enabled and not conn._stop_event.is_set():
             logger.info(f"[MONITOR] 启动设备 {device_id} 的自动重连")
             await self._reconnect(conn, fps, bitrate)
+        elif conn._stop_event.is_set():
+            logger.info(f"[MONITOR] 设备 {device_id} 已停止（用户主动断开），不重连")
         else:
             logger.info(f"[MONITOR] 设备 {device_id} 不重连（已禁用或已停止）")
 
-    async def _request_new_session_key(self, device_id: str) -> Optional[str]:
+    async def _request_new_session_key(self, device_id: str) -> Optional[dict]:
         """
-        通过 NATS 向 API Gateway 请求新的 session_key
+        通过 NATS 向 API Gateway 请求新的 session_key 和 stream_url
         
         Args:
             device_id: 设备 ID
             
         Returns:
-            新的 session_key 或 None
+            包含 session_key 和 stream_url 的字典,或 None
         """
         try:
             settings = get_settings()
             subject = f"stream.session.request.{settings.agent_id}"
             
-            logger.info(f"[RECONNECT] 通过 NATS 请求新的 session_key，device_id={device_id}")
+            logger.info(f"[RECONNECT] 通过 NATS 请求新的 session_key,device_id={device_id}")
             
             response = await nats_client.request(
                 subject,
@@ -430,9 +461,13 @@ class StreamServerClient:
             
             if response and response.get("success"):
                 new_session_key = response.get("agent_token") or response.get("session_key")
+                new_stream_url = response.get("stream_url")
                 if new_session_key:
+                    result = {"session_key": new_session_key}
+                    if new_stream_url:
+                        result["stream_url"] = new_stream_url
                     logger.info(f"[RECONNECT] ✓ 成功获取新的 session_key")
-                    return new_session_key
+                    return result
                 else:
                     logger.error(f"[RECONNECT] ✗ NATS 响应中没有 session_key")
                     return None
@@ -452,7 +487,7 @@ class StreamServerClient:
         bitrate: int,
     ) -> None:
         """
-        自动重连逻辑（指数退避）- 改进版：获取新 session_key
+        自动重连逻辑（指数退避）- 改进版：获取新 session_key 和 stream_url
 
         Args:
             conn: 连接对象
@@ -460,6 +495,7 @@ class StreamServerClient:
             bitrate: 目标码率
         """
         device_id = conn.device_id
+        original_conn_id = id(conn)  # 记录原始连接对象 ID
         retry_count = 0
 
         while retry_count < self._max_retries and not conn._stop_event.is_set():
@@ -477,24 +513,55 @@ class StreamServerClient:
 
             await asyncio.sleep(delay)
 
+            # 检查是否已有新连接（由新的 stream.start 命令创建）
+            # 必须在 _cleanup_connection 之前检查，避免清理新连接
+            if device_id in self._connections:
+                existing_conn = self._connections[device_id]
+                # 如果是新的连接对象，取消重连
+                if id(existing_conn) != original_conn_id:
+                    logger.info(f"[RECONNECT] 设备 {device_id} 已有新连接（ID: {id(existing_conn)} vs 原始: {original_conn_id}），取消重连")
+                    return
+                else:
+                    logger.info(f"[RECONNECT] 设备 {device_id} 仍是旧连接，继续重连流程")
+
+            # 先获取新的 session_key 和 stream_url
+            session_info = await self._request_new_session_key(device_id)
+            
+            if not session_info:
+                logger.warning(f"[RECONNECT] 无法获取新的 session_key，重连失败")
+                continue
+            
+            logger.info(f"[RECONNECT] 使用新的 session_key 和 stream_url 进行重连")
+            session_key_to_use = session_info["session_key"]
+            stream_url_to_use = session_info.get("stream_url")
+            
+            if not stream_url_to_use:
+                # 如果没有返回 stream_url，使用基础 URL + session_key 构建
+                base_url = conn.stream_url.split("?")[0] if "?" in conn.stream_url else conn.stream_url
+                if not base_url or "ws://" not in base_url:
+                    settings = get_settings()
+                    base_url = f"ws://{settings.stream_host}:8081/ws/agent"
+                stream_url_to_use = f"{base_url}?session_key={session_key_to_use}"
+                logger.info(f"[RECONNECT] 构建 stream_url: {stream_url_to_use[:100]}...")
+
             # 清理旧连接
             await self._cleanup_connection(device_id)
 
-            # 尝试获取新的 session_key
-            new_session_key = await self._request_new_session_key(device_id)
-            
-            if new_session_key:
-                logger.info(f"[RECONNECT] 使用新的 session_key 进行重连")
-                session_key_to_use = new_session_key
-            else:
-                logger.warning(f"[RECONNECT] 无法获取新的 session_key，尝试使用旧的 session_key")
-                session_key_to_use = conn.session_key
+            # 再次检查是否有新连接（可能在 _cleanup_connection 期间创建）
+            if device_id in self._connections:
+                logger.info(f"[RECONNECT] 设备 {device_id} 在清理期间收到新连接，取消重连")
+                return
+
+            # 最后一次检查是否有新连接
+            if device_id in self._connections:
+                logger.info(f"[RECONNECT] 设备 {device_id} 在请求 session_key 期间收到新连接，取消重连")
+                return
 
             # 尝试重新连接
             logger.info(f"[RECONNECT] 设备 {device_id} 开始重连...")
             success = await self.connect(
                 device_id=device_id,
-                stream_url=conn.stream_url,
+                stream_url=stream_url_to_use,
                 session_key=session_key_to_use,
                 fps=fps,
                 bitrate=bitrate,
@@ -502,11 +569,12 @@ class StreamServerClient:
 
             if success:
                 logger.info(f"[RECONNECT] ✓ 设备 {device_id} 重连成功！")
-                # 更新连接对象中的 session_key
-                if new_session_key:
-                    conn.session_key = new_session_key
-                # 重置重试计数
-                conn._retry_count = 0
+                # 更新连接对象中的 session_key 和 stream_url
+                new_conn = self._connections.get(device_id)
+                if new_conn:
+                    new_conn.session_key = session_key_to_use
+                    new_conn.stream_url = stream_url_to_use
+                    new_conn._retry_count = 0
                 return
             else:
                 logger.warning(f"[RECONNECT] ✗ 设备 {device_id} 第 {retry_count} 次重连失败")
@@ -545,7 +613,7 @@ class StreamServerClient:
             except asyncio.CancelledError:
                 pass
 
-        # Stop scrcpy capture
+        # Stop scrcpy capture - 先停止 scrcpy，再关闭 WebSocket
         if conn._scrcpy_started:
             from container import get_android_manager
             android_manager = get_android_manager()
@@ -553,7 +621,14 @@ class StreamServerClient:
             if device_info:
                 scrcpy_manager = self._get_scrcpy_manager()
                 await scrcpy_manager.stop_capture(device_id, device_info.adb_serial)
+                # 强制清理 scrcpy_manager 中的残留 client
+                if device_id in scrcpy_manager._clients:
+                    logger.warning(f"[CLEANUP] 强制清理残留 scrcpy client: {device_id}")
+                    del scrcpy_manager._clients[device_id]
             conn._scrcpy_started = False
+
+        # 给 scrcpy 进程一点时间退出
+        await asyncio.sleep(0.3)
 
         # Close WebSocket
         if conn.websocket and not conn.websocket.closed:
@@ -600,7 +675,16 @@ class StreamServerClient:
                         elif msg_type == "connect":
                             logger.debug(f"[CONTROL] Connect acknowledged for {device_id}")
                         elif msg_type == "user_disconnected":
-                            logger.info(f"[CONTROL] User disconnected from {device_id}")
+                            logger.info(f"[CONTROL] 用户主动断开设备 {device_id} 的连接")
+                            # 用户主动断开，设置停止事件以防止自动重连
+                            conn._stop_event.set()
+                            conn.connected = False
+                            # 取消监控任务（防止触发重连）
+                            if conn._monitor_task and not conn._monitor_task.done():
+                                conn._monitor_task.cancel()
+                            # 清理连接（关闭 WebSocket、停止 scrcpy）
+                            await self._cleanup_connection(device_id)
+                            logger.info(f"[CONTROL] 设备 {device_id} 连接已清理")
                         # 忽略其他消息类型 (video_frame 是二进制，不在这里处理)
 
                     except json.JSONDecodeError:

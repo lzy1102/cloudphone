@@ -217,6 +217,9 @@ let fpsTimer: ReturnType<typeof setInterval> | null = null
 // 设备锁续期定时器 (每 10 秒续期一次，TTL 30 秒)
 let lockRefreshTimer: ReturnType<typeof setInterval> | null = null
 
+// 保存当前连接的设备 ID（避免 disconnect 时 props.deviceId 已经被更新）
+let currentDeviceId: string | null = null
+
 // 解码器配置
 const decoderConfig: FrameDecoderConfig = {
   targetLatency: 30,
@@ -376,7 +379,8 @@ async function connect() {
     const res = await deviceApi.getStreamSession(props.deviceId)
     session = res.data
     currentSessionId = session.session_id
-    console.log('[Player] Got session:', { sessionId: session.session_id, wsUrl: session.user_ws_url })
+    currentDeviceId = props.deviceId  // 保存当前连接的设备ID
+    console.log('[Player] Got session:', { sessionId: session.session_id, wsUrl: session.user_ws_url, deviceId: currentDeviceId })
   } catch (error: any) {
     loading.value = false
     const msg = error?.response?.data?.message || error?.message || '获取会话失败'
@@ -459,15 +463,16 @@ async function disconnect() {
     frameBuffer = null
   }
 
-  // 释放设备锁
-  if (currentSessionId && props.deviceId) {
+  // 释放设备锁 - 使用保存的 currentDeviceId，确保 device_id 和 session_id 配对
+  if (currentSessionId && currentDeviceId) {
     try {
-      await deviceApi.releaseSession(props.deviceId, currentSessionId)
-      console.log('[DeviceStreamPlayer] Session released:', currentSessionId)
+      await deviceApi.releaseSession(currentDeviceId, currentSessionId)
+      console.log('[DeviceStreamPlayer] Session released for device', currentDeviceId, ', session:', currentSessionId)
     } catch (error) {
       console.warn('[DeviceStreamPlayer] Failed to release session:', error)
     }
     currentSessionId = null
+    currentDeviceId = null
   }
 
   // 重置统计

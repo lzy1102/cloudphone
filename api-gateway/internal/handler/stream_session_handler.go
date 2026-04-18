@@ -4,6 +4,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/middleware"
@@ -194,7 +195,18 @@ func (h *StreamSessionHandler) ReleaseSession(c *gin.Context) {
 	}
 
 	// 释放设备锁
+	// 注意：如果 session 不匹配（前端状态不一致），视为锁已释放，返回成功
 	if err := h.streamClient.ReleaseDeviceLock(c.Request.Context(), device.DeviceID, req.SessionID); err != nil {
+		// 检查是否是 session 不匹配错误
+		errMsg := err.Error()
+		if strings.Contains(errMsg, "lock not held") || strings.Contains(errMsg, "lock not acquired") {
+			// 锁不存在或不匹配，视为已释放
+			response.Success(c, gin.H{
+				"message": "Session already released or not held",
+			})
+			return
+		}
+		// 其他错误返回给客户端
 		response.Error(c, err)
 		return
 	}
@@ -229,6 +241,12 @@ func (h *StreamSessionHandler) RefreshSession(c *gin.Context) {
 	}
 
 	if err := h.streamClient.RefreshDeviceLock(c.Request.Context(), device.DeviceID, req.SessionID, 30*time.Second); err != nil {
+		// 锁不匹配时视为已过期，需要前端重新获取 session
+		errMsg := err.Error()
+		if strings.Contains(errMsg, "lock not held") || strings.Contains(errMsg, "lock not acquired") {
+			response.Error(c, fmt.Errorf("session expired, please reconnect"))
+			return
+		}
 		response.Error(c, err)
 		return
 	}

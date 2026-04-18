@@ -113,14 +113,37 @@ func (h *Hub) ConnectUserByJWT(claims *jwt.SessionClaims, userConn *UserConnecti
 	sessionID := claims.SessionID
 	deviceID := claims.DeviceID
 
-	// 检查设备是否被占用
+	// ⭐ 关键修复：检查设备是否已有旧会话（可能是残留的），清理后再创建新会话
 	if existingSessionID, ok := h.deviceSessions.Load(deviceID); ok {
 		if existingSession, ok := h.sessions.Load(existingSessionID); ok {
 			s := existingSession.(*Session)
-			if s.UserConnected {
-				h.log.Warn("Device occupied",
+			if s.ID != sessionID {
+				// 设备被旧 session 占用，且是不同 session → 清理旧 session
+				h.log.Info("Cleaning up stale device session",
 					zap.String("device_id", deviceID),
-					zap.String("existing_session", s.ID),
+					zap.String("old_session_id", s.ID),
+					zap.String("new_session_id", sessionID),
+				)
+				// 关闭旧连接
+				if s.UserConn != nil {
+					s.UserConn.Conn.Close()
+					s.UserConn = nil
+				}
+				if s.AgentConn != nil {
+					// 通知 Agent 旧会话被清理
+					select {
+					case s.AgentConn.Send <- []byte(`{"type":"session_replaced"}`):
+					default:
+					}
+					s.AgentConn.Conn.Close()
+					s.AgentConn = nil
+				}
+				h.cleanupSession(s.ID)
+			} else if s.UserConnected {
+				// 同一 session 但用户已连接 → 拒绝重复连接
+				h.log.Warn("Device session already active",
+					zap.String("device_id", deviceID),
+					zap.String("session_id", sessionID),
 				)
 				return nil
 			}
@@ -256,16 +279,32 @@ func (h *Hub) DisconnectUser(sessionID string) {
 			zap.String("device_id", session.DeviceID),
 		)
 
-		// 通知 Agent 用户断开
+		// ⭐ 关键修复：通知 Agent 停止推流（防止推流到新设备时旧流仍在推送）
 		if session.AgentConn != nil {
 			select {
 			case session.AgentConn.Send <- []byte(`{"type":"user_disconnected"}`):
+				h.log.Info("Sent user_disconnected notification to Agent",
+					zap.String("session_id", sessionID),
+					zap.String("device_id", session.DeviceID),
+				)
 			default:
+				h.log.Warn("Failed to notify Agent, buffer full",
+					zap.String("session_id", sessionID),
+				)
 			}
 		}
 
-		// 如果 Agent 也断开了，清理会话
-		if session.AgentConn == nil {
+		// ⭐ 关键修复：用户断开后，立即清理设备映射和会话（释放设备占用）
+		// 原因：用户退出后不应继续占用设备，新用户连接时需要新 session
+		// 注意：Agent 连接也会随之断开（因为收到 user_disconnected 后会自动关闭）
+		if session.AgentConn != nil {
+			// 给 Agent 一点时间处理通知，然后清理
+			go func() {
+				time.Sleep(500 * time.Millisecond)
+				h.cleanupSession(sessionID)
+			}()
+		} else {
+			// Agent 已经断开，立即清理
 			h.cleanupSession(sessionID)
 		}
 	}
