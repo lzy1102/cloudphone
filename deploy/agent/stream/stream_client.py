@@ -362,7 +362,7 @@ class StreamServerClient:
                                 
                                 scrcpy_success = await scrcpy_manager.start_capture(
                                     device_id=conn.device_id,
-                                    adb_serial=adb_serial,
+                                    device_serial=adb_serial,
                                     frame_callback=frame_callback,
                                 )
                                 if scrcpy_success:
@@ -647,17 +647,20 @@ class StreamServerClient:
                 pass
 
         # Stop scrcpy capture - 先停止 scrcpy，再关闭 WebSocket
-        if conn._scrcpy_started:
+        # 同时检查 conn._scrcpy_started 和 ScrcpyManager._clients，防止状态不一致
+        scrcpy_manager = self._get_scrcpy_manager()
+        if conn._scrcpy_started or device_id in scrcpy_manager._clients:
+            if not conn._scrcpy_started:
+                logger.warning(f"[CLEANUP] conn._scrcpy_started=False 但 scrcpy_manager 有残留 client: {device_id}")
             from container import get_android_manager
             android_manager = get_android_manager()
             device_info = await android_manager.get_device(device_id)
             if device_info:
-                scrcpy_manager = self._get_scrcpy_manager()
                 await scrcpy_manager.stop_capture(device_id, device_info.adb_serial)
-                # 强制清理 scrcpy_manager 中的残留 client
-                if device_id in scrcpy_manager._clients:
-                    logger.warning(f"[CLEANUP] 强制清理残留 scrcpy client: {device_id}")
-                    del scrcpy_manager._clients[device_id]
+            # 强制清理 scrcpy_manager 中的残留 client
+            if device_id in scrcpy_manager._clients:
+                logger.warning(f"[CLEANUP] 强制清理残留 scrcpy client: {device_id}")
+                del scrcpy_manager._clients[device_id]
             conn._scrcpy_started = False
 
         # 给 scrcpy 进程一点时间退出
@@ -730,6 +733,7 @@ class StreamServerClient:
 
                 elif msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSED):
                     logger.info(f"[CONTROL] WebSocket 已关闭, device_id: {device_id}")
+                    conn.connected = False  # 通知 scrcpy 推流循环退出
                     break
 
         except asyncio.CancelledError:
@@ -737,6 +741,11 @@ class StreamServerClient:
         except Exception as e:
             logger.error(f"[CONTROL] 接收控制消息异常, device_id: {device_id}, error: {e}")
         finally:
+            # 无论因何种原因退出，都设置 _stop_event 阻止 monitor 自动重连
+            # 场景：WebSocket 被 Stream Server 关闭（用户断开后服务端断开 Agent WebSocket），
+            # 但 user_disconnected 消息可能还没到达或根本没发。
+            # 不设置 _stop_event 的话，monitor 会认为是临时断网而触发重连 → 死循环。
+            conn._stop_event.set()
             logger.info(f"[CONTROL] 控制消息接收器已停止, device_id: {device_id}")
 
     async def send_input(self, device_id: str, input_type: str, data: dict) -> bool:

@@ -754,10 +754,20 @@ class ScrcpyClient:
         # 终止进程
         if self._process:
             try:
-                self._process.terminate()
-                await asyncio.wait_for(self._process.wait(), timeout=5)
+                if self._process.returncode is not None:
+                    # 进程已退出，无需 terminate/kill
+                    pass
+                else:
+                    self._process.terminate()
+                    await asyncio.wait_for(self._process.wait(), timeout=5)
+            except ProcessLookupError:
+                # 进程已退出（竞态：在我们操作前就结束了）
+                pass
             except Exception:
-                self._process.kill()
+                try:
+                    self._process.kill()
+                except ProcessLookupError:
+                    pass
             self._process = None
 
         # 移除端口转发
@@ -1238,8 +1248,9 @@ class ScrcpyManager:
             if device_id in self._clients:
                 old_client = self._clients[device_id]
                 if old_client.is_running:
-                    logger.warning(f"Capture already running for {device_id}")
-                    return True
+                    logger.warning(f"[SCRCPY] 旧的 capture 仍在运行，先停止再重建: {device_id}")
+                    await old_client.stop(device_serial)
+                    del self._clients[device_id]
                 else:
                     logger.warning(f"[SCRCPY] 清理残留的 client: {device_id}")
                     await old_client.stop(device_serial)
@@ -1290,9 +1301,10 @@ class ScrcpyManager:
         except Exception as e:
             logger.debug(f"[SCRCPY_CLEANUP] 清理 scrcpy-server 进程失败 (非致命): {e}")
 
-        # 2. 移除所有残留的端口转发 (tcp:27183~28182)
+        # 2. 仅移除本设备的残留端口转发 (tcp:27183~28182)
+        # 注意: adb forward --list 可能显示所有设备的转发，必须按 device_serial 过滤
         try:
-            list_cmd = [self.adb_path, "-s", device_serial, "forward", "--list"]
+            list_cmd = [self.adb_path, "forward", "--list"]
             process = await asyncio.create_subprocess_exec(
                 *list_cmd,
                 stdout=asyncio.subprocess.PIPE,
@@ -1301,10 +1313,13 @@ class ScrcpyManager:
             stdout, _ = await process.communicate()
             output = stdout.decode().strip()
             for line in output.splitlines():
+                # 只处理属于本设备的转发 (格式: device_serial tcp:PORT remote)
+                if not line.startswith(device_serial):
+                    continue
                 if "tcp:27" in line and "localabstract:scrcpy" in line:
                     try:
                         port_str = line.split("tcp:")[1].split()[0]
-                        logger.info(f"[SCRCPY_CLEANUP] 移除残留端口转发: tcp:{port_str}")
+                        logger.info(f"[SCRCPY_CLEANUP] 移除残留端口转发: {device_serial} tcp:{port_str}")
                         rm_cmd = [
                             self.adb_path, "-s", device_serial,
                             "forward", "--remove", f"tcp:{port_str}"

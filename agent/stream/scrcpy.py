@@ -1248,8 +1248,9 @@ class ScrcpyManager:
             if device_id in self._clients:
                 old_client = self._clients[device_id]
                 if old_client.is_running:
-                    logger.warning(f"Capture already running for {device_id}")
-                    return True
+                    logger.warning(f"[SCRCPY] 旧的 capture 仍在运行，先停止再重建: {device_id}")
+                    await old_client.stop(device_serial)
+                    del self._clients[device_id]
                 else:
                     logger.warning(f"[SCRCPY] 清理残留的 client: {device_id}")
                     await old_client.stop(device_serial)

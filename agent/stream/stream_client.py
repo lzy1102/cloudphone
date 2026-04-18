@@ -647,17 +647,20 @@ class StreamServerClient:
                 pass
 
         # Stop scrcpy capture - 先停止 scrcpy，再关闭 WebSocket
-        if conn._scrcpy_started:
+        # 同时检查 conn._scrcpy_started 和 ScrcpyManager._clients，防止状态不一致
+        scrcpy_manager = self._get_scrcpy_manager()
+        if conn._scrcpy_started or device_id in scrcpy_manager._clients:
+            if not conn._scrcpy_started:
+                logger.warning(f"[CLEANUP] conn._scrcpy_started=False 但 scrcpy_manager 有残留 client: {device_id}")
             from container import get_android_manager
             android_manager = get_android_manager()
             device_info = await android_manager.get_device(device_id)
             if device_info:
-                scrcpy_manager = self._get_scrcpy_manager()
                 await scrcpy_manager.stop_capture(device_id, device_info.adb_serial)
-                # 强制清理 scrcpy_manager 中的残留 client
-                if device_id in scrcpy_manager._clients:
-                    logger.warning(f"[CLEANUP] 强制清理残留 scrcpy client: {device_id}")
-                    del scrcpy_manager._clients[device_id]
+            # 强制清理 scrcpy_manager 中的残留 client
+            if device_id in scrcpy_manager._clients:
+                logger.warning(f"[CLEANUP] 强制清理残留 scrcpy client: {device_id}")
+                del scrcpy_manager._clients[device_id]
             conn._scrcpy_started = False
 
         # 给 scrcpy 进程一点时间退出
