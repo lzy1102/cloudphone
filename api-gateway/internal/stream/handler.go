@@ -75,7 +75,7 @@ func (h *Handler) HandleUserConnect(c *gin.Context) {
 		ID:         generateConnID("user"),
 		UserID:     claims.UserID,
 		Conn:       &wsConnWrapper{conn: conn},
-		Send:       make(chan []byte, 3), // 优化: 256 -> 3，减少延迟
+		Send:       make(chan []byte, 256),
 		LastActive: time.Now(),
 	}
 
@@ -135,7 +135,7 @@ func (h *Handler) HandleAgentConnect(c *gin.Context) {
 		ID:         generateConnID("agent"),
 		AgentID:    claims.AgentID,
 		Conn:       &wsConnWrapper{conn: conn},
-		Send:       make(chan []byte, 3), // 优化: 1024 -> 3，减少延迟
+		Send:       make(chan []byte, 64),
 		LastActive: time.Now(),
 	}
 

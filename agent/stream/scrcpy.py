@@ -132,7 +132,6 @@ class ScrcpyClient:
         """
         for attempt in range(max_retries):
             try:
-                # 检查设备状态
                 cmd = [self.adb_path, "-s", device_serial, "get-state"]
                 process = await asyncio.create_subprocess_exec(
                     *cmd,
@@ -148,18 +147,7 @@ class ScrcpyClient:
 
                 logger.warning(f"[SCRCPY_ADB] 设备状态: {state}, 尝试重连 ({attempt + 1}/{max_retries})...")
 
-                # 断开连接
-                cmd = [self.adb_path, "-s", device_serial, "disconnect"]
-                process = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                await process.communicate()
-
-                # 重新连接
                 if ":" in device_serial:
-                    # 网络设备 (host:port)
                     cmd = [self.adb_path, "connect", device_serial]
                     process = await asyncio.create_subprocess_exec(
                         *cmd,
@@ -168,6 +156,14 @@ class ScrcpyClient:
                     )
                     stdout, stderr = await process.communicate()
                     logger.info(f"[SCRCPY_ADB] 重新连接: {stdout.decode().strip()}")
+                else:
+                    cmd = [self.adb_path, "-s", device_serial, "reconnect"]
+                    process = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    await process.communicate()
 
                 await asyncio.sleep(1)
 
@@ -1258,8 +1254,16 @@ class ScrcpyManager:
 
             # 只在必要时清理残留进程（避免误杀正常工作的 scrcpy server）
             # 只有当 _clients 中没有该设备时，才说明可能是残留进程
+            # 但如果该设备有其他正在运行的 client，不要清理（避免 pkill 误杀）
             if device_id not in self._clients:
-                await self._cleanup_stale_scrcpy(device_serial)
+                has_other_running = any(
+                    c.is_running for did, c in self._clients.items()
+                    if did != device_id
+                )
+                if not has_other_running:
+                    await self._cleanup_stale_scrcpy(device_serial)
+                else:
+                    logger.info(f"[SCRCPY] 跳过清理残留进程（其他设备 scrcpy 正在运行）")
 
             client = ScrcpyClient(
                 adb_path=self.adb_path,

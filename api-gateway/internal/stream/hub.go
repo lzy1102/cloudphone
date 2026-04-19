@@ -4,7 +4,6 @@
 package stream
 
 import (
-	"fmt"
 	"sync"
 	"time"
 
@@ -119,34 +118,47 @@ func (h *Hub) ConnectUserByJWT(claims *jwt.SessionClaims, userConn *UserConnecti
 	sessionID := claims.SessionID
 	deviceID := claims.DeviceID
 
-	// 检查设备是否已有旧会话（可能是残留的），清理后再创建新会话
+	h.log.Info("ConnectUserByJWT called",
+		zap.String("session_id", sessionID),
+		zap.String("device_id", deviceID),
+		zap.String("user_id", claims.UserID),
+	)
+
 	if existingSessionID, ok := h.deviceSessions.Load(deviceID); ok {
 		if existingSession, ok := h.sessions.Load(existingSessionID); ok {
 			s := existingSession.(*Session)
+			h.log.Info("Found existing device session",
+				zap.String("device_id", deviceID),
+				zap.String("existing_session_id", s.ID),
+				zap.String("new_session_id", sessionID),
+				zap.Bool("user_connected", s.UserConnected),
+				zap.Bool("agent_connected", s.AgentConn != nil),
+			)
 			if s.ID != sessionID {
-				// 设备被旧 session 占用，且是不同 session → 清理旧 session
-				h.log.Info("Cleaning up stale device session",
+				h.log.Info("Reusing existing session for new user connection, preserving Agent",
 					zap.String("device_id", deviceID),
-					zap.String("old_session_id", s.ID),
+					zap.String("existing_session_id", s.ID),
 					zap.String("new_session_id", sessionID),
 				)
-				// 通过 NATS 通知旧 Agent 停止推流
-				if h.nc != nil && s.AgentID != "" {
-					go h.nc.Publish(fmt.Sprintf("command.%s.stream.disconnect", s.AgentID), []byte(fmt.Sprintf(`{"device_id":"%s"}`, deviceID)))
-				}
-				// 关闭旧连接
+
 				if s.UserConn != nil {
 					s.UserConn.Conn.Close()
 					s.UserConn = nil
 				}
-				if s.AgentConn != nil {
-					s.AgentConn.Conn.Close()
-					s.AgentConn = nil
-				}
-				h.cleanupSession(s.ID)
+
+				s.UserConn = userConn
+				s.UserConnected = true
+
+				h.log.Info("User reconnected to existing session",
+					zap.String("session_id", s.ID),
+					zap.String("user_id", claims.UserID),
+					zap.String("device_id", deviceID),
+					zap.Bool("agent_connected", s.AgentConn != nil),
+				)
+
+				return s
 			} else if s.UserConnected {
-				// 同一 session 但用户已连接 → 拒绝重复连接
-				h.log.Warn("Device session already active",
+				h.log.Warn("Device session already active, rejecting duplicate",
 					zap.String("device_id", deviceID),
 					zap.String("session_id", sessionID),
 				)
@@ -195,7 +207,44 @@ func (h *Hub) ConnectAgentByJWT(claims *jwt.SessionClaims, agentConn *AgentConne
 	sessionID := claims.SessionID
 	deviceID := claims.DeviceID
 
-	// 查找或创建会话
+	h.log.Info("ConnectAgentByJWT called",
+		zap.String("session_id", sessionID),
+		zap.String("device_id", deviceID),
+		zap.String("agent_id", claims.AgentID),
+	)
+
+	if existingSessionID, ok := h.deviceSessions.Load(deviceID); ok {
+		if existingSession, ok := h.sessions.Load(existingSessionID); ok {
+			s := existingSession.(*Session)
+			if s.ID != sessionID && s.UserConnected {
+				h.log.Info("Reusing existing session for new Agent connection, preserving User",
+					zap.String("device_id", deviceID),
+					zap.String("existing_session_id", s.ID),
+					zap.String("new_session_id", sessionID),
+				)
+
+				if s.AgentConn != nil {
+					s.AgentConn.Conn.Close()
+					s.AgentConn = nil
+				}
+
+				s.AgentConn = agentConn
+				if s.AgentID == "" {
+					s.AgentID = claims.AgentID
+				}
+
+				h.log.Info("Agent reconnected to existing session",
+					zap.String("session_id", s.ID),
+					zap.String("agent_id", claims.AgentID),
+					zap.String("device_id", deviceID),
+					zap.Bool("user_connected", s.UserConnected),
+				)
+
+				return s
+			}
+		}
+	}
+
 	var session *Session
 	if v, ok := h.sessions.Load(sessionID); ok {
 		session = v.(*Session)
@@ -273,6 +322,11 @@ func (h *Hub) IsDeviceOccupied(deviceID string) bool {
 // DisconnectUser 用户断开连接
 func (h *Hub) DisconnectUser(sessionID string) {
 	if session, ok := h.GetSession(sessionID); ok {
+		h.log.Info("DisconnectUser called",
+			zap.String("session_id", sessionID),
+			zap.String("device_id", session.DeviceID),
+			zap.Bool("agent_connected", session.AgentConn != nil),
+		)
 		session.UserConnected = false
 		if session.UserConn != nil {
 			session.UserConn.Conn.Close()
@@ -284,12 +338,6 @@ func (h *Hub) DisconnectUser(sessionID string) {
 			zap.String("device_id", session.DeviceID),
 		)
 
-		// Agent 通知已改为通过 NATS (ReleaseSession API → command.{agentID}.stream.disconnect)
-		// 不再通过 WebSocket 直发，避免 WS buffer 满导致消息丢失
-		// WS 断开时 Agent 端 _receive_control_messages 的 finally 块会兜底清理 scrcpy
-
-		// 立即清理会话，释放设备占用
-		// 不使用延迟 goroutine，避免与 ConnectUserByJWT 产生 TOCTOU 竞态
 		h.cleanupSession(sessionID)
 	}
 }
@@ -385,9 +433,19 @@ func (h *Hub) RouteToUser(sessionID string, data []byte) bool {
 				h.recordBytesSent(len(data))
 				return true
 			default:
-				h.log.Warn("User send buffer full",
-					zap.String("session_id", sessionID),
-				)
+				select {
+				case <-session.UserConn.Send:
+				default:
+				}
+				select {
+				case session.UserConn.Send <- data:
+					h.recordBytesSent(len(data))
+					return true
+				default:
+					h.log.Warn("User send buffer full after drain",
+						zap.String("session_id", sessionID),
+					)
+				}
 			}
 		}
 	}

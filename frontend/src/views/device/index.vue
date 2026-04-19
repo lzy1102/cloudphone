@@ -145,7 +145,7 @@
                   <VideoPause v-else />
                 </el-icon>
               </el-button>
-              <el-button size="small" type="info" @click="showBackupDialog(row)">
+              <el-button size="small" type="info" @click="showBackupDialog(row)" v-if="isAdmin">
                 <el-icon><Folder /></el-icon>
               </el-button>
               <el-button size="small" type="danger" @click="deleteDevice(row)">
@@ -263,7 +263,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
@@ -274,11 +274,16 @@ import { backupApi } from '@/api/backup'
 import { proxyApi, type Proxy } from '@/api/proxy'
 import type { Device } from '@/api/device'
 import { useOperationFeedback } from '@/composables/useOperationFeedback'
+import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
+const userStore = useUserStore()
 
 // 操作反馈服务
 const { executeWithFeedback } = useOperationFeedback()
+
+// 是否为管理员
+const isAdmin = computed(() => userStore.isAdmin)
 
 // 搜索表单
 const searchForm = reactive({

@@ -2,10 +2,32 @@
   <div class="device-detail" v-loading="loading">
     <el-page-header @back="goBack" :title="device?.name || '设备详情'">
       <template #content>
-        <span class="title">{{ device?.name || '加载中...' }}</span>
-        <el-tag :type="getStatusType(device?.status)" class="ml-2">
-          {{ getStatusText(device?.status) }}
-        </el-tag>
+        <div class="title-container">
+          <el-input
+            v-if="editingName"
+            v-model="tempName"
+            ref="nameInputRef"
+            size="small"
+            class="name-input"
+            @keyup.enter="saveName"
+            @keyup.escape="cancelEditName"
+            @blur="saveName"
+          />
+          <span v-else class="title" @dblclick="startEditName">{{ device?.name || '加载中...' }}</span>
+          <el-button
+            v-if="!editingName"
+            type="primary"
+            link
+            size="small"
+            class="edit-name-btn"
+            @click="startEditName"
+          >
+            <el-icon><Edit /></el-icon>
+          </el-button>
+          <el-tag :type="getStatusType(device?.status)" class="ml-2">
+            {{ getStatusText(device?.status) }}
+          </el-tag>
+        </div>
       </template>
       <template #extra>
         <el-button-group>
@@ -204,18 +226,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElInput } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
   VideoPlay, VideoPause, RefreshRight, Folder, Camera, FullScreen,
-  HomeFilled, ArrowLeft, Menu, SwitchButton, Plus, Minus, VideoCamera
+  HomeFilled, ArrowLeft, Menu, SwitchButton, Plus, Minus, VideoCamera, Edit
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device } from '@/api/device'
 import { backupApi, type Backup } from '@/api/backup'
 import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
 import { useOperationFeedback } from '@/composables/useOperationFeedback'
+
+defineOptions({ name: 'DeviceDetail' })
 
 const route = useRoute()
 const router = useRouter()
@@ -244,6 +268,57 @@ const stats = reactive({
   usageTime: 0,
   cost: 0,
 })
+
+// 设备名称编辑
+const editingName = ref(false)
+const tempName = ref('')
+const nameInputRef = ref<InstanceType<typeof ElInput>>()
+const savingName = ref(false)
+
+function startEditName() {
+  if (!device.value) return
+  tempName.value = device.value.name
+  editingName.value = true
+  nextTick(() => {
+    nameInputRef.value?.focus()
+  })
+}
+
+async function saveName() {
+  if (!editingName.value || !device.value) return
+  
+  const newName = tempName.value.trim()
+  if (!newName) {
+    ElMessage.warning('设备名称不能为空')
+    tempName.value = device.value.name
+    editingName.value = true
+    return
+  }
+  
+  if (newName === device.value.name) {
+    editingName.value = false
+    return
+  }
+  
+  savingName.value = true
+  try {
+    await deviceApi.update(device.value.id, { name: newName })
+    device.value.name = newName
+    editingName.value = false
+    ElMessage.success('设备名称已更新')
+  } catch (error) {
+    ElMessage.error('更新设备名称失败')
+    tempName.value = device.value.name
+    editingName.value = true
+  } finally {
+    savingName.value = false
+  }
+}
+
+function cancelEditName() {
+  editingName.value = false
+  tempName.value = ''
+}
 
 // 流播放器引用
 const streamPlayerRef = ref<InstanceType<typeof DeviceStreamPlayer>>()
@@ -445,6 +520,36 @@ onMounted(() => {
 .title {
   font-size: 18px;
   font-weight: 600;
+}
+
+.title-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.name-input {
+  width: 200px;
+}
+
+.edit-name-btn {
+  padding: 4px;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity 0.2s;
+}
+
+.edit-name-btn:hover {
+  opacity: 1;
+}
+
+.title {
+  cursor: pointer;
+  user-select: none;
+}
+
+.title:hover {
+  color: var(--el-color-primary);
 }
 
 .ml-2 {

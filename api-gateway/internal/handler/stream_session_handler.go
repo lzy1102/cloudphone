@@ -84,7 +84,7 @@ func (h *StreamSessionHandler) GetStreamSession(c *gin.Context) {
 		device.DeviceID,
 		userID.Hex(),
 		agentID,
-		30*time.Second, // 锁 TTL，异常退出后自动释放
+		30*time.Minute,
 	)
 	if err != nil {
 		response.Error(c, err)
@@ -152,7 +152,7 @@ func (h *StreamSessionHandler) BatchStreamSessions(c *gin.Context) {
 			device.DeviceID,
 			userID.Hex(),
 			agentID,
-			30*time.Second,
+			30*time.Minute,
 		)
 		if err != nil {
 			errors[deviceIDStr] = err.Error()

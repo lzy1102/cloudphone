@@ -45,10 +45,6 @@
           <el-icon><Refresh /></el-icon>
           刷新
         </el-button>
-        <el-button @click="showExpandedView(null)" type="primary">
-          <el-icon><FullScreen /></el-icon>
-          全屏
-        </el-button>
       </div>
     </div>
 
@@ -101,7 +97,6 @@
             @connect="handleDeviceConnect"
             @disconnect="handleDeviceDisconnect"
             @error="handleDeviceError"
-            @click="handlePreviewClick"
             @touch="handleDeviceTouch"
             @swipe="handleDeviceSwipe"
             @key="handleDeviceKey"
@@ -192,28 +187,6 @@
       </template>
     </el-dialog>
 
-    <!-- 展开视图 -->
-    <el-dialog
-      v-model="expandedViewVisible"
-      :title="expandedDevice?.name || '设备详情'"
-      width="90%"
-      top="5vh"
-      destroy-on-close
-      class="expanded-dialog"
-    >
-      <div v-if="expandedDevice" class="expanded-content">
-        <DeviceStreamPlayer
-          :device-id="expandedDevice.deviceId"
-          :width="720"
-          :height="1280"
-          :show-stats="true"
-          :auto-connect="true"
-          @connect="handleExpandedConnect"
-          @disconnect="handleExpandedDisconnect"
-          @error="handleExpandedError"
-        />
-      </div>
-    </el-dialog>
   </div>
 </template>
 
@@ -221,14 +194,16 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
-  Plus, Minus, Refresh, FullScreen, VideoCamera, ArrowDown, Monitor, Iphone
+  Plus, Minus, Refresh, VideoCamera, ArrowDown, Monitor, Iphone
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device, type StreamSession } from '@/api/device'
 import DevicePreviewPlayer from './components/DevicePreviewPlayer.vue'
-import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
+
+defineOptions({ name: 'DeviceMultiView' })
 
 // 设备连接状态
 interface DeviceState {
+  id: string
   deviceId: string
   name: string
   platform?: string
@@ -262,10 +237,6 @@ const deviceSearch = ref('')
 const availableDevices = ref<Device[]>([])
 const loadingDevices = ref(false)
 const selectedNewDevices = ref<Device[]>([])
-
-// Expanded view
-const expandedViewVisible = ref(false)
-const expandedDevice = ref<DeviceState | null>(null)
 
 // Grid class
 const gridClass = computed(() => {
@@ -326,6 +297,7 @@ async function confirmAddDevices(){
       const session = sessions[device.id]
       if (session){
         deviceStates.set(device.id, {
+          id: device.id,
           deviceId: device.device_id,
           name: device.name,
           platform: device.platform,
@@ -340,6 +312,7 @@ async function confirmAddDevices(){
       } else{
         const errorMsg = errors[device.id] || '获取会话失败'
         deviceStates.set(device.id, {
+          id: device.id,
           deviceId: device.device_id,
           name: device.name,
           platform: device.platform,
@@ -391,15 +364,6 @@ function setBaseDevice(deviceId: string){
   ElMessage.success(`已设置 ${deviceStates.get(deviceId)?.name || deviceId} 为基准设备`)
 }
 
-// Handle preview click ( expand)
-function handlePreviewClick(deviceId: string){
-  const state = deviceStates.get(deviceId)
-  if (state){
-    expandedDevice.value = state
-    expandedViewVisible.value = true
-  }
-}
-
 // Handle device connect
 function handleDeviceConnect(deviceId: string, protocol: 'webrtc' | 'websocket'){
   const state = deviceStates.get(deviceId)
@@ -423,21 +387,6 @@ function handleDeviceError(deviceId: string, error: Error){
     state.status = 'error'
     state.error = error.message
   }
-}
-
-// Handle expanded connect
-function handleExpandedConnect(deviceId: string, protocol: 'webrtc' | 'websocket'){
-  console.log('Expanded device connected:', deviceId, protocol)
-}
-
-// Handle expanded disconnect
-function handleExpandedDisconnect(deviceId: string){
-  console.log('Expanded device disconnected:', deviceId)
-}
-
-// Handle expanded error
-function handleExpandedError(deviceId: string, error: Error){
-  console.error('Expanded device error:', deviceId, error)
 }
 
 // Handle device touch event
@@ -536,21 +485,6 @@ async function refreshAll(){
     ElMessage.error('刷新失败')
   } finally{
     refreshing.value = false
-  }
-}
-
-// Show expanded view
-function showExpandedView(device: DeviceState | null){
-  if (device){
-    expandedDevice.value = device
-    expandedViewVisible.value = true
-  } else if (deviceStates.size > 0){
-    // Show first device
-    const firstDevice = deviceStates.values().next().value
-    if (firstDevice){
-      expandedDevice.value = firstDevice
-      expandedViewVisible.value = true
-    }
   }
 }
 
@@ -790,18 +724,6 @@ async function handleBatchCommand(command: string){
 .selected-info .warning{
   color: var(--el-color-warning);
   margin-left: 8px;
-}
-
-.expanded-dialog :deep(.el-dialog__body){
-  height: 80vh;
-}
-
-.expanded-content{
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #000;
 }
 
 .device-name-with-platform {
