@@ -353,6 +353,7 @@ class ScrcpyClient:
             f"video_bit_rate={self.config.bit_rate}",
             f"max_fps={self.config.max_fps}",
             f"video_codec={self.config.codec.value}",
+            "video_codec_options=i-frame-interval=2",
             "tunnel_forward=true",
             "send_device_meta=true",
             "send_frame_meta=true",
@@ -577,9 +578,7 @@ class ScrcpyClient:
                 # 第一个 keyframe 前拼接 SPS/PPS (Annex B)
                 if is_keyframe and self._sps_pps_data:
                     frame_data = self._sps_pps_data + frame_data
-                    self._sps_pps_data = None
                     logger.info(f"[SCRCPY_FRAME] keyframe 拼接 SPS/PPS, 总大小={len(frame_data)} bytes")
-                    logger.info(f"[SCRCPY_FRAME] keyframe 前 64 bytes hex: {frame_data[:64].hex()}")
 
                 # 创建视频帧
                 frame = VideoFrame(

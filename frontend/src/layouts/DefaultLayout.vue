@@ -111,7 +111,12 @@ const breadcrumbs = computed(() => {
 // 菜单路由（过滤隐藏的路由）
 const menuRoutes = computed(() => {
   const routes = router.options.routes.find((r) => r.path === '/')?.children || []
-  return routes.filter((r) => !r.meta?.hidden)
+  return routes.filter((r) => {
+    if (r.meta?.hidden) return false
+    const roles = r.meta?.roles as string[] | undefined
+    if (roles && roles.length > 0 && !roles.includes(userStore.role)) return false
+    return true
+  })
 })
 
 // 切换折叠

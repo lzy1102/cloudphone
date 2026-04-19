@@ -59,7 +59,7 @@ export const asyncRoutes: RouteRecordRaw[] = [
         path: 'backups',
         name: 'Backups',
         component: () => import('@/views/backup/index.vue'),
-        meta: { title: '备份管理', icon: 'Folder' },
+        meta: { title: '备份管理', icon: 'Folder', roles: ['admin', 'super_admin'] },
       },
       {
         path: 'scripts',

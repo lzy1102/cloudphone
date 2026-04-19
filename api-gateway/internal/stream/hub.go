@@ -338,7 +338,9 @@ func (h *Hub) DisconnectUser(sessionID string) {
 			zap.String("device_id", session.DeviceID),
 		)
 
-		h.cleanupSession(sessionID)
+		if session.AgentConn == nil {
+			h.cleanupSession(sessionID)
+		}
 	}
 }
 
