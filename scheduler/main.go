@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/robfig/cron/v3"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.uber.org/zap"
@@ -366,13 +368,12 @@ func (s *Scheduler) CleanupOldData(ctx context.Context) error {
 func (s *Scheduler) CheckScheduledTasks(ctx context.Context) error {
 	now := time.Now()
 
-	// 查找到期的定时任务
 	filter := bson.M{
 		"enabled": true,
-		"next_run": bson.M{"$lte": now},
+		"next_run_at": bson.M{"$lte": now},
 	}
 
-	collection := s.db.Collection("schedules")
+	collection := s.db.Collection("task_schedules")
 	cursor, err := collection.Find(ctx, filter)
 	if err != nil {
 		return err
@@ -381,45 +382,68 @@ func (s *Scheduler) CheckScheduledTasks(ctx context.Context) error {
 
 	for cursor.Next(ctx) {
 		var schedule struct {
-			ID        string                 `bson:"_id"`
-			DeviceID  string                 `bson:"device_id"`
-			TaskType  string                 `bson:"task_type"`
-			Payload   map[string]interface{} `bson:"payload"`
-			CronExpr  string                 `bson:"cron_expr"`
+			ID       primitive.ObjectID `bson:"_id"`
+			DeviceID primitive.ObjectID `bson:"device_id"`
+			Type     string             `bson:"type"`
+			Cron     string             `bson:"cron"`
+			ScriptID primitive.ObjectID `bson:"script_id"`
+			UserID   primitive.ObjectID `bson:"user_id"`
 		}
 		if err := cursor.Decode(&schedule); err != nil {
 			continue
 		}
 
-		// 发送任务执行事件
 		event := map[string]interface{}{
 			"event_id":       generateID(),
 			"event_type":     "schedule.execute",
 			"aggregate_type": "schedule",
-			"aggregate_id":   schedule.ID,
+			"aggregate_id":   schedule.ID.Hex(),
 			"timestamp":      now.UTC(),
 			"actor":          "scheduler",
 			"payload": map[string]interface{}{
-				"device_id": schedule.DeviceID,
-				"task_type": schedule.TaskType,
-				"payload":   schedule.Payload,
+				"schedule_id": schedule.ID.Hex(),
+				"device_id":   schedule.DeviceID.Hex(),
+				"script_id":   schedule.ScriptID.Hex(),
+				"user_id":     schedule.UserID.Hex(),
+				"type":        schedule.Type,
 			},
 		}
 		eventData, _ := json.Marshal(event)
 		s.nc.Publish("event.schedule.execute", eventData)
 
-		// 更新下次执行时间（简单处理：设置为 1 分钟后）
-		// TODO: 解析 cron 表达式计算下次执行时间
-		nextRun := now.Add(time.Minute)
+		nextRun, err := calcNextRun(schedule.Cron, now)
+		if err != nil {
+			s.log.Error("Invalid cron expression, disabling schedule",
+				zap.String("schedule_id", schedule.ID.Hex()),
+				zap.String("cron", schedule.Cron),
+				zap.Error(err),
+			)
+			collection.UpdateOne(ctx,
+				bson.M{"_id": schedule.ID},
+				bson.M{"$set": bson.M{"enabled": false}},
+			)
+			continue
+		}
+
 		collection.UpdateOne(ctx,
 			bson.M{"_id": schedule.ID},
 			bson.M{"$set": bson.M{
-				"next_run":   nextRun,
-				"last_run":   now,
-			}})
+				"next_run_at": nextRun,
+				"last_run_at": now,
+			}},
+		)
 	}
 
 	return nil
+}
+
+func calcNextRun(cronExpr string, from time.Time) (time.Time, error) {
+	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+	sched, err := parser.Parse(cronExpr)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid cron expression %q: %w", cronExpr, err)
+	}
+	return sched.Next(from), nil
 }
 
 // ==================== 主函数 ====================

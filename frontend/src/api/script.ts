@@ -1,126 +1,106 @@
-/**
- * 脚本和自动化任务 API
- */
 import { request } from './request'
 
+export type ScriptLanguage = 'visual' | 'python' | 'javascript' | 'lua'
 
-
-// 脚本类型
-export type ScriptType = 'click' | 'swipe' | 'input' | 'python'
-
-// 脚本
 export interface Script {
   id: string
+  user_id: string
   name: string
-  type: ScriptType
+  language: ScriptLanguage
   description: string
   content: string
   created_at: string
   updated_at: string
 }
 
-// 创建脚本请求
 export interface CreateScriptRequest {
   name: string
-  type: ScriptType
+  language: ScriptLanguage
   description?: string
   content: string
 }
 
-// 更新脚本请求
 export interface UpdateScriptRequest {
   name?: string
-  type?: ScriptType
+  language?: ScriptLanguage
   description?: string
   content?: string
 }
 
-// 定时任务
+export type TaskStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
+
+export interface AutomationTask {
+  id: string
+  user_id: string
+  device_id: string
+  script_id: string
+  status: TaskStatus
+  result?: string
+  error?: string
+  started_at?: string
+  completed_at?: string
+  created_at: string
+}
+
+export interface CreateTaskRequest {
+  script_id: string
+  device_id: string
+}
+
 export interface Schedule {
   id: string
+  user_id: string
+  device_id: string
   name: string
-  script_id: string
-  script_name: string
+  type: string
   cron: string
-  status: 'active' | 'paused'
-  devices: string[]
-  last_run?: string
-  next_run?: string
+  script_id: string
+  enabled: boolean
+  last_run_at?: string
+  next_run_at?: string
   created_at: string
+  updated_at: string
 }
 
-// 创建定时任务请求
 export interface CreateScheduleRequest {
   name: string
-  script_id: string
+  type: string
   cron: string
-  devices: string[]
-}
-
-// 任务执行历史
-export interface TaskHistory {
-  id: string
   script_id: string
-  script_name: string
   device_id: string
-  device_name: string
-  status: 'pending' | 'running' | 'success' | 'failed'
-  duration?: number
-  error_message?: string
-  created_at: string
-  completed_at?: string
 }
 
-// 运行脚本请求
-export interface RunScriptRequest {
-  script_id: string
-  devices: string[]
-  mode: 'parallel' | 'sequential'
+export interface UpdateScheduleRequest {
+  name?: string
+  type?: string
+  cron?: string
+  script_id?: string
+  device_id?: string
 }
 
-// 运行脚本响应
-export interface RunScriptResponse {
-  task_ids: string[]
-}
-
-// 脚本 API
 export const scriptApi = {
-  // 脚本管理
   list: () => request.get<Script[]>('/scripts'),
-
   get: (id: string) => request.get<Script>(`/scripts/${id}`),
-
   create: (data: CreateScriptRequest) => request.post<Script>('/scripts', data),
-
-  update: (id: string, data: UpdateScriptRequest) => request.put<Script>(`/scripts/${id}`, data),
-
+  update: (id: string, data: UpdateScriptRequest) => request.put<void>(`/scripts/${id}`, data),
   delete: (id: string) => request.delete<void>(`/scripts/${id}`),
-
-  // 运行脚本
-  run: (data: RunScriptRequest) => request.post<RunScriptResponse>('/scripts/run', data),
 }
 
-// 定时任务 API
-export const scheduleApi = {
-  list: () => request.get<Schedule[]>('/schedules'),
-
-  get: (id: string) => request.get<Schedule>(`/schedules/${id}`),
-
-  create: (data: CreateScheduleRequest) => request.post<Schedule>('/schedules', data),
-
-  update: (id: string, data: Partial<CreateScheduleRequest>) => request.put<Schedule>(`/schedules/${id}`, data),
-
-  delete: (id: string) => request.delete<void>(`/schedules/${id}`),
-
-  toggle: (id: string) => request.post<Schedule>(`/schedules/${id}/toggle`),
-}
-
-// 任务历史 API
 export const taskApi = {
-  history: (params?: { script_id?: string; device_id?: string; limit?: number }) =>
-    request.get<TaskHistory[]>('/tasks/history', { params }),
+  list: () => request.get<AutomationTask[]>('/automation/tasks'),
+  get: (id: string) => request.get<AutomationTask>(`/automation/tasks/${id}`),
+  create: (data: CreateTaskRequest) => request.post<AutomationTask>('/automation/tasks', data),
+  cancel: (id: string) => request.post<void>(`/automation/tasks/${id}/cancel`),
+  retry: (id: string) => request.post<void>(`/automation/tasks/${id}/retry`),
+}
 
-  get: (id: string) => request.get<TaskHistory>(`/tasks/${id}`),
-
-  cancel: (id: string) => request.post<void>(`/tasks/${id}/cancel`),
+export const scheduleApi = {
+  list: () => request.get<Schedule[]>('/automation/schedules'),
+  get: (id: string) => request.get<Schedule>(`/automation/schedules/${id}`),
+  create: (data: CreateScheduleRequest) => request.post<Schedule>('/automation/schedules', data),
+  update: (id: string, data: UpdateScheduleRequest) => request.put<void>(`/automation/schedules/${id}`, data),
+  delete: (id: string) => request.delete<void>(`/automation/schedules/${id}`),
+  trigger: (id: string) => request.post<void>(`/automation/schedules/${id}/trigger`),
+  pause: (id: string) => request.post<void>(`/automation/schedules/${id}/pause`),
+  resume: (id: string) => request.post<void>(`/automation/schedules/${id}/resume`),
 }

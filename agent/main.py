@@ -14,6 +14,7 @@ from core.nats_client import nats_client
 from core.device_manager import device_manager
 from core.command_handler import CommandHandler
 from stream import stream_manager
+from automation.script import create_script_engine
 
 
 def setup_logging(settings: Settings) -> None:
@@ -107,9 +108,10 @@ class AgentService:
         logger.info("Device manager initialized")
 
         # 启动命令处理器
-        command_handler = CommandHandler(device_manager)
+        script_engine = create_script_engine(device_manager)
+        command_handler = CommandHandler(device_manager, script_engine)
         await nats_client.subscribe_commands(settings.agent_id, command_handler.handle)
-        logger.info("Command handler started")
+        logger.info("Command handler started (with automation support)")
 
         # 启动心跳任务
         heartbeat_task = asyncio.create_task(heartbeat_loop())

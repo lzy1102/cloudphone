@@ -16,14 +16,13 @@ export type { Backup, DeviceBackupInfo, RecycleItem, RecycleStats } from './back
 export { scriptApi, scheduleApi, taskApi } from './script'
 export type {
   Script,
-  ScriptType,
+  ScriptLanguage,
   CreateScriptRequest,
   UpdateScriptRequest,
   Schedule,
   CreateScheduleRequest,
-  TaskHistory,
-  RunScriptRequest,
-  RunScriptResponse,
+  AutomationTask,
+  TaskStatus,
 } from './script'
 
 export { settingsApi } from './settings'

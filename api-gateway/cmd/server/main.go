@@ -79,6 +79,7 @@ func main() {
 	transactionRepo := repository.NewTransactionRepository(db)
 	recycleRepo := repository.NewRecycleRepository(db)
 	proxyRepo := repository.NewProxyRepository(db)
+	automationRepo := repository.NewAutomationRepository(db)
 
 	// 初始化存储
 	var storageAdapter storage.Storage
@@ -164,6 +165,7 @@ func main() {
 
 	recycleService := service.NewRecycleService(recycleRepo, deviceRepo, backupRepo, nil)
 	billingService := service.NewBillingService(transactionRepo, userRepo)
+	automationService := service.NewAutomationService(automationRepo, service.NewAgentCommander(agentMgr, deviceRepo))
 
 	// 初始化 Redis 客户端 (用于分布式锁)
 	var redisClient *redis.Client
@@ -307,6 +309,7 @@ func main() {
 	proxyHandler := handler.NewProxyHandler(deviceService)
 	billingHandler := handler.NewBillingHandler(billingService)
 	streamSessionHandler := handler.NewStreamSessionHandler(deviceService, streamClient, agentClient)
+	automationHandler := handler.NewAutomationHandler(automationService, deviceService)
 
 	// 初始化 WebSocket Hub 和 Handler (本地模式，兼容单机部署)
 	wsHub := websocket.NewHub(log, deviceRepo)
@@ -336,6 +339,7 @@ func main() {
 		Billing:       billingHandler,
 		Recycle:       recycleHandler,
 		Proxy:         proxyHandler,
+		Automation:    automationHandler,
 	}, jwtService, wsHandler)
 
 	// ==================== Stream Server 分配 API ====================

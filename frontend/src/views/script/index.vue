@@ -11,7 +11,6 @@
         </div>
       </template>
 
-      <!-- 脚本列表 -->
       <el-table :data="scripts" v-loading="loading" stripe>
         <el-table-column prop="name" label="脚本名称" min-width="200">
           <template #default="{ row }">
@@ -21,10 +20,10 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="type" label="类型" width="120">
+        <el-table-column prop="language" label="类型" width="120">
           <template #default="{ row }">
-            <el-tag :type="getTypeColor(row.type)" size="small">
-              {{ getTypeText(row.type) }}
+            <el-tag :type="getLanguageColor(row.language)" size="small">
+              {{ getLanguageText(row.language) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -55,7 +54,6 @@
       </el-table>
     </el-card>
 
-    <!-- 定时任务 -->
     <el-card class="schedule-card">
       <template #header>
         <div class="card-header">
@@ -69,36 +67,38 @@
 
       <el-table :data="schedules" v-loading="schedulesLoading" stripe>
         <el-table-column prop="name" label="任务名称" min-width="150" />
-        <el-table-column prop="script_name" label="脚本" width="150" />
         <el-table-column prop="cron" label="执行计划" width="150">
           <template #default="{ row }">
             <el-tag size="small">{{ row.cron }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="100">
+        <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.status === 'active' ? 'success' : 'info'" size="small">
-              {{ row.status === 'active' ? '运行中' : '已暂停' }}
+            <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
+              {{ row.enabled ? '运行中' : '已暂停' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="last_run" label="上次执行" width="180">
+        <el-table-column label="上次执行" width="180">
           <template #default="{ row }">
-            {{ row.last_run ? formatDate(row.last_run) : '-' }}
+            {{ row.last_run_at ? formatDate(row.last_run_at) : '-' }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150">
+        <el-table-column label="操作" width="200">
           <template #default="{ row }">
             <el-button-group>
               <el-button
                 size="small"
-                :type="row.status === 'active' ? 'warning' : 'success'"
+                :type="row.enabled ? 'warning' : 'success'"
                 @click="toggleSchedule(row)"
               >
                 <el-icon>
-                  <VideoPause v-if="row.status === 'active'" />
+                  <VideoPause v-if="row.enabled" />
                   <VideoPlay v-else />
                 </el-icon>
+              </el-button>
+              <el-button size="small" @click="triggerSchedule(row)" title="立即执行">
+                <el-icon><VideoPlay /></el-icon>
               </el-button>
               <el-button size="small" type="danger" @click="deleteSchedule(row)">
                 <el-icon><Delete /></el-icon>
@@ -109,46 +109,63 @@
       </el-table>
     </el-card>
 
-    <!-- 执行历史 -->
     <el-card class="history-card">
       <template #header>
         <span>执行历史</span>
       </template>
 
-      <el-timeline>
-        <el-timeline-item
-          v-for="task in taskHistory"
-          :key="task.id"
-          :timestamp="formatDate(task.created_at)"
-          placement="top"
-          :type="task.status === 'success' ? 'success' : task.status === 'failed' ? 'danger' : 'primary'"
-        >
-          <el-card>
-            <div class="task-info">
-              <span class="task-name">{{ task.script_name }}</span>
-              <el-tag :type="task.status === 'success' ? 'success' : task.status === 'failed' ? 'danger' : 'warning'" size="small">
-                {{ task.status === 'success' ? '成功' : task.status === 'failed' ? '失败' : '运行中' }}
-              </el-tag>
-            </div>
-            <div class="task-device">设备: {{ task.device_name }}</div>
-            <div class="task-duration" v-if="task.duration">耗时: {{ task.duration }}秒</div>
-          </el-card>
-        </el-timeline-item>
-      </el-timeline>
+      <el-table :data="tasks" v-loading="tasksLoading" stripe>
+        <el-table-column prop="script_id" label="脚本ID" width="220" show-overflow-tooltip />
+        <el-table-column prop="device_id" label="设备ID" width="220" show-overflow-tooltip />
+        <el-table-column label="状态" width="120">
+          <template #default="{ row }">
+            <el-tag :type="getStatusColor(row.status)" size="small">
+              {{ getStatusText(row.status) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="error" label="错误信息" min-width="200" show-overflow-tooltip />
+        <el-table-column label="创建时间" width="180">
+          <template #default="{ row }">
+            {{ formatDate(row.created_at) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="120">
+          <template #default="{ row }">
+            <el-button-group>
+              <el-button
+                v-if="row.status === 'failed' || row.status === 'cancelled'"
+                size="small"
+                type="warning"
+                @click="retryTask(row)"
+              >
+                重试
+              </el-button>
+              <el-button
+                v-if="row.status === 'pending' || row.status === 'running'"
+                size="small"
+                type="danger"
+                @click="cancelTask(row)"
+              >
+                取消
+              </el-button>
+            </el-button-group>
+          </template>
+        </el-table-column>
+      </el-table>
     </el-card>
 
-    <!-- 创建/编辑脚本对话框 -->
     <el-dialog v-model="scriptDialogVisible" :title="editingScript ? '编辑脚本' : '新建脚本'" width="800px">
       <el-form :model="scriptForm" :rules="scriptRules" ref="scriptFormRef" label-width="100px">
         <el-form-item label="脚本名称" prop="name">
           <el-input v-model="scriptForm.name" placeholder="请输入脚本名称" />
         </el-form-item>
-        <el-form-item label="脚本类型" prop="type">
-          <el-select v-model="scriptForm.type" style="width: 100%">
-            <el-option label="点击脚本" value="click" />
-            <el-option label="滑动脚本" value="swipe" />
-            <el-option label="输入脚本" value="input" />
-            <el-option label="Python 脚本" value="python" />
+        <el-form-item label="脚本语言" prop="language">
+          <el-select v-model="scriptForm.language" style="width: 100%">
+            <el-option label="可视化脚本" value="visual" />
+            <el-option label="Python" value="python" />
+            <el-option label="JavaScript" value="javascript" />
+            <el-option label="Lua" value="lua" />
           </el-select>
         </el-form-item>
         <el-form-item label="描述">
@@ -170,14 +187,13 @@
       </template>
     </el-dialog>
 
-    <!-- 运行脚本对话框 -->
     <el-dialog v-model="runDialogVisible" title="运行脚本" width="500px">
       <el-form :model="runForm" label-width="100px">
         <el-form-item label="脚本">
           <el-input :value="runForm.scriptName" disabled />
         </el-form-item>
-        <el-form-item label="目标设备" prop="devices">
-          <el-select v-model="runForm.devices" multiple placeholder="选择设备" style="width: 100%">
+        <el-form-item label="目标设备" prop="device_id">
+          <el-select v-model="runForm.device_id" placeholder="选择设备" style="width: 100%">
             <el-option
               v-for="device in availableDevices"
               :key="device.id"
@@ -186,16 +202,35 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="执行方式">
-          <el-radio-group v-model="runForm.mode">
-            <el-radio value="parallel">并行执行</el-radio>
-            <el-radio value="sequential">顺序执行</el-radio>
-          </el-radio-group>
-        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="runDialogVisible = false">取消</el-button>
         <el-button type="primary" @click="confirmRun" :loading="running">执行</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="scheduleDialogVisible" title="创建定时任务" width="500px">
+      <el-form :model="scheduleForm" :rules="scheduleRules" ref="scheduleFormRef" label-width="100px">
+        <el-form-item label="任务名称" prop="name">
+          <el-input v-model="scheduleForm.name" placeholder="请输入任务名称" />
+        </el-form-item>
+        <el-form-item label="Cron 表达式" prop="cron">
+          <el-input v-model="scheduleForm.cron" placeholder="例如: 0 0 * * * (每天零点)" />
+        </el-form-item>
+        <el-form-item label="目标设备" prop="device_id">
+          <el-select v-model="scheduleForm.device_id" placeholder="选择设备" style="width: 100%">
+            <el-option
+              v-for="device in availableDevices"
+              :key="device.id"
+              :label="device.name"
+              :value="device.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="scheduleDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveSchedule" :loading="scheduleSaving">保存</el-button>
       </template>
     </el-dialog>
   </div>
@@ -208,54 +243,66 @@ import {
   Plus, Document, Edit, VideoPlay, VideoPause, Clock, Delete
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device } from '@/api/device'
-import { scriptApi, scheduleApi, taskApi, type Script, type Schedule, type TaskHistory, type ScriptType } from '@/api/script'
+import {
+  scriptApi, scheduleApi, taskApi,
+  type Script, type Schedule, type AutomationTask, type ScriptLanguage,
+} from '@/api/script'
 
-// 脚本列表
 const scripts = ref<Script[]>([])
 const loading = ref(false)
 
-// 定时任务
 const schedules = ref<Schedule[]>([])
 const schedulesLoading = ref(false)
 
-// 执行历史
-const taskHistory = ref<TaskHistory[]>([])
+const tasks = ref<AutomationTask[]>([])
+const tasksLoading = ref(false)
 
-// 脚本对话框
 const scriptDialogVisible = ref(false)
 const editingScript = ref<Script | null>(null)
 const scriptFormRef = ref<FormInstance>()
 const scriptForm = reactive({
   name: '',
-  type: 'click',
+  language: 'visual' as ScriptLanguage,
   description: '',
   content: '',
 })
 const scriptRules: FormRules = {
   name: [{ required: true, message: '请输入脚本名称', trigger: 'blur' }],
-  type: [{ required: true, message: '请选择脚本类型', trigger: 'change' }],
+  language: [{ required: true, message: '请选择脚本语言', trigger: 'change' }],
   content: [{ required: true, message: '请输入脚本内容', trigger: 'blur' }],
 }
 const saving = ref(false)
 
-// 运行对话框
 const runDialogVisible = ref(false)
 const runForm = reactive({
   scriptId: '',
   scriptName: '',
-  devices: [] as string[],
-  mode: 'parallel',
+  device_id: '',
 })
 const availableDevices = ref<Device[]>([])
 const running = ref(false)
 
-// 加载数据
+const scheduleDialogVisible = ref(false)
+const scheduleFormRef = ref<FormInstance>()
+const scheduleForm = reactive({
+  name: '',
+  cron: '',
+  script_id: '',
+  device_id: '',
+})
+const scheduleRules: FormRules = {
+  name: [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
+  cron: [{ required: true, message: '请输入 Cron 表达式', trigger: 'blur' }],
+  device_id: [{ required: true, message: '请选择设备', trigger: 'change' }],
+}
+const scheduleSaving = ref(false)
+
 async function fetchScripts() {
   loading.value = true
   try {
     const res = await scriptApi.list()
     scripts.value = res.data || []
-  } catch (error) {
+  } catch {
     ElMessage.error('获取脚本列表失败')
   } finally {
     loading.value = false
@@ -267,19 +314,22 @@ async function fetchSchedules() {
   try {
     const res = await scheduleApi.list()
     schedules.value = res.data || []
-  } catch (error) {
-    console.error('获取定时任务失败', error)
+  } catch {
+    console.error('获取定时任务失败')
   } finally {
     schedulesLoading.value = false
   }
 }
 
-async function fetchTaskHistory() {
+async function fetchTasks() {
+  tasksLoading.value = true
   try {
-    const res = await taskApi.history({ limit: 20 })
-    taskHistory.value = res.data || []
-  } catch (error) {
-    console.error('获取执行历史失败', error)
+    const res = await taskApi.list()
+    tasks.value = res.data || []
+  } catch {
+    console.error('获取执行历史失败')
+  } finally {
+    tasksLoading.value = false
   }
 }
 
@@ -287,32 +337,29 @@ async function fetchDevices() {
   try {
     const res = await deviceApi.list({ page: 1, page_size: 100, status: 'running' })
     availableDevices.value = res.data.items || []
-  } catch (error) {
-    console.error('获取设备列表失败', error)
+  } catch {
+    console.error('获取设备列表失败')
   }
 }
 
-// 显示创建对话框
 function showCreateDialog() {
   editingScript.value = null
   scriptForm.name = ''
-  scriptForm.type = 'click'
+  scriptForm.language = 'visual'
   scriptForm.description = ''
   scriptForm.content = ''
   scriptDialogVisible.value = true
 }
 
-// 编辑脚本
 function editScript(script: Script) {
   editingScript.value = script
   scriptForm.name = script.name
-  scriptForm.type = script.type
+  scriptForm.language = script.language
   scriptForm.description = script.description
   scriptForm.content = script.content
   scriptDialogVisible.value = true
 }
 
-// 保存脚本
 async function saveScript() {
   const valid = await scriptFormRef.value?.validate()
   if (!valid) return
@@ -322,7 +369,7 @@ async function saveScript() {
     if (editingScript.value) {
       await scriptApi.update(editingScript.value.id, {
         name: scriptForm.name,
-        type: scriptForm.type as ScriptType,
+        language: scriptForm.language,
         description: scriptForm.description,
         content: scriptForm.content,
       })
@@ -330,7 +377,7 @@ async function saveScript() {
     } else {
       await scriptApi.create({
         name: scriptForm.name,
-        type: scriptForm.type as ScriptType,
+        language: scriptForm.language,
         description: scriptForm.description,
         content: scriptForm.content,
       })
@@ -338,47 +385,43 @@ async function saveScript() {
     }
     scriptDialogVisible.value = false
     fetchScripts()
-  } catch (error) {
+  } catch {
     ElMessage.error('保存失败')
   } finally {
     saving.value = false
   }
 }
 
-// 运行脚本
 function runScript(script: Script) {
   runForm.scriptId = script.id
   runForm.scriptName = script.name
-  runForm.devices = []
-  runForm.mode = 'parallel'
+  runForm.device_id = ''
   fetchDevices()
   runDialogVisible.value = true
 }
 
 async function confirmRun() {
-  if (runForm.devices.length === 0) {
-    ElMessage.warning('请选择至少一个设备')
+  if (!runForm.device_id) {
+    ElMessage.warning('请选择设备')
     return
   }
 
   running.value = true
   try {
-    await scriptApi.run({
+    await taskApi.create({
       script_id: runForm.scriptId,
-      devices: runForm.devices,
-      mode: runForm.mode as 'parallel' | 'sequential',
+      device_id: runForm.device_id,
     })
     ElMessage.success('任务已提交')
     runDialogVisible.value = false
-    fetchTaskHistory()
-  } catch (error) {
+    fetchTasks()
+  } catch {
     ElMessage.error('执行失败')
   } finally {
     running.value = false
   }
 }
 
-// 删除脚本
 async function deleteScript(script: Script) {
   try {
     await ElMessageBox.confirm(`确定要删除脚本 "${script.name}" 吗？`, '删除确认', { type: 'warning' })
@@ -392,28 +435,67 @@ async function deleteScript(script: Script) {
   }
 }
 
-// 显示定时任务对话框
-function showScheduleDialog(_script: Script) {
-  ElMessage.info('定时任务功能开发中')
+function showScheduleDialog(script: Script) {
+  scheduleForm.name = script.name + ' 定时任务'
+  scheduleForm.script_id = script.id
+  scheduleForm.cron = ''
+  scheduleForm.device_id = ''
+  fetchDevices()
+  scheduleDialogVisible.value = true
 }
 
-// 显示任务创建对话框
 function showTaskCreateDialog() {
-  ElMessage.info('创建任务功能开发中')
+  ElMessage.info('请先在脚本列表中点击时钟图标创建定时任务')
 }
 
-// 切换定时任务状态
+async function saveSchedule() {
+  const valid = await scheduleFormRef.value?.validate()
+  if (!valid) return
+
+  scheduleSaving.value = true
+  try {
+    await scheduleApi.create({
+      name: scheduleForm.name,
+      type: 'script',
+      cron: scheduleForm.cron,
+      script_id: scheduleForm.script_id,
+      device_id: scheduleForm.device_id,
+    })
+    ElMessage.success('定时任务已创建')
+    scheduleDialogVisible.value = false
+    fetchSchedules()
+  } catch {
+    ElMessage.error('创建失败')
+  } finally {
+    scheduleSaving.value = false
+  }
+}
+
 async function toggleSchedule(schedule: Schedule) {
   try {
-    await scheduleApi.toggle(schedule.id)
-    ElMessage.success(schedule.status === 'active' ? '已暂停' : '已启用')
+    if (schedule.enabled) {
+      await scheduleApi.pause(schedule.id)
+      ElMessage.success('已暂停')
+    } else {
+      await scheduleApi.resume(schedule.id)
+      ElMessage.success('已启用')
+    }
     fetchSchedules()
-  } catch (error) {
+  } catch {
     ElMessage.error('操作失败')
   }
 }
 
-// 删除定时任务
+async function triggerSchedule(schedule: Schedule) {
+  try {
+    await scheduleApi.trigger(schedule.id)
+    ElMessage.success('已触发执行')
+    fetchTasks()
+  } catch {
+    ElMessage.error('触发失败')
+  }
+}
+
 async function deleteSchedule(schedule: Schedule) {
   try {
     await ElMessageBox.confirm(`确定要删除任务 "${schedule.name}" 吗？`, '删除确认', { type: 'warning' })
@@ -427,36 +509,77 @@ async function deleteSchedule(schedule: Schedule) {
   }
 }
 
-// 格式化
+async function cancelTask(task: AutomationTask) {
+  try {
+    await taskApi.cancel(task.id)
+    ElMessage.success('任务已取消')
+    fetchTasks()
+  } catch {
+    ElMessage.error('取消失败')
+  }
+}
+
+async function retryTask(task: AutomationTask) {
+  try {
+    await taskApi.retry(task.id)
+    ElMessage.success('任务已重试')
+    fetchTasks()
+  } catch {
+    ElMessage.error('重试失败')
+  }
+}
+
 function formatDate(date?: string) {
   if (!date) return '-'
   return new Date(date).toLocaleString('zh-CN')
 }
 
-function getTypeColor(type: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
+function getLanguageColor(lang: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
   const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger' | 'primary'> = {
-    click: 'primary',
-    swipe: 'success',
-    input: 'warning',
+    visual: 'primary',
     python: 'danger',
+    javascript: 'warning',
+    lua: 'success',
   }
-  return map[type] || ''
+  return map[lang] || 'info'
 }
 
-function getTypeText(type: string) {
+function getLanguageText(lang: string) {
   const map: Record<string, string> = {
-    click: '点击',
-    swipe: '滑动',
-    input: '输入',
+    visual: '可视化',
     python: 'Python',
+    javascript: 'JavaScript',
+    lua: 'Lua',
   }
-  return map[type] || type
+  return map[lang] || lang
+}
+
+function getStatusColor(status: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
+  const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger' | 'primary'> = {
+    pending: 'info',
+    running: 'primary',
+    completed: 'success',
+    failed: 'danger',
+    cancelled: 'warning',
+  }
+  return map[status] || ''
+}
+
+function getStatusText(status: string) {
+  const map: Record<string, string> = {
+    pending: '等待中',
+    running: '运行中',
+    completed: '已完成',
+    failed: '失败',
+    cancelled: '已取消',
+  }
+  return map[status] || status
 }
 
 onMounted(() => {
   fetchScripts()
   fetchSchedules()
-  fetchTaskHistory()
+  fetchTasks()
 })
 </script>
 
@@ -480,23 +603,6 @@ onMounted(() => {
 .schedule-card,
 .history-card {
   margin-top: 20px;
-}
-
-.task-info {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.task-name {
-  font-weight: 500;
-}
-
-.task-device,
-.task-duration {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-top: 5px;
 }
 
 .code-editor :deep(textarea) {

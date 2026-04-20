@@ -18,8 +18,9 @@ from core.nats_client import nats_client
 class CommandHandler:
     """命令处理器"""
 
-    def __init__(self, device_manager):
+    def __init__(self, device_manager, script_engine=None):
         self.device_manager = device_manager
+        self.script_engine = script_engine
 
     async def handle(self, msg: Msg) -> None:
         """处理命令"""
@@ -659,4 +660,56 @@ class CommandHandler:
             await self.device_manager.stop_stream(device_id)
             return {"success": True}
         except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    # ==================== 自动化命令 ====================
+
+    async def _handle_automation_run(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """执行自动化脚本"""
+        if not self.script_engine:
+            return {"success": False, "error": "Script engine not available"}
+
+        device_id = data.get("device_id")
+        script_id = data.get("script_id")
+        language = data.get("language", "visual")
+        content = data.get("content", "")
+
+        if not device_id:
+            return {"success": False, "error": "device_id is required"}
+        if not content:
+            return {"success": False, "error": "script content is required"}
+
+        try:
+            task = await self.script_engine.run_script(
+                device_id=device_id,
+                script_id=script_id or "",
+                language=language,
+                content=content,
+            )
+            return {
+                "success": True,
+                "task_id": task.id,
+                "status": task.status.value,
+            }
+        except Exception as e:
+            logger.error(f"Automation run failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def _handle_automation_cancel(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """取消自动化任务"""
+        if not self.script_engine:
+            return {"success": False, "error": "Script engine not available"}
+
+        task_id = data.get("task_id")
+        if not task_id:
+            return {"success": False, "error": "task_id is required"}
+
+        try:
+            cancelled = await self.script_engine.cancel_task(task_id)
+            if cancelled:
+                return {"success": True, "task_id": task_id}
+            else:
+                return {"success": False, "error": "Task not found or already completed"}
+        except Exception as e:
+            logger.error(f"Automation cancel failed: {e}")
             return {"success": False, "error": str(e)}

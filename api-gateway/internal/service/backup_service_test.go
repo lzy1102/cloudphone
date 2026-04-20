@@ -114,6 +114,21 @@ func (m *MockBackupRepository) DeleteByDeviceID(ctx context.Context, deviceID pr
 	return args.Error(0)
 }
 
+func (m *MockBackupRepository) GetTotalSizeByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error) {
+	args := m.Called(ctx, userID)
+	return args.Get(0).(int64), args.Error(1)
+}
+
+func (m *MockBackupRepository) CountActiveByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error) {
+	args := m.Called(ctx, userID)
+	return args.Get(0).(int64), args.Error(1)
+}
+
+func (m *MockBackupRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
+	args := m.Called(ctx, id)
+	return args.Error(0)
+}
+
 // MockDeviceRepository 设备仓储模拟
 type MockDeviceRepository struct {
 	mock.Mock

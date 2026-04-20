@@ -207,6 +207,15 @@ htmlcov/
 *.sqlite
 *.sqlite3
 
+# ==================== 根目录二进制/构建产物 ====================
+api-server
+api-server-new
+agent_log.txt
+bin/
+api-gateway/api-gateway-linux
+scheduler/scheduler-linux
+deploy/scripts/build-stream-server.sh
+
 # ==================== Claude Code ====================
 .claude/
 *.jsonl

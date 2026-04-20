@@ -126,7 +126,7 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				// 设备定时任务
 				devices.POST("/:id/schedule", handlers.Automation.CreateSchedule)
 				devices.GET("/:id/schedule", handlers.Automation.GetSchedule)
-				devices.DELETE("/:id/schedule", handlers.Automation.DeleteSchedule)
+				devices.DELETE("/:id/schedule", handlers.Automation.DeleteScheduleTask)
 
 				// 文件传输
 				devices.POST("/:id/files/upload", handlers.Device.UploadFile)
@@ -175,6 +175,7 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 			{
 				scripts.GET("", handlers.Automation.ListScripts)
 				scripts.POST("", handlers.Automation.CreateScript)
+				scripts.POST("/run", handlers.Automation.CreateTask)
 				scripts.GET("/:id", handlers.Automation.GetScript)
 				scripts.PUT("/:id", handlers.Automation.UpdateScript)
 				scripts.DELETE("/:id", handlers.Automation.DeleteScript)

@@ -2,6 +2,7 @@
 package errors
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 )
@@ -158,17 +159,21 @@ var (
 	ErrTaskNotFound       = &AppError{Code: 6003, Message: "任务不存在", HTTPStatus: http.StatusNotFound}
 	ErrTaskAlreadyRunning = &AppError{Code: 6004, Message: "任务已在运行", HTTPStatus: http.StatusConflict}
 	ErrConcurrencyLimit   = &AppError{Code: 6005, Message: "并发任务数已达上限", HTTPStatus: http.StatusForbidden}
+	ErrTaskCannotCancel   = &AppError{Code: 6006, Message: "任务无法取消", HTTPStatus: http.StatusConflict}
+	ErrScheduleNotFound   = &AppError{Code: 6007, Message: "定时任务不存在", HTTPStatus: http.StatusNotFound}
+	ErrScheduleNoCron     = &AppError{Code: 6008, Message: "Cron 表达式不能为空", HTTPStatus: http.StatusBadRequest}
 )
 
 // IsAppError 检查是否是应用错误
 func IsAppError(err error) bool {
-	_, ok := err.(*AppError)
-	return ok
+	var appErr *AppError
+	return errors.As(err, &appErr)
 }
 
 // GetAppError 获取应用错误
 func GetAppError(err error) *AppError {
-	if appErr, ok := err.(*AppError); ok {
+	var appErr *AppError
+	if errors.As(err, &appErr) {
 		return appErr
 	}
 	return ErrInternal.WithError(err)
