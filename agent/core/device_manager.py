@@ -738,6 +738,29 @@ class DeviceManager:
 
     # ========== 输入控制 (通过 scrcpy 控制通道) ==========
 
+    def _normalize_coords(self, device_id: str, x: int, y: int) -> tuple[int, int]:
+        """
+        将坐标转换为实际像素坐标。
+        支持两种输入格式：
+        1. 归一化坐标 (0-10000)：转换为实际像素
+        2. 像素坐标 (>10000 或负数)：直接使用
+        """
+        from stream.scrcpy import get_scrcpy_manager
+        scrcpy_manager = get_scrcpy_manager()
+        client = scrcpy_manager.get_client(device_id)
+
+        if client:
+            vw, vh = client.screen_size
+            # 如果坐标在 0-10000 范围内，认为是归一化坐标
+            if 0 <= x <= 10000 and 0 <= y <= 10000 and vw > 0 and vh > 0:
+                px = int(x * vw / 10000)
+                py = int(y * vh / 10000)
+                logger.debug(f"[COORDS] 归一化坐标转换: ({x},{y}) -> ({px},{py}) (屏幕: {vw}x{vh})")
+                return px, py
+
+        # 直接使用像素坐标
+        return x, y
+
     async def tap(self, device_id: str, x: int, y: int) -> bool:
         """点击屏幕 - 通过 scrcpy 控制通道"""
         from stream.scrcpy import get_scrcpy_manager
@@ -745,7 +768,8 @@ class DeviceManager:
         if not scrcpy_manager.has_control(device_id):
             logger.warning(f"No scrcpy control channel for device {device_id}")
             return False
-        return await scrcpy_manager.send_tap(device_id, x, y)
+        px, py = self._normalize_coords(device_id, x, y)
+        return await scrcpy_manager.send_tap(device_id, px, py)
 
     async def swipe(
         self,
@@ -762,7 +786,9 @@ class DeviceManager:
         if not scrcpy_manager.has_control(device_id):
             logger.warning(f"No scrcpy control channel for device {device_id}")
             return False
-        return await scrcpy_manager.send_swipe(device_id, x1, y1, x2, y2, duration_ms)
+        px1, py1 = self._normalize_coords(device_id, x1, y1)
+        px2, py2 = self._normalize_coords(device_id, x2, y2)
+        return await scrcpy_manager.send_swipe(device_id, px1, py1, px2, py2, duration_ms)
 
     async def input_text(self, device_id: str, text: str) -> bool:
         """输入文本 - 通过 scrcpy 控制通道"""
@@ -789,7 +815,8 @@ class DeviceManager:
         if not scrcpy_manager.has_control(device_id):
             logger.warning(f"No scrcpy control channel for device {device_id}")
             return False
-        return await scrcpy_manager.send_long_press(device_id, x, y, duration_ms)
+        px, py = self._normalize_coords(device_id, x, y)
+        return await scrcpy_manager.send_long_press(device_id, px, py, duration_ms)
 
     async def scroll(self, device_id: str, x: int, y: int, dx: float, dy: float) -> bool:
         """滚动 - 通过 scrcpy 控制通道"""
@@ -798,7 +825,8 @@ class DeviceManager:
         if not scrcpy_manager.has_control(device_id):
             logger.warning(f"No scrcpy control channel for device {device_id}")
             return False
-        return await scrcpy_manager.send_scroll(device_id, x, y, dx, dy)
+        px, py = self._normalize_coords(device_id, x, y)
+        return await scrcpy_manager.send_scroll(device_id, px, py, dx, dy)
 
     async def pinch(
         self,

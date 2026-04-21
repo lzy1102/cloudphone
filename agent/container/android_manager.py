@@ -435,6 +435,41 @@ class AndroidContainerManager:
                     tty=True,
                 )
 
+            # 修复 GPU 设备权限 — redroid 容器内 Android 进程需要访问 /dev/dri/renderD*
+            # 但 Docker 挂载的设备继承宿主机权限（通常是 660 root:render），
+            # Android 进程不在 render 组，导致 Permission denied → SurfaceFlinger 崩溃
+            if self._gpu_supported:
+                try:
+                    import subprocess
+                    result = subprocess.run(
+                        ["docker", "exec", container_id, "chmod", "-R", "666", "/dev/dri"],
+                        capture_output=True, text=True, timeout=10
+                    )
+                    if result.returncode == 0:
+                        logger.info(f"Fixed GPU device permissions in container {container_id}")
+                    else:
+                        logger.warning(f"Failed to fix GPU permissions: {result.stderr}")
+                except Exception as e:
+                    logger.warning(f"GPU permission fix failed: {e}")
+
+            # 推送 scrcpy-server.jar 到设备
+            if self._gpu_supported:  # GPU 模式下需要 scrcpy 采集视频
+                try:
+                    import subprocess
+                    scrcpy_server_path = "/usr/local/share/scrcpy/scrcpy-server.jar"
+                    if os.path.exists(scrcpy_server_path):
+                        result = subprocess.run(
+                            ["docker", "exec", "agent-001", "adb", "-s", f"{adb_host}:{adb_port}",
+                             "push", scrcpy_server_path, "/data/local/tmp/scrcpy-server.jar"],
+                            capture_output=True, text=True, timeout=30
+                        )
+                        if result.returncode == 0:
+                            logger.info(f"Pushed scrcpy-server.jar to device {device_id}")
+                        else:
+                            logger.warning(f"Failed to push scrcpy-server.jar: {result.stderr}")
+                except Exception as e:
+                    logger.warning(f"scrcpy-server.jar push failed: {e}")
+
             # 确定 ADB 连接地址
             # redroid adbd 只绑定 IPv6 :::5555，Docker bridge 网络无法直接转发 IPv4→IPv6
             # 必须通过宿主机端口映射 (docker-proxy) 来连接 ADB
@@ -624,6 +659,21 @@ class AndroidContainerManager:
 
         container_id = stdout.decode().strip()
         logger.info(f"Android container created with proxy: {container_id[:12]}")
+
+        # 修复 GPU 设备权限（代理模式）
+        if self._gpu_supported:
+            try:
+                result = await asyncio.create_subprocess_exec(
+                    "docker", "exec", container_id, "chmod", "-R", "666", "/dev/dri",
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                )
+                await result.communicate()
+                if result.returncode == 0:
+                    logger.info(f"Fixed GPU device permissions in container {container_id[:12]}")
+                else:
+                    logger.warning(f"Failed to fix GPU permissions (proxy mode)")
+            except Exception as e:
+                logger.warning(f"GPU permission fix failed: {e}")
 
         return container_id
 

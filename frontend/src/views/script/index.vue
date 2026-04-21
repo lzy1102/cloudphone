@@ -165,7 +165,6 @@
             <el-option label="可视化脚本" value="visual" />
             <el-option label="Python" value="python" />
             <el-option label="JavaScript" value="javascript" />
-            <el-option label="Lua" value="lua" />
           </el-select>
         </el-form-item>
         <el-form-item label="描述">
@@ -539,7 +538,6 @@ function getLanguageColor(lang: string): '' | 'success' | 'warning' | 'info' | '
     visual: 'primary',
     python: 'danger',
     javascript: 'warning',
-    lua: 'success',
   }
   return map[lang] || 'info'
 }
@@ -549,7 +547,6 @@ function getLanguageText(lang: string) {
     visual: '可视化',
     python: 'Python',
     javascript: 'JavaScript',
-    lua: 'Lua',
   }
   return map[lang] || lang
 }

@@ -52,10 +52,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, getCurrentInstance } from 'vue'
 import { Loading, VideoPause } from '@element-plus/icons-vue'
 import JMuxer from 'jmuxer'
 import { StreamSession } from '@/api/device'
+
+// 组件实例引用，用于检查组件是否已卸载
+const instance = getCurrentInstance()
+let isComponentUnmounted = false
 
 interface Props {
   deviceId: string
@@ -108,6 +112,25 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let reconnectAttempts = 0
 const MAX_RECONNECT_ATTEMPTS = 3
 
+// 组件挂载/卸载生命周期
+onMounted(() => {
+  isComponentUnmounted = false
+})
+
+onUnmounted(() => {
+  isComponentUnmounted = true
+  clearReconnectTimer()
+  stopPing()
+  if (ws) {
+    ws.close(1000, 'Component unmounted')
+    ws = null
+  }
+  if (jmuxerInstance) {
+    jmuxerInstance.destroy()
+    jmuxerInstance = null
+  }
+})
+
 interface InputState {
   isDown: boolean
   startX: number
@@ -150,9 +173,26 @@ function initJmuxer() {
 
   if (!videoRef.value) return
 
-  videoRef.value.srcObject = null
-  videoRef.value.removeAttribute('src')
-  videoRef.value.load()
+  // 完全重置 video 元素状态
+  const video = videoRef.value
+  video.pause()
+  video.srcObject = null
+  video.removeAttribute('src')
+  video.load()
+
+  // 强制重新创建 video 元素以清理内部 MSE 状态
+  const parent = video.parentNode
+  if (parent) {
+    const newVideo = document.createElement('video')
+    newVideo.className = video.className
+    newVideo.autoplay = true
+    newVideo.playsInline = true
+    newVideo.muted = true
+    newVideo.style.width = '100%'
+    newVideo.style.height = '100%'
+    parent.replaceChild(newVideo, video)
+    videoRef.value = newVideo
+  }
 
   jmuxerInstance = new JMuxer({
     node: videoRef.value,
@@ -288,7 +328,7 @@ function stopPing() {
 }
 
 function attemptReconnect() {
-  if (intentionallyClosed) return
+  if (intentionallyClosed || isComponentUnmounted) return
   if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
     console.error('[PreviewPlayer] Max reconnect attempts reached')
     return
@@ -301,6 +341,10 @@ function attemptReconnect() {
 
   clearReconnectTimer()
   reconnectTimer = setTimeout(() => {
+    if (isComponentUnmounted) {
+      console.log('[PreviewPlayer] Component unmounted, skip reconnect')
+      return
+    }
     connect()
   }, delay)
 }
@@ -348,16 +392,72 @@ function sendInputMessage(type: string, data: Record<string, any>) {
   }
 }
 
-function screenToDeviceCoords(screenX: number, screenY: number) {
-  if (!containerRef.value) return { x: 0, y: 0 }
+/**
+ * 计算视频元素在 object-fit: contain 模式下的实际内容区域
+ * 考虑 aspect ratio 差异导致的黑边
+ */
+function getVideoContentRect(videoEl: HTMLVideoElement) {
+  const rect = videoEl.getBoundingClientRect()
+  const elWidth = rect.width
+  const elHeight = rect.height
 
-  const rect = containerRef.value.getBoundingClientRect()
-  const relX = Math.max(0, Math.min(1, (screenX - rect.left) / rect.width))
-  const relY = Math.max(0, Math.min(1, (screenY - rect.top) / rect.height))
+  // 获取视频实际分辨率
+  const videoWidth = videoEl.videoWidth || props.deviceWidth
+  const videoHeight = videoEl.videoHeight || props.deviceHeight
+
+  if (videoWidth <= 0 || videoHeight <= 0 || elWidth <= 0 || elHeight <= 0) {
+    return { left: 0, top: 0, width: elWidth, height: elHeight }
+  }
+
+  const elRatio = elWidth / elHeight
+  const videoRatio = videoWidth / videoHeight
+
+  let contentWidth: number, contentHeight: number
+  if (videoRatio > elRatio) {
+    // 视频更宽，左右填满，上下有黑边
+    contentWidth = elWidth
+    contentHeight = elWidth / videoRatio
+  } else {
+    // 视频更高，上下填满，左右有黑边
+    contentHeight = elHeight
+    contentWidth = elHeight * videoRatio
+  }
 
   return {
-    x: Math.round(relX * props.deviceWidth),
-    y: Math.round(relY * props.deviceHeight),
+    left: (elWidth - contentWidth) / 2,
+    top: (elHeight - contentHeight) / 2,
+    width: contentWidth,
+    height: contentHeight,
+  }
+}
+
+function screenToDeviceCoords(screenX: number, screenY: number) {
+  // 优先使用 video 元素计算，因为视频可能有黑边
+  const videoEl = videoRef.value
+  if (!videoEl || !containerRef.value) return { x: 0, y: 0 }
+
+  const containerRect = containerRef.value.getBoundingClientRect()
+  const contentRect = getVideoContentRect(videoEl)
+
+  // 计算相对于视频内容区域的坐标
+  const relX = screenX - containerRect.left - contentRect.left
+  const relY = screenY - containerRect.top - contentRect.top
+
+  // 检查是否点击在视频内容区域内
+  if (relX < 0 || relY < 0 || relX > contentRect.width || relY > contentRect.height) {
+    // 点击在黑边上，映射到最近的视频边缘
+    const clampedX = Math.max(0, Math.min(contentRect.width, relX))
+    const clampedY = Math.max(0, Math.min(contentRect.height, relY))
+    return {
+      x: Math.round((clampedX / contentRect.width) * 10000),
+      y: Math.round((clampedY / contentRect.height) * 10000),
+    }
+  }
+
+  // 返回归一化坐标 (0-10000)，Agent 会根据实际设备分辨率转换
+  return {
+    x: Math.round((relX / contentRect.width) * 10000),
+    y: Math.round((relY / contentRect.height) * 10000),
   }
 }
 

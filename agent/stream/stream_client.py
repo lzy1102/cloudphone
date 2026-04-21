@@ -788,8 +788,15 @@ class StreamServerClient:
                 del scrcpy_manager._clients[device_id]
             conn._scrcpy_started = False
 
-        # 给 scrcpy 进程一点时间退出
-        await asyncio.sleep(0.3)
+        # 给 scrcpy 进程一点时间退出 - 轮询验证确保真正停止
+        for attempt in range(15):
+            await asyncio.sleep(0.2)
+            scrcpy_stopped = not scrcpy_manager.is_capturing(device_id)
+            if scrcpy_stopped:
+                logger.info(f"[CLEANUP] scrcpy 已停止 (等待 {attempt + 1} 次)")
+                break
+        else:
+            logger.warning(f"[CLEANUP] scrcpy 停止等待超时，强制继续")
 
         # Close WebSocket
         if conn.websocket and not conn.websocket.closed:

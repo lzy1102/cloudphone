@@ -632,13 +632,26 @@ class DockerRuntime(ContainerRuntime):
         try:
             data = json.loads(stdout)
 
-            # 解析内存
+            # 解析内存 — 支持 Docker 二进制单位 (B, KiB, MiB, GiB, TiB) 和十进制单位 (KB, MB, GB)
             def parse_size(size_str: str) -> int:
-                size_str = size_str.strip().upper()
-                multipliers = {"B": 1, "K": 1024, "M": 1024**2, "G": 1024**3}
+                size_str = size_str.strip()
+                # 移除可能的空格和尾部字符
+                upper = size_str.upper()
+                # Docker 使用二进制后缀：Ki, Mi, Gi, Ti
+                if upper.endswith("KIB"):
+                    return int(float(size_str[:-3]) * 1024)
+                elif upper.endswith("MIB"):
+                    return int(float(size_str[:-3]) * 1024**2)
+                elif upper.endswith("GIB"):
+                    return int(float(size_str[:-3]) * 1024**3)
+                elif upper.endswith("TIB"):
+                    return int(float(size_str[:-3]) * 1024**4)
+                # 兼容旧格式：K, M, G, T
+                multipliers = {"B": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
                 for suffix, mult in multipliers.items():
-                    if size_str.endswith(suffix):
+                    if size_str.upper().endswith(suffix):
                         return int(float(size_str[:-1]) * mult)
+                # 纯数字（字节）
                 return int(float(size_str))
 
             memory_usage = parse_size(data.get("MemUsage", "0B").split("/")[0].strip())

@@ -141,22 +141,34 @@ func (h *Hub) ConnectUserByJWT(claims *jwt.SessionClaims, userConn *UserConnecti
 					zap.String("new_session_id", sessionID),
 				)
 
+				// 关闭旧的用户连接
 				if s.UserConn != nil {
 					s.UserConn.Conn.Close()
+					close(s.UserConn.Send)
 					s.UserConn = nil
 				}
 
-				s.UserConn = userConn
-				s.UserConnected = true
+				// 如果 Agent 连接已断开，清理旧会话
+				if s.AgentConn == nil {
+					h.log.Info("Existing session has no Agent, cleaning up old session",
+						zap.String("old_session_id", s.ID),
+					)
+					h.cleanupSession(s.ID)
+					// 继续创建新会话
+				} else {
+					// Agent 仍在，复用会话
+					s.UserConn = userConn
+					s.UserConnected = true
 
-				h.log.Info("User reconnected to existing session",
-					zap.String("session_id", s.ID),
-					zap.String("user_id", claims.UserID),
-					zap.String("device_id", deviceID),
-					zap.Bool("agent_connected", s.AgentConn != nil),
-				)
+					h.log.Info("User reconnected to existing session",
+						zap.String("session_id", s.ID),
+						zap.String("user_id", claims.UserID),
+						zap.String("device_id", deviceID),
+						zap.Bool("agent_connected", s.AgentConn != nil),
+					)
 
-				return s
+					return s
+				}
 			} else if s.UserConnected {
 				h.log.Warn("Device session already active, rejecting duplicate",
 					zap.String("device_id", deviceID),
@@ -223,24 +235,36 @@ func (h *Hub) ConnectAgentByJWT(claims *jwt.SessionClaims, agentConn *AgentConne
 					zap.String("new_session_id", sessionID),
 				)
 
+				// 关闭旧的 Agent 连接
 				if s.AgentConn != nil {
 					s.AgentConn.Conn.Close()
+					close(s.AgentConn.Send)
 					s.AgentConn = nil
 				}
 
-				s.AgentConn = agentConn
-				if s.AgentID == "" {
-					s.AgentID = claims.AgentID
+				// 如果用户连接已断开，清理旧会话
+				if !s.UserConnected {
+					h.log.Info("Existing session has no User, cleaning up old session",
+						zap.String("old_session_id", s.ID),
+					)
+					h.cleanupSession(s.ID)
+					// 继续创建新会话
+				} else {
+					// 用户仍在，复用会话
+					s.AgentConn = agentConn
+					if s.AgentID == "" {
+						s.AgentID = claims.AgentID
+					}
+
+					h.log.Info("Agent reconnected to existing session",
+						zap.String("session_id", s.ID),
+						zap.String("agent_id", claims.AgentID),
+						zap.String("device_id", deviceID),
+						zap.Bool("user_connected", s.UserConnected),
+					)
+
+					return s
 				}
-
-				h.log.Info("Agent reconnected to existing session",
-					zap.String("session_id", s.ID),
-					zap.String("agent_id", claims.AgentID),
-					zap.String("device_id", deviceID),
-					zap.Bool("user_connected", s.UserConnected),
-				)
-
-				return s
 			}
 		}
 	}
@@ -435,10 +459,17 @@ func (h *Hub) RouteToUser(sessionID string, data []byte) bool {
 				h.recordBytesSent(len(data))
 				return true
 			default:
-				select {
-				case <-session.UserConn.Send:
-				default:
+				// 缓冲满时，清空整个缓冲队列以腾出空间
+				drained := 0
+				for {
+					select {
+					case <-session.UserConn.Send:
+						drained++
+					default:
+						goto trySend
+					}
 				}
+			trySend:
 				select {
 				case session.UserConn.Send <- data:
 					h.recordBytesSent(len(data))
@@ -446,6 +477,7 @@ func (h *Hub) RouteToUser(sessionID string, data []byte) bool {
 				default:
 					h.log.Warn("User send buffer full after drain",
 						zap.String("session_id", sessionID),
+						zap.Int("drained", drained),
 					)
 				}
 			}
