@@ -39,6 +39,7 @@ services:
       - ANDROID_KVM_AUTO_DETECT=${ANDROID_KVM_AUTO_DETECT:-true}
       - ANDROID_USE_GPU=${ANDROID_USE_GPU:-true}
       - ANDROID_GPU_AUTO_DETECT=${ANDROID_GPU_AUTO_DETECT:-true}
+      - ANDROID_GPU_MODE=${ANDROID_GPU_MODE:-host}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - agent_data:/data

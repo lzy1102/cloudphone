@@ -76,8 +76,8 @@
             v-if="device && device.status === 'running'"
             ref="streamPlayerRef"
             :device-id="deviceId"
-            :width="480"
-            :height="854"
+            :width="360"
+            :height="640"
             :device-width="device?.config?.width || 720"
             :device-height="device?.config?.height || 1280"
             :show-stats="true"
@@ -93,50 +93,6 @@
           </div>
         </el-card>
 
-        <!-- 控制面板 -->
-        <el-card class="control-card">
-          <template #header>
-            <span>快捷控制</span>
-          </template>
-          <div class="control-buttons">
-            <el-tooltip content="返回主页 (HOME)" placement="top">
-              <el-button @click="sendKey(3)" :disabled="!connected">
-                <el-icon><HomeFilled /></el-icon>
-                主页
-              </el-button>
-            </el-tooltip>
-            <el-tooltip content="返回键 (BACK)" placement="top">
-              <el-button @click="sendKey(4)" :disabled="!connected">
-                <el-icon><ArrowLeft /></el-icon>
-                返回
-              </el-button>
-            </el-tooltip>
-            <el-tooltip content="多任务键 (APP_SWITCH)" placement="top">
-              <el-button @click="sendKey(187)" :disabled="!connected">
-                <el-icon><Menu /></el-icon>
-                多任务
-              </el-button>
-            </el-tooltip>
-            <el-tooltip content="电源键 (POWER)" placement="top">
-              <el-button @click="sendKey(26)" :disabled="!connected">
-                <el-icon><SwitchButton /></el-icon>
-                电源
-              </el-button>
-            </el-tooltip>
-            <el-tooltip content="音量+ (VOLUME_UP)" placement="top">
-              <el-button @click="sendKey(24)" :disabled="!connected">
-                <el-icon><Plus /></el-icon>
-                音量+
-              </el-button>
-            </el-tooltip>
-            <el-tooltip content="音量- (VOLUME_DOWN)" placement="top">
-              <el-button @click="sendKey(25)" :disabled="!connected">
-                <el-icon><Minus /></el-icon>
-                音量-
-              </el-button>
-            </el-tooltip>
-          </div>
-        </el-card>
       </el-col>
 
       <!-- 右侧：设备信息 -->
@@ -226,13 +182,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed, nextTick } from 'vue'
+import { ref, reactive, onMounted, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElInput } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
   VideoPlay, VideoPause, RefreshRight, Folder, Camera, FullScreen,
-  HomeFilled, ArrowLeft, Menu, SwitchButton, Plus, Minus, VideoCamera, Edit
+  VideoCamera, Edit
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device } from '@/api/device'
 import { backupApi, type Backup } from '@/api/backup'
@@ -385,11 +341,6 @@ async function restartDevice() {
   }
 }
 
-// 发送按键
-function sendKey(keycode: number) {
-  streamPlayerRef.value?.sendKeyEvent?.({ keycode, action: 'press' })
-}
-
 // 截图
 function takeScreenshot() {
   streamPlayerRef.value?.takeScreenshot()
@@ -510,6 +461,15 @@ onMounted(() => {
     fetchBackups()
   }
 })
+
+watch(deviceId, (newId, oldId) => {
+  if (!newId || newId === oldId) return
+  console.log('[DeviceDetail] deviceId changed:', oldId, '->', newId)
+  fetchDevice()
+  if (isAdmin.value) {
+    fetchBackups()
+  }
+})
 </script>
 
 <style scoped>
@@ -592,16 +552,6 @@ onMounted(() => {
 .stream-placeholder p {
   margin: 16px 0;
   color: #909399;
-}
-
-.control-card {
-  margin-bottom: 20px;
-}
-
-.control-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
 }
 
 .info-card,

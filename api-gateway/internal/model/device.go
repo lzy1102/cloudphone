@@ -109,6 +109,8 @@ type Script struct {
 	Description string             `bson:"description" json:"description"`
 	Language    string             `bson:"language" json:"language"`
 	Content     string             `bson:"content" json:"content"`
+	IsSystem    bool               `bson:"is_system" json:"is_system"`     // 是否是系统脚本（管理员创建）
+	CreatedBy   primitive.ObjectID `bson:"created_by" json:"created_by"`   // 创建者
 	CreatedAt   time.Time          `bson:"created_at" json:"created_at"`
 	UpdatedAt   time.Time          `bson:"updated_at" json:"updated_at"`
 }

@@ -107,7 +107,7 @@ func main() {
 				)
 			}
 			cancel()
-			storageAdapter = storage.NewStorageAdapter(minioClient)
+			storageAdapter = storage.NewMinIOStorageAdapter(minioClient)
 			bucketName = cfg.Storage.MinIO.Bucket
 		}
 		log.Info("Storage initialized", zap.String("type", "minio"))

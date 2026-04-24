@@ -26,6 +26,8 @@ type AutomationRepo interface {
 	CreateScript(ctx context.Context, script *model.Script) error
 	FindScriptByID(ctx context.Context, id primitive.ObjectID) (*model.Script, error)
 	FindScriptsByUserID(ctx context.Context, userID primitive.ObjectID) ([]*model.Script, error)
+	FindAllScripts(ctx context.Context) ([]*model.Script, error)
+	FindSystemScripts(ctx context.Context) ([]*model.Script, error)
 	UpdateScript(ctx context.Context, id primitive.ObjectID, script *model.Script) error
 	DeleteScript(ctx context.Context, id primitive.ObjectID) error
 	CountScriptsByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error)
@@ -70,8 +72,13 @@ func NewAutomationService(
 
 // ==================== Script ====================
 
-func (s *AutomationService) ListScripts(ctx context.Context, userID primitive.ObjectID) ([]*model.Script, error) {
-	return s.automationRepo.FindScriptsByUserID(ctx, userID)
+func (s *AutomationService) ListScripts(ctx context.Context, userID primitive.ObjectID, isAdmin bool) ([]*model.Script, error) {
+	if isAdmin {
+		// 管理员：查看所有脚本
+		return s.automationRepo.FindAllScripts(ctx)
+	}
+	// 普通用户：只查看系统脚本
+	return s.automationRepo.FindSystemScripts(ctx)
 }
 
 func (s *AutomationService) CreateScript(ctx context.Context, userID primitive.ObjectID, script *model.Script) error {

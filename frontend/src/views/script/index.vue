@@ -171,13 +171,34 @@
           <el-input v-model="scriptForm.description" type="textarea" placeholder="脚本描述（可选）" />
         </el-form-item>
         <el-form-item label="脚本内容" prop="content">
-          <el-input
-            v-model="scriptForm.content"
-            type="textarea"
-            :rows="15"
-            placeholder="请输入脚本内容"
-            class="code-editor"
-          />
+          <div class="script-content-area">
+            <!-- 文件上传 -->
+            <el-upload
+              class="script-uploader"
+              action="#"
+              :auto-upload="false"
+              :on-change="handleFileChange"
+              :show-file-list="false"
+              accept=".py,.js,.json,.txt"
+            >
+              <el-button type="info" size="small">
+                <el-icon><Upload /></el-icon>
+                上传文件
+              </el-button>
+            </el-upload>
+            <!-- 代码编辑器 -->
+            <el-input
+              v-model="scriptForm.content"
+              type="textarea"
+              :rows="15"
+              :placeholder="getContentPlaceholder()"
+              class="code-editor"
+            />
+          </div>
+        </el-form-item>
+        <!-- 可视化脚本积木编辑器 -->
+        <el-form-item v-if="scriptForm.language === 'visual'" label="积木编辑">
+          <VisualScriptEditor v-model="scriptForm.content" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -239,13 +260,14 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
-  Plus, Document, Edit, VideoPlay, VideoPause, Clock, Delete
+  Plus, Document, Edit, VideoPlay, VideoPause, Clock, Delete, Upload
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device } from '@/api/device'
 import {
   scriptApi, scheduleApi, taskApi,
   type Script, type Schedule, type AutomationTask, type ScriptLanguage,
 } from '@/api/script'
+import VisualScriptEditor from './components/VisualScriptEditor.vue'
 
 const scripts = ref<Script[]>([])
 const loading = ref(false)
@@ -571,6 +593,27 @@ function getStatusText(status: string) {
     cancelled: '已取消',
   }
   return map[status] || status
+}
+
+function getContentPlaceholder(): string {
+  const placeholders: Record<string, string> = {
+    visual: '[\n  {"type": "tap", "params": {"x": 540, "y": 960}},\n  {"type": "wait", "params": {"duration": 1000}}\n]',
+    python: 'import asyncio\n\nasync def main():\n    await tap(540, 960)\n    await wait(1000)\n    await text("Hello")\n\nasyncio.run(main())',
+    javascript: 'async function main() {\n  await tap(540, 960);\n  await wait(1000);\n  await text("Hello");\n}\n\nmain();',
+  }
+  return placeholders[scriptForm.language] || '请输入脚本内容'
+}
+
+function handleFileChange(file: any) {
+  const reader = new FileReader()
+  reader.onload = (e) => {
+    scriptForm.content = e.target?.result as string
+    ElMessage.success(`已加载文件: ${file.name}`)
+  }
+  reader.onerror = () => {
+    ElMessage.error('文件读取失败')
+  }
+  reader.readAsText(file.raw)
 }
 
 onMounted(() => {

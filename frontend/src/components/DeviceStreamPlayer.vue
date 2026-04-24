@@ -110,6 +110,7 @@ import { VideoFrame } from '@/utils/websocket'
 import { useUserStore } from '@/stores/user'
 import { deviceApi, StreamSession } from '@/api/device'
 import { getLatencyTracker, type LatencyBreakdown } from '@/utils/latencyTracker'
+import { codeToAndroid } from '@/utils/keyCodeMap'
 import JMuxer from 'jmuxer'
 
 // Props
@@ -132,7 +133,7 @@ const props = withDefaults(defineProps<Props>(), {
   deviceHeight: 1280,
   autoConnect: true,
   showStats: false,
-  protocol: 'auto',
+  protocol: 'websocket',
   webrtcTimeout: 8000,
 })
 
@@ -223,6 +224,9 @@ let lockRefreshTimer: ReturnType<typeof setInterval> | null = null
 
 // 保存当前连接的设备 ID（避免 disconnect 时 props.deviceId 已经被更新）
 let currentDeviceId: string | null = null
+
+// 页面可见性处理
+let pageVisibilityHandler: (() => void) | null = null
 
 // 解码器配置
 const decoderConfig: FrameDecoderConfig = {
@@ -324,12 +328,16 @@ onMounted(() => {
       // console.log('[FrameBuffer]', bufferStats)
     }
   }, 1000)
+
+  // 绑定页面可见性变化
+  bindPageVisibility()
 })
 
 // 清理
 onUnmounted(() => {
   isUnmounted = true
   disconnect()
+  unbindPageVisibility()
 
   if (fpsTimer) {
     clearInterval(fpsTimer)
@@ -340,15 +348,15 @@ onUnmounted(() => {
     resizeObserver = null
   }
 
-  // 停止延迟跟踪日志
   latencyTracker.stopLogging()
 })
 
 // 监听设备变化
-watch(() => props.deviceId, (newId) => {
-  if (!newId) return // 路由离开时 id 为空，不重连
-  if (connected.value) {
-    disconnect()
+watch(() => props.deviceId, async (newId, oldId) => {
+  if (!newId || newId === oldId) return
+  console.log('[Player] deviceId changed:', oldId, '->', newId)
+  if (connected.value || client) {
+    await disconnect()
   }
   if (props.autoConnect) {
     connect()
@@ -430,6 +438,10 @@ async function connect() {
  * 断开连接
  */
 async function disconnect() {
+  // 先保存 session 信息，因为后续会清空
+  const sessionIdToRelease = currentSessionId
+  const deviceIdToRelease = currentDeviceId
+
   if (client) {
     client.disconnect()
     client = null
@@ -437,19 +449,16 @@ async function disconnect() {
   connected.value = false
   activeProtocol.value = null
 
-  // 停止设备锁续期
   if (lockRefreshTimer) {
     clearInterval(lockRefreshTimer)
     lockRefreshTimer = null
   }
 
-  // 销毁帧解码器
   if (frameDecoder) {
     frameDecoder.destroy()
     frameDecoder = null
   }
 
-  // 销毁 jmuxer
   if (jmuxerInstance) {
     jmuxerInstance.destroy()
     jmuxerInstance = null
@@ -462,27 +471,29 @@ async function disconnect() {
     videoRef.value.load()
   }
 
-  // 清理帧缓冲
   if (frameBuffer) {
     frameBuffer.clear()
     frameBuffer = null
   }
 
-  // 释放设备锁 - 使用保存的 currentDeviceId，确保 device_id 和 session_id 配对
-  if (currentSessionId && currentDeviceId) {
+  currentSessionId = null
+  currentDeviceId = null
+
+  if (sessionIdToRelease && deviceIdToRelease) {
     try {
-      await deviceApi.releaseSession(currentDeviceId, currentSessionId)
-      console.log('[DeviceStreamPlayer] Session released for device', currentDeviceId, ', session:', currentSessionId)
+      await deviceApi.releaseSession(deviceIdToRelease, sessionIdToRelease)
+      console.log('[DeviceStreamPlayer] Session released for device', deviceIdToRelease, ', session:', sessionIdToRelease)
     } catch (error) {
       console.warn('[DeviceStreamPlayer] Failed to release session:', error)
     }
-    currentSessionId = null
-    currentDeviceId = null
   }
 
-  // 重置统计
   droppedFrames.value = 0
   decoderStats.value = null
+  videoWidth.value = 0
+  videoHeight.value = 0
+  frameCount.value = 0
+  bytesReceived.value = 0
 }
 
 /**
@@ -597,6 +608,42 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
   }
 
   console.log(`[Player] Connected via ${protocol.toUpperCase()}`)
+}
+
+/**
+ * 页面可见性变化处理
+ * 浏览器在页面失焦时会节流 setInterval 和停止 requestAnimationFrame
+ * 页面重新可见时需要：1) 检查连接是否存活 2) 强制渲染最新帧
+ */
+function bindPageVisibility() {
+  if (typeof document === 'undefined') return
+  pageVisibilityHandler = () => {
+    if (document.hidden) {
+      console.log('[Player] Page hidden, connection may be throttled by browser')
+    } else {
+      console.log('[Player] Page visible again, checking connection...')
+      if (isUnmounted) return
+
+      if (client && client.isConnected()) {
+        if (frameDecoder) {
+          frameDecoder.flushPendingFrame()
+        }
+      } else if (connected.value && !isReconnecting) {
+        console.log('[Player] Connection lost while page was hidden, reconnecting...')
+        connected.value = false
+        activeProtocol.value = null
+        reconnect()
+      }
+    }
+  }
+  document.addEventListener('visibilitychange', pageVisibilityHandler)
+}
+
+function unbindPageVisibility() {
+  if (pageVisibilityHandler && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', pageVisibilityHandler)
+    pageVisibilityHandler = null
+  }
 }
 
 /**
@@ -920,57 +967,6 @@ function sendVolumeDown() {
   sendKeyEvent({ keycode: 25, action: 'press' })
 }
 
-const AndroidKey: Record<string, number> = {
-  A: 29, B: 30, C: 31, D: 32, E: 33, F: 34, G: 35, H: 36,
-  I: 37, J: 38, K: 39, L: 40, M: 41, N: 42, O: 43, P: 44,
-  Q: 45, R: 46, S: 47, T: 48, U: 49, V: 50, W: 51, X: 52,
-  Y: 53, Z: 54,
-  KEY_0: 7, KEY_1: 8, KEY_2: 9, KEY_3: 10, KEY_4: 11,
-  KEY_5: 12, KEY_6: 13, KEY_7: 14, KEY_8: 15, KEY_9: 16,
-  ENTER: 66, BACKSPACE: 67, TAB: 61, SPACE: 62,
-  DPAD_UP: 19, DPAD_DOWN: 20, DPAD_LEFT: 21, DPAD_RIGHT: 22,
-  DEL: 112, FORWARD_DEL: 112, MOVE_HOME: 122, MOVE_END: 123,
-  ESCAPE: 111,
-  F1: 131, F2: 132, F3: 133, F4: 134, F5: 135,
-  F6: 136, F7: 137, F8: 138, F9: 139, F10: 140, F11: 141, F12: 142,
-  PAGE_UP: 92, PAGE_DOWN: 93,
-  COMMA: 55, PERIOD: 56, SLASH: 76, SEMICOLON: 74,
-  APOSTROPHE: 75, GRAVE: 68, LEFT_BRACKET: 71, RIGHT_BRACKET: 72,
-  BACKSLASH: 73, MINUS: 69, EQUALS: 70,
-}
-
-function codeToAndroid(code: string): number | null {
-  const map: Record<string, number> = {
-    KeyA: AndroidKey.A, KeyB: AndroidKey.B, KeyC: AndroidKey.C, KeyD: AndroidKey.D,
-    KeyE: AndroidKey.E, KeyF: AndroidKey.F, KeyG: AndroidKey.G, KeyH: AndroidKey.H,
-    KeyI: AndroidKey.I, KeyJ: AndroidKey.J, KeyK: AndroidKey.K, KeyL: AndroidKey.L,
-    KeyM: AndroidKey.M, KeyN: AndroidKey.N, KeyO: AndroidKey.O, KeyP: AndroidKey.P,
-    KeyQ: AndroidKey.Q, KeyR: AndroidKey.R, KeyS: AndroidKey.S, KeyT: AndroidKey.T,
-    KeyU: AndroidKey.U, KeyV: AndroidKey.V, KeyW: AndroidKey.W, KeyX: AndroidKey.X,
-    KeyY: AndroidKey.Y, KeyZ: AndroidKey.Z,
-    Digit0: AndroidKey.KEY_0, Digit1: AndroidKey.KEY_1, Digit2: AndroidKey.KEY_2,
-    Digit3: AndroidKey.KEY_3, Digit4: AndroidKey.KEY_4, Digit5: AndroidKey.KEY_5,
-    Digit6: AndroidKey.KEY_6, Digit7: AndroidKey.KEY_7, Digit8: AndroidKey.KEY_8,
-    Digit9: AndroidKey.KEY_9,
-    Enter: AndroidKey.ENTER, Backspace: AndroidKey.BACKSPACE, Tab: AndroidKey.TAB,
-    Space: AndroidKey.SPACE,
-    ArrowUp: AndroidKey.DPAD_UP, ArrowDown: AndroidKey.DPAD_DOWN,
-    ArrowLeft: AndroidKey.DPAD_LEFT, ArrowRight: AndroidKey.DPAD_RIGHT,
-    Delete: AndroidKey.DEL, Home: AndroidKey.MOVE_HOME, End: AndroidKey.MOVE_END,
-    Escape: AndroidKey.ESCAPE,
-    F1: AndroidKey.F1, F2: AndroidKey.F2, F3: AndroidKey.F3, F4: AndroidKey.F4,
-    F5: AndroidKey.F5, F6: AndroidKey.F6, F7: AndroidKey.F7, F8: AndroidKey.F8,
-    F9: AndroidKey.F9, F10: AndroidKey.F10, F11: AndroidKey.F11, F12: AndroidKey.F12,
-    PageUp: AndroidKey.PAGE_UP, PageDown: AndroidKey.PAGE_DOWN,
-    Comma: AndroidKey.COMMA, Period: AndroidKey.PERIOD, Slash: AndroidKey.SLASH,
-    Semicolon: AndroidKey.SEMICOLON, Quote: AndroidKey.APOSTROPHE,
-    BracketLeft: AndroidKey.LEFT_BRACKET, BracketRight: AndroidKey.RIGHT_BRACKET,
-    Backslash: AndroidKey.BACKSLASH, Minus: AndroidKey.MINUS, Equal: AndroidKey.EQUALS,
-    Backquote: AndroidKey.GRAVE,
-  }
-  return map[code] ?? null
-}
-
 function focusPlayer() {
   containerRef.value?.focus()
 }
@@ -1057,7 +1053,7 @@ function calculateFitScale() {
     if (rect.width <= 0) return
 
     // 可用最大高度 (视口减去 UI 元素占用)
-    const maxHeight = window.innerHeight - 200
+    const maxHeight = window.innerHeight - 280
 
     // 设备宽高比 (宽/高)
     const deviceAspectRatio = props.deviceWidth / props.deviceHeight
@@ -1124,7 +1120,7 @@ defineExpose({
   overflow: visible;
   user-select: none;
   width: 100%;
-  max-width: 320px;
+  max-width: 270px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;

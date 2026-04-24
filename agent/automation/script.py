@@ -9,7 +9,7 @@ import os
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from loguru import logger
 
@@ -292,6 +292,43 @@ def _create_block_handlers(device_manager) -> Dict[str, Callable]:
         if not found:
             raise TimeoutError(f"Image not found within {timeout}s, cannot tap")
 
+    async def find_multi_color(device_id: str, params: Dict) -> Optional[Tuple[int, int]]:
+        first_color = params.get("first_color", "")
+        offset_colors = params.get("offset_colors", "")
+        region = params.get("region")
+        threshold = params.get("threshold", 0.9)
+        pos = await matcher.find_multi_color(device_id, first_color, offset_colors, region, threshold)
+        if pos is None:
+            raise ValueError("Multi-color pattern not found on screen")
+        return pos
+
+    async def find_multi_color_loop(device_id: str, params: Dict) -> Optional[Tuple[int, int]]:
+        first_color = params.get("first_color", "")
+        offset_colors = params.get("offset_colors", "")
+        region = params.get("region")
+        threshold = params.get("threshold", 0.9)
+        timeout = params.get("timeout", 0)
+        interval = params.get("interval", 0.5)
+        pos = await matcher.find_multi_color_loop(
+            device_id, first_color, offset_colors, region, threshold, timeout, interval
+        )
+        if pos is None:
+            raise TimeoutError("Multi-color pattern not found within timeout")
+        return pos
+
+    async def tap_multi_color(device_id: str, params: Dict) -> None:
+        first_color = params.get("first_color", "")
+        offset_colors = params.get("offset_colors", "")
+        region = params.get("region")
+        threshold = params.get("threshold", 0.9)
+        timeout = params.get("timeout", 10.0)
+        interval = params.get("interval", 0.5)
+        found = await matcher.find_multi_color_and_tap(
+            device_id, first_color, offset_colors, region, threshold, timeout, interval
+        )
+        if not found:
+            raise TimeoutError(f"Multi-color pattern not found within {timeout}s, cannot tap")
+
     return {
         "tap": tap,
         "swipe": swipe,
@@ -302,6 +339,9 @@ def _create_block_handlers(device_manager) -> Dict[str, Callable]:
         "find_image": find_image,
         "wait_for_image": wait_for_image,
         "tap_image": tap_image,
+        "find_multi_color": find_multi_color,
+        "find_multi_color_loop": find_multi_color_loop,
+        "tap_multi_color": tap_multi_color,
     }
 
 
@@ -316,6 +356,88 @@ PYTHON_WRAPPER = '''\
 import asyncio
 import sys
 import json
+import base64
+
+# 注入自动化 API
+_device_id = "{device_id}"
+_device_manager = None
+_image_matcher = None
+
+async def _init_api():
+    global _device_manager, _image_matcher
+    if _device_manager is None:
+        import sys
+        sys.path.insert(0, "{agent_path}")
+        from core.device_manager import get_device_manager
+        from automation.image_matcher import ImageMatcher
+        _device_manager = get_device_manager()
+        _image_matcher = ImageMatcher(_device_manager)
+
+async def tap(x, y):
+    await _init_api()
+    await _device_manager.tap(_device_id, x, y)
+
+async def swipe(x1, y1, x2, y2, duration=300):
+    await _init_api()
+    await _device_manager.swipe(_device_id, x1, y1, x2, y2, duration)
+
+async def wait(duration):
+    await asyncio.sleep(duration / 1000)
+
+async def key(keycode):
+    await _init_api()
+    await _device_manager.key_event(_device_id, keycode)
+
+async def text(text_value):
+    await _init_api()
+    await _device_manager.input_text(_device_id, text_value)
+
+async def long_press(x, y, duration=500):
+    await _init_api()
+    await _device_manager.long_press(_device_id, x, y, duration)
+
+async def find_image(template_b64, threshold=None):
+    await _init_api()
+    template_data = base64.b64decode(template_b64)
+    pos = await _image_matcher.find_image(_device_id, template_data, threshold)
+    if pos is None:
+        raise ValueError("Image not found on screen")
+    return pos
+
+async def wait_for_image(template_b64, threshold=None, timeout=30.0, interval=1.0):
+    await _init_api()
+    template_data = base64.b64decode(template_b64)
+    pos = await _image_matcher.wait_image(_device_id, template_data, threshold, timeout, interval)
+    if pos is None:
+        raise TimeoutError(f"Image not found within {{timeout}}s")
+    return pos
+
+async def tap_image(template_b64, threshold=None, timeout=10.0):
+    await _init_api()
+    template_data = base64.b64decode(template_b64)
+    found = await _image_matcher.find_and_tap(_device_id, template_data, threshold, timeout)
+    if not found:
+        raise TimeoutError(f"Image not found within {{timeout}}s, cannot tap")
+
+async def find_multi_color(first_color, offset_colors, region=None, threshold=0.9):
+    await _init_api()
+    pos = await _image_matcher.find_multi_color(_device_id, first_color, offset_colors, region, threshold)
+    if pos is None:
+        raise ValueError("Multi-color pattern not found on screen")
+    return pos
+
+async def find_multi_color_loop(first_color, offset_colors, region=None, threshold=0.9, timeout=0, interval=0.5):
+    await _init_api()
+    pos = await _image_matcher.find_multi_color_loop(_device_id, first_color, offset_colors, region, threshold, timeout, interval)
+    if pos is None:
+        raise TimeoutError("Multi-color pattern not found within timeout")
+    return pos
+
+async def tap_multi_color(first_color, offset_colors, region=None, threshold=0.9, timeout=10.0, interval=0.5):
+    await _init_api()
+    found = await _image_matcher.find_multi_color_and_tap(_device_id, first_color, offset_colors, region, threshold, timeout, interval)
+    if not found:
+        raise TimeoutError(f"Multi-color pattern not found within {{timeout}}s, cannot tap")
 
 async def main():
 {body}
@@ -331,8 +453,14 @@ JAVASCRIPT_WRAPPER = '''\
 
 
 def _build_python_wrapper(device_id: str, user_code: str, device_manager) -> str:
+    import os
+    agent_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     indented = "\n".join("    " + line for line in user_code.strip().split("\n"))
-    return PYTHON_WRAPPER.format(body=indented)
+    return PYTHON_WRAPPER.format(
+        device_id=device_id,
+        agent_path=agent_path,
+        body=indented,
+    )
 
 
 def _build_javascript_wrapper(device_id: str, user_code: str) -> str:

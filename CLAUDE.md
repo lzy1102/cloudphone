@@ -221,6 +221,76 @@ Agent 容器 (cloudphone 网络)
 - 宿主机必须有 binderfs 挂载（否则 Android 启动崩溃）
 - `--network host` + `--privileged` + KVM = 内核崩溃（必须用 bridge 网络）
 
+### Redroid GPU 加速
+
+redroid 支持两种 GPU 渲染模式：
+
+| 模式 | 说明 | 性能 | 适用场景 |
+|------|------|------|----------|
+| `guest` | 软件渲染 (SwiftShader) | CPU 300-400% | 无 GPU 或 NVIDIA 闭源驱动 |
+| `host` | 硬件 GPU 渲染 (Mesa) | CPU <1% | Intel 集显 / AMD GPU / NVIDIA + nouveau |
+
+**NVIDIA GPU 支持方案**：
+- NVIDIA 闭源驱动 (`nvidia-drm`) 不支持 GBM gralloc，只能用 `guest` 模式
+- 卸载闭源驱动后使用 `nouveau` 开源驱动可启用 `gpu_mode=host`
+- Agent 自动检测驱动类型：nouveau → host，nvidia_drm → guest，Intel → host
+
+**配置**：
+
+```bash
+# 环境变量（在 docker-compose.agent.yml 中）
+ANDROID_GPU_MODE=host      # 强制 host 模式
+ANDROID_GPU_AUTO_DETECT=true  # 自动检测驱动类型
+```
+
+**Agent GPU 检测逻辑** (`agent/container/android_manager.py`)：
+
+```
+_detect_gpu_type()
+  └── renderD128 → Intel 集显
+  └── renderD129+ → NVIDIA/AMD（通过 /sys/class/drm/renderD*/device/vendor 识别）
+
+_is_nouveau_driver()
+  └── lsmod 或 /proc/modules 中检测 nouveau（无 nvidia_drm）
+
+_find_nvidia_render_node()
+  └── 扫描 /sys/class/drm/renderD{128..255}，匹配 vendor=0x10de (NVIDIA)
+```
+
+**容器启动参数**：
+
+```bash
+# Intel GPU
+--device /dev/dri:/dev/dri androidboot.redroid_gpu_mode=host
+
+# NVIDIA GPU (nouveau 驱动)
+--device /dev/dri:/dev/dri \
+  androidboot.redroid_gpu_mode=host \
+  androidboot.redroid_gpu_node=/dev/dri/renderD129
+
+# 无 GPU / NVIDIA 闭源驱动
+（不添加 --device /dev/dri）→ gpu_mode=guest (SwiftShader)
+```
+
+**验证 GPU 是否生效**：
+
+```bash
+docker exec cloudphone-{DEVICE_ID} getprop ro.hardware.gralloc  # 应为 gbm
+docker exec cloudphone-{DEVICE_ID} getprop ro.hardware.egl      # 应为 mesa
+docker exec cloudphone-{DEVICE_ID} logcat -d | grep RenderEngine  # 应显示 GPU 型号
+# Intel: renderer = llvmpipe 或 iris
+# NVIDIA (nouveau): renderer = NV167 (TU117 = GTX 1650)
+```
+
+**渲染器标识**：
+
+| GPU | 渲染器名称 | PCI ID |
+|-----|-----------|--------|
+| Intel UHD/Iris | `iris` / `llvmpipe` | 0x8086 |
+| NVIDIA GTX 1650 | `NV167` | 0x10de |
+| NVIDIA GTX 1660 | `NV168` | 0x10de |
+| NVIDIA RTX 3060 | `NV176` | 0x10de |
+
 ### Key Architectural Principles
 
 1. **Agent NATS-Only (Control Plane)**: Agents use NATS for ALL control plane operations (commands, events, storage URLs). No direct access to MongoDB, Redis, or MinIO. Storage uses presigned URLs obtained via NATS request-response.
@@ -484,7 +554,77 @@ command.{ios_agent_id}.device.screenshot
 - Auto-imports: unplugin-auto-import for Vue APIs
 - Component auto-registration: unplugin-vue-components
 
-## Architecture Refactoring
+## 架构改进记录
+
+### Agent 架构优化 (2026-04-23)
+
+#### 问题
+Python Agent 存在严重的架构缺陷：全局单例泛滥、DeviceManager 是上帝对象（800+ 行）、无接口抽象导致无法测试和扩展、iOS Agent 完全独立重写。
+
+#### 改进
+
+**1. 新增核心接口定义** — `agent/core/interfaces.py`
+
+```python
+@runtime_checkable
+class MessageBus(Protocol):
+    async def connect(self) -> None: ...
+    async def publish_jetstream(self, subject: str, data: Dict) -> None: ...
+    async def subscribe_commands(self, agent_id: str, handler: Callable) -> None: ...
+
+@runtime_checkable
+class DeviceLifecycleManager(Protocol): ...
+
+@runtime_checkable
+class InputController(Protocol): ...
+
+@runtime_checkable
+class StreamProvider(Protocol): ...
+```
+
+**2. 依赖注入替代全局单例** — `agent/main.py`
+
+```python
+# 旧：硬编码全局单例
+class AgentService:
+    async def start(self):
+        await nats_client.connect()  # 全局单例
+        await device_manager.initialize()
+
+# 新：构造函数注入
+class AgentService:
+    def __init__(self, message_bus: NatsClient, device_manager: DeviceManager):
+        self._message_bus = message_bus
+        self._device_manager = device_manager
+```
+
+**3. 拆分 StatusReporter** — `agent/core/device_manager.py`
+- 状态上报逻辑从 DeviceManager 提取为独立 `StatusReporter` 类
+- 消除 3 处重复的状态映射代码（`_map_android_status()`）
+- 消除 3 处重复的端口提取代码（`_extract_ports()`）
+- DeviceManager 构造函数支持注入 `message_bus`（兼容旧模式）
+
+**4. 前端代码拆分** — `frontend/src/`
+- 提取 `utils/keyCodeMap.ts`：Android 键码映射表（从 DeviceStreamPlayer 提取）
+- 路由守卫复用 `userStore.checkAuth()`（消除 12 行重复代码）
+
+### Go API Gateway 优化 (2026-04-23)
+
+**1. Service 层接口定义** — `api-gateway/internal/service/interfaces.go`
+
+```go
+type DeviceServiceInterface interface {
+    CreateDevice(ctx context.Context, userID primitive.ObjectID, req *CreateDeviceRequest) (*model.Device, error)
+    StartDevice(ctx context.Context, id, userID primitive.ObjectID) error
+    // ...
+}
+var _ DeviceServiceInterface = (*DeviceService)(nil)  // 编译期校验
+```
+
+**2. 合并重复的 Storage 接口** — `api-gateway/pkg/storage/adapter.go`
+- `BackupStorage` + `Storage` 两个重复接口 → 统一为 `Storage`
+- `BackupObjectInfo` + `ObjectInfo` → 统一为 `ObjectInfo`
+- `StorageAdapter` → 重命名为 `MinIOStorageAdapter`
 
 ### Handler Refactoring (2026-03-21)
 

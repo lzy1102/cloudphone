@@ -197,13 +197,8 @@ router.beforeEach(async (to, _from, next) => {
   // 确保用户状态已加载
   const userStore = useUserStore()
   if (!userStore.token) {
-    // token 存在于 cookie 但 store 中没有，需要加载
-    userStore.token = token
-    try {
-      await userStore.fetchUser()
-    } catch (error) {
-      // 获取用户信息失败，清除 token
-      userStore.logout()
+    const isAuthed = await userStore.checkAuth()
+    if (!isAuthed) {
       next(`/login?redirect=${to.path}`)
       return
     }

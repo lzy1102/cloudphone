@@ -25,7 +25,11 @@ func NewAutomationHandler(automationService *service.AutomationService, deviceSe
 
 func (h *AutomationHandler) ListScripts(c *gin.Context) {
 	userID := middleware.GetUserID(c)
-	scripts, err := h.automationService.ListScripts(c.Request.Context(), userID)
+	isAdmin := middleware.IsAdmin(c)
+
+	// 管理员：查看所有脚本（自己的 + 系统脚本）
+	// 普通用户：只查看系统脚本
+	scripts, err := h.automationService.ListScripts(c.Request.Context(), userID, isAdmin)
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -37,12 +41,23 @@ func (h *AutomationHandler) ListScripts(c *gin.Context) {
 }
 
 func (h *AutomationHandler) CreateScript(c *gin.Context) {
+	// 只有管理员可以创建脚本
+	if !middleware.IsAdmin(c) {
+		response.Forbidden(c, "只有管理员可以创建脚本")
+		return
+	}
+
 	userID := middleware.GetUserID(c)
 	var script model.Script
 	if err := c.ShouldBindJSON(&script); err != nil {
 		response.BadRequest(c, "参数错误: "+err.Error())
 		return
 	}
+
+	// 标记为系统脚本（管理员创建）
+	script.IsSystem = true
+	script.CreatedBy = userID
+
 	if err := h.automationService.CreateScript(c.Request.Context(), userID, &script); err != nil {
 		response.Error(c, err)
 		return
@@ -65,6 +80,12 @@ func (h *AutomationHandler) GetScript(c *gin.Context) {
 }
 
 func (h *AutomationHandler) UpdateScript(c *gin.Context) {
+	// 只有管理员可以更新脚本
+	if !middleware.IsAdmin(c) {
+		response.Forbidden(c, "只有管理员可以更新脚本")
+		return
+	}
+
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
 		response.BadRequest(c, "无效的脚本 ID")
@@ -83,6 +104,12 @@ func (h *AutomationHandler) UpdateScript(c *gin.Context) {
 }
 
 func (h *AutomationHandler) DeleteScript(c *gin.Context) {
+	// 只有管理员可以删除脚本
+	if !middleware.IsAdmin(c) {
+		response.Forbidden(c, "只有管理员可以删除脚本")
+		return
+	}
+
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
 		response.BadRequest(c, "无效的脚本 ID")

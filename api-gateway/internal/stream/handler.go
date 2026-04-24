@@ -190,6 +190,13 @@ func (h *Handler) userReadPump(session *Session, userConn *UserConnection) {
 
 	conn := userConn.Conn.(*wsConnWrapper).conn
 
+	conn.SetReadLimit(512 * 1024)
+	conn.SetReadDeadline(time.Now().Add(120 * time.Second))
+	conn.SetPongHandler(func(string) error {
+		conn.SetReadDeadline(time.Now().Add(120 * time.Second))
+		return nil
+	})
+
 	for {
 		messageType, data, err := conn.ReadMessage()
 		if err != nil {
@@ -202,20 +209,16 @@ func (h *Handler) userReadPump(session *Session, userConn *UserConnection) {
 		userConn.LastActive = time.Now()
 		h.hub.RecordBytesReceived(len(data))
 
-		// 解析消息 (使用 map 保留所有字段，避免 Message 结构体丢失 action/x/y 等控制数据)
 		var rawMsg map[string]interface{}
 		if err := json.Unmarshal(data, &rawMsg); err != nil {
 			h.log.Warn("Invalid user message format", zap.Error(err))
 			continue
 		}
 
-		// 添加设备 ID
 		rawMsg["device_id"] = session.DeviceID
 		data, _ = json.Marshal(rawMsg)
 
-		// 转发到 Agent
 		if !h.hub.RouteToAgent(session.ID, data) {
-			// Agent 未连接，通知用户
 			h.sendToUser(userConn, &Message{Type: "error", Data: map[string]interface{}{"message": "agent not connected"}})
 		}
 
@@ -226,7 +229,7 @@ func (h *Handler) userReadPump(session *Session, userConn *UserConnection) {
 // userWritePump 发送消息到用户
 func (h *Handler) userWritePump(session *Session, userConn *UserConnection) {
 	conn := userConn.Conn.(*wsConnWrapper).conn
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(20 * time.Second)
 	defer func() {
 		ticker.Stop()
 		conn.Close()
@@ -247,7 +250,7 @@ func (h *Handler) userWritePump(session *Session, userConn *UserConnection) {
 			}
 
 		case <-ticker.C:
-			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			conn.SetWriteDeadline(time.Now().Add(60 * time.Second))
 			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}

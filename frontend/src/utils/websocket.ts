@@ -331,7 +331,7 @@ export class DeviceWebSocketClient {
         this.send(MessageType.PING, {})
         this.lastPingTime = Date.now()
       }
-    }, 10000) // 10秒心跳（缩短以应对浏览器后台节流）
+    }, 10000)
   }
 
   /**
@@ -363,22 +363,24 @@ export class DeviceWebSocketClient {
     } else {
       console.log('[WebSocket] Page visible again, checking connection...')
       const timeSinceLastPing = Date.now() - this.lastPingTime
-      // 放宽阈值：从15秒增加到60秒，避免频繁重连
-      if (this.wasHidden && timeSinceLastPing > 60000) {
-        // 后台超过60秒，检查连接状态
+      if (this.wasHidden && timeSinceLastPing > 30000) {
         console.log(`[WebSocket] Was hidden for ${timeSinceLastPing}ms, checking connection`)
         if (this.ws?.readyState === WebSocket.OPEN) {
-          // 连接仍然打开，只发送心跳更新状态
           this.send(MessageType.PING, {})
           this.lastPingTime = Date.now()
           console.log('[WebSocket] Connection still open, sending ping')
         } else if (!this.isIntentionallyClosed) {
-          // 连接确实断开了，才触发重连
           console.log('[WebSocket] Connection lost while hidden, reconnecting...')
           this.attemptReconnect()
         }
-      } else {
-        console.log(`[WebSocket] Page visible, connection OK (hidden for ${timeSinceLastPing}ms)`)
+      } else if (this.wasHidden) {
+        if (this.ws?.readyState === WebSocket.OPEN) {
+          this.send(MessageType.PING, {})
+          this.lastPingTime = Date.now()
+        } else if (!this.isIntentionallyClosed && this.ws?.readyState !== WebSocket.CONNECTING) {
+          console.log('[WebSocket] Connection lost during short hide, reconnecting...')
+          this.attemptReconnect()
+        }
       }
       this.wasHidden = false
     }

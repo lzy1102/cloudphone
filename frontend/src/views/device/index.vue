@@ -175,6 +175,12 @@
         <el-form-item label="设备名称" prop="name">
           <el-input v-model="createForm.name" placeholder="请输入设备名称" />
         </el-form-item>
+        <el-form-item label="CPU核心" prop="cpu">
+          <el-select v-model="createForm.cpu" style="width: 100%">
+            <el-option label="2 核" :value="2" />
+            <el-option label="4 核" :value="4" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="内存" prop="ram">
           <el-select v-model="createForm.ram" style="width: 100%">
             <el-option label="2 GB" :value="2" />
@@ -319,13 +325,14 @@ const createDialogVisible = ref(false)
 const createFormRef = ref<FormInstance>()
 const createForm = reactive({
   name: '',
+  cpu: 2,
   ram: 2,
   storage: 16,
   android_version: '12',
   tags: [] as string[],
   proxy_enabled: false,
   proxy_id: '',
-  auto_start: true, // 默认自动启动
+  auto_start: true,
 })
 const createRules: FormRules = {
   name: [
@@ -525,6 +532,7 @@ async function createDevice() {
     const request: any = {
       name: createForm.name,
       config: {
+        cpu: createForm.cpu,
         memory: createForm.ram,
         storage: createForm.storage,
         android_version: createForm.android_version,

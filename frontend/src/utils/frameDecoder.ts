@@ -597,6 +597,20 @@ export class FrameDecoder {
   }
 
   /**
+   * 刷新待渲染帧（页面从后台恢复时调用）
+   * requestAnimationFrame 在后台停止，页面恢复后需要强制渲染
+   */
+  flushPendingFrame(): void {
+    if (this.pendingFrame) {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId)
+        this.rafId = null
+      }
+      this.renderPending()
+    }
+  }
+
+  /**
    * 销毁解码器
    */
   destroy(): void {

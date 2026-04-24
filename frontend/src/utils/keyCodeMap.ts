@@ -1,0 +1,51 @@
+export const AndroidKey: Record<string, number> = {
+  A: 29, B: 30, C: 31, D: 32, E: 33, F: 34, G: 35, H: 36,
+  I: 37, J: 38, K: 39, L: 40, M: 41, N: 42, O: 43, P: 44,
+  Q: 45, R: 46, S: 47, T: 48, U: 49, V: 50, W: 51, X: 52,
+  Y: 53, Z: 54,
+  KEY_0: 7, KEY_1: 8, KEY_2: 9, KEY_3: 10, KEY_4: 11,
+  KEY_5: 12, KEY_6: 13, KEY_7: 14, KEY_8: 15, KEY_9: 16,
+  ENTER: 66, BACKSPACE: 67, TAB: 61, SPACE: 62,
+  DPAD_UP: 19, DPAD_DOWN: 20, DPAD_LEFT: 21, DPAD_RIGHT: 22,
+  DEL: 112, FORWARD_DEL: 112, MOVE_HOME: 122, MOVE_END: 123,
+  ESCAPE: 111,
+  F1: 131, F2: 132, F3: 133, F4: 134, F5: 135,
+  F6: 136, F7: 137, F8: 138, F9: 139, F10: 140, F11: 141, F12: 142,
+  PAGE_UP: 92, PAGE_DOWN: 93,
+  COMMA: 55, PERIOD: 56, SLASH: 76, SEMICOLON: 74,
+  APOSTROPHE: 75, GRAVE: 68, LEFT_BRACKET: 71, RIGHT_BRACKET: 72,
+  BACKSLASH: 73, MINUS: 69, EQUALS: 70,
+}
+
+const DOMToAndroidMap: Record<string, number> = {
+  KeyA: AndroidKey.A, KeyB: AndroidKey.B, KeyC: AndroidKey.C, KeyD: AndroidKey.D,
+  KeyE: AndroidKey.E, KeyF: AndroidKey.F, KeyG: AndroidKey.G, KeyH: AndroidKey.H,
+  KeyI: AndroidKey.I, KeyJ: AndroidKey.J, KeyK: AndroidKey.K, KeyL: AndroidKey.L,
+  KeyM: AndroidKey.M, KeyN: AndroidKey.N, KeyO: AndroidKey.O, KeyP: AndroidKey.P,
+  KeyQ: AndroidKey.Q, KeyR: AndroidKey.R, KeyS: AndroidKey.S, KeyT: AndroidKey.T,
+  KeyU: AndroidKey.U, KeyV: AndroidKey.V, KeyW: AndroidKey.W, KeyX: AndroidKey.X,
+  KeyY: AndroidKey.Y, KeyZ: AndroidKey.Z,
+  Digit0: AndroidKey.KEY_0, Digit1: AndroidKey.KEY_1, Digit2: AndroidKey.KEY_2,
+  Digit3: AndroidKey.KEY_3, Digit4: AndroidKey.KEY_4, Digit5: AndroidKey.KEY_5,
+  Digit6: AndroidKey.KEY_6, Digit7: AndroidKey.KEY_7, Digit8: AndroidKey.KEY_8,
+  Digit9: AndroidKey.KEY_9,
+  Enter: AndroidKey.ENTER, Backspace: AndroidKey.BACKSPACE, Tab: AndroidKey.TAB,
+  Space: AndroidKey.SPACE,
+  ArrowUp: AndroidKey.DPAD_UP, ArrowDown: AndroidKey.DPAD_DOWN,
+  ArrowLeft: AndroidKey.DPAD_LEFT, ArrowRight: AndroidKey.DPAD_RIGHT,
+  Delete: AndroidKey.DEL, Home: AndroidKey.MOVE_HOME, End: AndroidKey.MOVE_END,
+  Escape: AndroidKey.ESCAPE,
+  F1: AndroidKey.F1, F2: AndroidKey.F2, F3: AndroidKey.F3, F4: AndroidKey.F4,
+  F5: AndroidKey.F5, F6: AndroidKey.F6, F7: AndroidKey.F7, F8: AndroidKey.F8,
+  F9: AndroidKey.F9, F10: AndroidKey.F10, F11: AndroidKey.F11, F12: AndroidKey.F12,
+  PageUp: AndroidKey.PAGE_UP, PageDown: AndroidKey.PAGE_DOWN,
+  Comma: AndroidKey.COMMA, Period: AndroidKey.PERIOD, Slash: AndroidKey.SLASH,
+  Semicolon: AndroidKey.SEMICOLON, Quote: AndroidKey.APOSTROPHE,
+  BracketLeft: AndroidKey.LEFT_BRACKET, BracketRight: AndroidKey.RIGHT_BRACKET,
+  Backslash: AndroidKey.BACKSLASH, Minus: AndroidKey.MINUS, Equal: AndroidKey.EQUALS,
+  Backquote: AndroidKey.GRAVE,
+}
+
+export function codeToAndroid(code: string): number | null {
+  return DOMToAndroidMap[code] ?? null
+}

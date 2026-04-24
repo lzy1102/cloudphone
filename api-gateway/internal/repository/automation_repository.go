@@ -65,6 +65,34 @@ func (r *AutomationRepository) FindScriptsByUserID(ctx context.Context, userID p
 	return scripts, nil
 }
 
+func (r *AutomationRepository) FindAllScripts(ctx context.Context) ([]*model.Script, error) {
+	opts := options.Find().SetSort(bson.D{{Key: "updated_at", Value: -1}})
+	cursor, err := r.scriptRepo.Find(ctx, bson.M{}, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	var scripts []*model.Script
+	if err := cursor.All(ctx, &scripts); err != nil {
+		return nil, err
+	}
+	return scripts, nil
+}
+
+func (r *AutomationRepository) FindSystemScripts(ctx context.Context) ([]*model.Script, error) {
+	opts := options.Find().SetSort(bson.D{{Key: "updated_at", Value: -1}})
+	cursor, err := r.scriptRepo.Find(ctx, bson.M{"is_system": true}, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	var scripts []*model.Script
+	if err := cursor.All(ctx, &scripts); err != nil {
+		return nil, err
+	}
+	return scripts, nil
+}
+
 func (r *AutomationRepository) UpdateScript(ctx context.Context, id primitive.ObjectID, script *model.Script) error {
 	script.UpdatedAt = time.Now()
 	update := bson.M{

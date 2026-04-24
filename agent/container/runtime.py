@@ -79,6 +79,7 @@ class ContainerRuntime(ABC):
         entrypoint: Optional[str] = None,
         stdin_open: bool = False,
         tty: bool = False,
+        gpus: Optional[str] = None,
     ) -> str:
         """创建容器，返回容器ID"""
         pass
@@ -393,6 +394,7 @@ class DockerRuntime(ContainerRuntime):
         entrypoint: Optional[str] = None,
         stdin_open: bool = False,
         tty: bool = False,
+        gpus: Optional[str] = None,
     ) -> str:
         """创建容器"""
         args = ["create"]
@@ -457,6 +459,10 @@ class DockerRuntime(ContainerRuntime):
         if devices:
             for device in devices:
                 args.extend(["--device", device])
+
+        # GPU 支持 (nvidia-container-toolkit)
+        if gpus:
+            args.extend(["--gpus", gpus])
 
         # 添加 Linux capabilities
         if cap_add:
