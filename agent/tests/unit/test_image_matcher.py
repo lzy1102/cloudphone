@@ -41,6 +41,15 @@ def _encode_image(img):
     return encoded.tobytes()
 
 
+def _create_multi_color_screenshot():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+    img[60, 100] = (255, 0, 0)
+    return img
+
+
 @pytest.fixture
 def template():
     return _create_unique_image(50, 50, seed=42)
@@ -54,6 +63,13 @@ def screenshot(template):
 @pytest.fixture
 def matcher(screenshot):
     dm = MockDeviceManager(screenshot=screenshot)
+    return ImageMatcher(dm)
+
+
+@pytest.fixture
+def multi_color_matcher():
+    img = _create_multi_color_screenshot()
+    dm = MockDeviceManager(screenshot=img)
     return ImageMatcher(dm)
 
 
@@ -150,3 +166,340 @@ def test_match_none_inputs():
 
     result = matcher._match(None, None, 0.8)
     assert result is None
+
+
+def test_parse_color_valid():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    assert matcher._parse_color("ff0000") == (255, 0, 0)
+    assert matcher._parse_color("00ff00") == (0, 255, 0)
+    assert matcher._parse_color("0000ff") == (0, 0, 255)
+    assert matcher._parse_color("aabbcc") == (170, 187, 204)
+    assert matcher._parse_color("AABBCC") == (170, 187, 204)
+
+
+def test_parse_color_invalid():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    assert matcher._parse_color("") is None
+    assert matcher._parse_color("fff") is None
+    assert matcher._parse_color("gggggg") is None
+    assert matcher._parse_color("12345") is None
+
+
+def test_parse_offset_colors_valid():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    result = matcher._parse_offset_colors("10|20|ff0000")
+    assert len(result) == 1
+    assert result[0] == (10, 20, (255, 0, 0))
+
+    result = matcher._parse_offset_colors("10|20|ff0000|30|40|00ff00")
+    assert len(result) == 2
+    assert result[0] == (10, 20, (255, 0, 0))
+    assert result[1] == (30, 40, (0, 255, 0))
+
+
+def test_parse_offset_colors_invalid():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    assert matcher._parse_offset_colors("") == []
+    assert matcher._parse_offset_colors("10|20") == []
+    assert matcher._parse_offset_colors("10|20|gggggg") == []
+
+
+def test_find_multi_color_in_image_basic():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+
+    result = matcher._find_multi_color_in_image(
+        img, "ff0000", "10|0|00ff00", None, 0.9, 10, 1, False
+    )
+    assert result is not None
+    x, y = result
+    assert x == 100
+    assert y == 50
+
+
+def test_find_multi_color_in_image_not_found():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+
+    result = matcher._find_multi_color_in_image(
+        img, "ff0000", "10|0|00ff00", None, 0.9, 10, 1, False
+    )
+    assert result is None
+
+
+def test_find_multi_color_in_image_with_region():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+
+    result = matcher._find_multi_color_in_image(
+        img, "ff0000", "10|0|00ff00", (90, 40, 30, 20), 0.9, 10, 1, False
+    )
+    assert result is not None
+    x, y = result
+    assert x == 100
+    assert y == 50
+
+
+def test_find_multi_color_in_image_region_excludes_target():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+
+    result = matcher._find_multi_color_in_image(
+        img, "ff0000", "10|0|00ff00", (0, 0, 50, 50), 0.9, 10, 1, False
+    )
+    assert result is None
+
+
+def test_find_multi_color_in_image_find_all():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+    img[80, 150] = (0, 0, 255)
+    img[80, 160] = (0, 255, 0)
+
+    result = matcher._find_multi_color_in_image(
+        img, "ff0000", "10|0|00ff00", None, 0.9, 10, 1, True
+    )
+    assert isinstance(result, list)
+    assert len(result) == 2
+    positions = sorted(result)
+    assert positions[0] == (100, 50)
+    assert positions[1] == (150, 80)
+
+
+def test_find_multi_color_in_image_color_tolerance():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 250)
+    img[50, 110] = (0, 250, 0)
+
+    result = matcher._find_multi_color_in_image(
+        img, "ff0000", "10|0|00ff00", None, 0.9, 5, 1, False
+    )
+    assert result is not None
+
+    result = matcher._find_multi_color_in_image(
+        img, "ff0000", "10|0|00ff00", None, 0.9, 2, 1, False
+    )
+    assert result is None
+
+
+def test_find_multi_color_in_image_invalid_first_color():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    result = matcher._find_multi_color_in_image(
+        img, "invalid", "10|0|ff0000", None, 0.9, 10, 1, False
+    )
+    assert result is None
+
+
+def test_find_multi_color_in_image_invalid_offset_colors():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    result = matcher._find_multi_color_in_image(
+        img, "ff0000", "", None, 0.9, 10, 1, False
+    )
+    assert result is None
+
+
+def test_find_multi_color_in_image_similarity():
+    dm = MockDeviceManager()
+    matcher = ImageMatcher(dm)
+
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+
+    result = matcher._find_multi_color_in_image(
+        img, "ff0000", "10|0|00ff00", None, 0.9, 10, 5, False
+    )
+    assert result is not None
+
+
+@pytest.mark.asyncio
+async def test_pick_color():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[50, 100] = (183, 203, 222)
+
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.pick_color("device-1", 100, 50)
+    assert result is not None
+    assert result["hex"] == "decbb7"
+    assert result["rgb"] == [222, 203, 183]
+    assert result["bgr"] == [183, 203, 222]
+    assert result["x"] == 100
+    assert result["y"] == 50
+
+
+@pytest.mark.asyncio
+async def test_pick_color_out_of_bounds():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.pick_color("device-1", 500, 500)
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_pick_color_screenshot_failure():
+    dm = MockDeviceManager(screenshot=None)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.pick_color("device-1", 100, 50)
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_pick_colors():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.pick_colors("device-1", [(100, 50), (110, 50)])
+    assert result is not None
+    assert result["first_color"] == "ff0000"
+    assert "10|0|00ff00" in result["offset_colors"]
+    assert len(result["points"]) == 2
+    assert result["points"][0]["hex"] == "ff0000"
+    assert result["points"][1]["hex"] == "00ff00"
+    assert result["points"][1]["dx"] == 10
+    assert result["points"][1]["dy"] == 0
+
+
+@pytest.mark.asyncio
+async def test_pick_colors_empty_points():
+    dm = MockDeviceManager(screenshot=np.zeros((200, 300, 3), dtype=np.uint8))
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.pick_colors("device-1", [])
+    assert result == {}
+
+
+@pytest.mark.asyncio
+async def test_find_multi_color_async(multi_color_matcher):
+    result = await multi_color_matcher.find_multi_color(
+        "device-1", "ff0000", "10|0|00ff00", None, 0.9, 10, 1, False
+    )
+    assert result is not None
+    x, y = result
+    assert x == 100
+    assert y == 50
+
+
+@pytest.mark.asyncio
+async def test_find_multi_color_not_found():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.find_multi_color(
+        "device-1", "ff0000", "10|0|00ff00", None, 0.9, 10, 1, False
+    )
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_find_multi_color_loop():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.find_multi_color_loop(
+        "device-1", "ff0000", "10|0|00ff00", None, 0.9, 2.0, 0.1, 10, 1
+    )
+    assert result is not None
+
+
+@pytest.mark.asyncio
+async def test_find_multi_color_loop_timeout():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.find_multi_color_loop(
+        "device-1", "ff0000", "10|0|00ff00", None, 0.9, 0.5, 0.1, 10, 1
+    )
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_find_multi_color_and_tap():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.find_multi_color_and_tap(
+        "device-1", "ff0000", "10|0|00ff00", None, 0.9, 2.0, 0.1, 10, 1
+    )
+    assert result is True
+    assert dm.last_tap == ("device-1", 100, 50)
+
+
+def test_screenshot_cache():
+    dm = MockDeviceManager(screenshot=np.zeros((100, 100, 3), dtype=np.uint8))
+    matcher = ImageMatcher(dm)
+
+    matcher._screenshot_cache["dev"] = (0.0, np.zeros((100, 100, 3), dtype=np.uint8))
+    assert "dev" in matcher._screenshot_cache
+
+    matcher.invalidate_screenshot_cache("dev")
+    assert "dev" not in matcher._screenshot_cache
+
+    matcher._screenshot_cache["dev1"] = (0.0, np.zeros((100, 100, 3), dtype=np.uint8))
+    matcher._screenshot_cache["dev2"] = (0.0, np.zeros((100, 100, 3), dtype=np.uint8))
+    matcher.invalidate_screenshot_cache()
+    assert len(matcher._screenshot_cache) == 0
