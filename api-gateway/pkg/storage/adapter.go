@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -18,6 +19,7 @@ type Storage interface {
 	GetPresignedURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error)
 	GetPresignedUploadURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error)
 	GetObjectInfo(ctx context.Context, bucketName, objectName string) (ObjectInfo, error)
+	Upload(ctx context.Context, bucketName, objectName string, reader io.Reader, objectSize int64, contentType string) error
 }
 
 type MinIOStorageAdapter struct {
@@ -73,6 +75,10 @@ func (a *MinIOStorageAdapter) GetObjectInfo(ctx context.Context, bucketName, obj
 		Key:  info.Key,
 		Size: info.Size,
 	}, nil
+}
+
+func (a *MinIOStorageAdapter) Upload(ctx context.Context, bucketName, objectName string, reader io.Reader, objectSize int64, contentType string) error {
+	return a.client.Upload(ctx, bucketName, objectName, reader, objectSize, contentType)
 }
 
 var _ Storage = (*MinIOStorageAdapter)(nil)

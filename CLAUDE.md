@@ -420,6 +420,7 @@ command.{agent_id}.device.create/start/stop/delete/restart
 command.{agent_id}.input.tap/swipe/key/text
 command.{agent_id}.stream.start/stop/config
 command.{agent_id}.backup.create/restore
+command.{agent_id}.file.push
 device.{device_id}.status/metrics/screenshot
 event.device.* / event.agent.* / event.stream.* / event.billing.*
 
@@ -714,6 +715,61 @@ Agent 使用 scrcpy 3.3.4 server 捕获 redroid 屏幕视频流。视频流通�
    - Codec meta 12 字节必须读取（codec_id + width + height）
    - 帧头固定 12 字节（8 bytes pts_and_flags + 4 bytes size），标志位在高 2 位
    - Codec ID 是 ASCII 打包 uint32（H264=0x68323634），不是 MediaCodec 常量
+
+## 文件上传到手机功能 (2026-04-25)
+
+### 功能概述
+
+支持从浏览器上传文件到远程 Android 设备，全链路：前端 → API Gateway → MinIO → NATS → Agent → adb push → Android MediaScanner。
+
+### 数据流
+
+```
+Browser (FormData) → API Gateway (multipart) → MinIO (存储) → presigned URL → NATS command → Agent (下载+adb push) → Android
+```
+
+### 关键实现
+
+**1. 前端** — `frontend/src/api/request.ts`
+
+axios 实例默认 `Content-Type: application/json`，发送 FormData 时必须删除此 header，让浏览器自动设置带 boundary 的 `multipart/form-data`：
+
+```typescript
+if (config.data instanceof FormData) {
+  delete config.headers['Content-Type']
+}
+```
+
+**2. API Gateway** — `device_handler.go` + `device_service.go`
+
+- Handler 接收 multipart 文件 + path 参数
+- Service 上传到 MinIO → 生成 presigned URL → 通过 NATS 发送 `file.push` 命令给 Agent
+- 5 分钟后自动清理 MinIO 临时文件
+
+**3. Agent** — `command_handler.py` + `device_manager.py`
+
+- `_handle_file_push`: 从 MinIO 下载 → adb push 到设备
+- `scan_media()`: push 后发送 `MEDIA_SCANNER_SCAN_FILE` 广播，通知 Android 文件管理器刷新
+
+**4. 前端路径选择** — `detail.vue` + `multi-view.vue`
+
+- 支持 Download/Pictures/Music/Movies/Documents/自定义路径
+- 上传前弹出对话框确认目标路径
+
+### 已修复的问题
+
+1. **FormData Content-Type 覆盖** — axios 默认 `application/json` 覆盖了 FormData 的 `multipart/form-data; boundary=...`，导致 Go `FormFile()` 无法解析。修复：请求拦截器中检测 FormData 并删除 Content-Type
+2. **nginx 上传大小限制** — `client_max_body_size 100M` 改为 `0`（不限制）
+
+## 多设备同步控制修复 (2026-04-25)
+
+### 修复内容
+
+1. **屏幕截断** — CSS Grid 布局：`grid-auto-rows: 1fr` + `min-height: 0` + `flex: 1` 解决 flex/grid 子元素溢出
+2. **坐标 NaN** — `screenToDeviceCoords` 中元素零尺寸时返回 null，Agent `send_input` 防御 None 坐标
+3. **CSS 宽高** — `.preview-player` 设置 `width: 100%; height: 100%` 确保视频流填充容器
+4. **前端部署路径** — scp 目标为 `/opt/cloudphone/frontend/dist/`（不是 `/opt/cloudphone/frontend/`）
+5. **nginx 缓存** — `index.html` 设置 `Cache-Control: no-cache`，避免浏览器缓存旧版引用旧 JS
 
 ## Environment Configuration
 

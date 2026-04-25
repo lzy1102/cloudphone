@@ -772,6 +772,68 @@ class DeviceManager:
 
         logger.info(f"Stopped stream for device {device_id}")
 
+    # ========== 文件推送 ==========
+
+    async def push_file(self, device_id: str, local_path: str, remote_path: str) -> bool:
+        """推送文件到 Android 设备"""
+        device = self.devices.get(device_id)
+        if not device:
+            logger.error(f"Device {device_id} not found")
+            return False
+
+        from container.adb_client import get_adb_client
+        adb_client = get_adb_client()
+
+        try:
+            host = "host.docker.internal"
+            port = device.get("adb_port", 5555)
+            serial = f"{host}:{port}"
+            connected = await adb_client.connect(serial)
+            if not connected:
+                serial = f"localhost:{port}"
+                connected = await adb_client.connect(serial)
+                if not connected:
+                    logger.error(f"Cannot connect to ADB for device {device_id}")
+                    return False
+
+            result = await adb_client.push(serial, local_path, remote_path)
+            if result:
+                logger.info(f"Pushed {local_path} -> {remote_path} on device {device_id}")
+            else:
+                logger.error(f"Push failed for device {device_id}")
+            return result
+        except Exception as e:
+            logger.error(f"push_file error: {e}", exc_info=True)
+            return False
+
+    async def scan_media(self, device_id: str, file_path: str) -> bool:
+        """通知 Android MediaScanner 扫描新文件，使文件在文件管理器中可见"""
+        from container.adb_client import get_adb_client
+        adb_client = get_adb_client()
+
+        device = self.devices.get(device_id)
+        if not device:
+            return False
+
+        host = "host.docker.internal"
+        port = device.get("adb_port", 5555)
+        serial = f"{host}:{port}"
+
+        try:
+            exit_code, _ = await adb_client.shell(
+                serial,
+                f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{file_path}",
+            )
+            if exit_code != 0:
+                exit_code, _ = await adb_client.shell(
+                    serial,
+                    f"content call --uri content://media --method scan_volume --arg external",
+                )
+            return exit_code == 0
+        except Exception as e:
+            logger.warning(f"scan_media error (non-fatal): {e}")
+            return False
+
     # ========== 备份恢复 ==========
 
     async def create_backup(

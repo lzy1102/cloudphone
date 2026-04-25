@@ -4,8 +4,10 @@ package service
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/cloudphone/api-gateway/internal/repository"
 	"github.com/cloudphone/api-gateway/pkg/agent"
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
+	"github.com/cloudphone/api-gateway/pkg/storage"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -23,9 +26,10 @@ type DeviceService struct {
 	userRepo            *repository.UserRepository
 	proxyRepo           *repository.ProxyRepository
 	agentMgr            *agent.Manager
-	agentService        *AgentService // 添加 AgentService 用于高级调度
+	agentService        *AgentService
 	streamClient        *StreamClient
-	defaultAndroidImage string // 默认 Android 镜像
+	defaultAndroidImage string
+	storage             storage.Storage
 }
 
 // NewDeviceService 创建设备服务
@@ -58,6 +62,11 @@ func (s *DeviceService) SetStreamClient(client *StreamClient) {
 // SetDefaultAndroidImage 设置默认 Android 镜像
 func (s *DeviceService) SetDefaultAndroidImage(image string) {
 	s.defaultAndroidImage = image
+}
+
+// SetStorage 设置存储服务
+func (s *DeviceService) SetStorage(stg storage.Storage) {
+	s.storage = stg
 }
 
 // CreateDeviceRequest 创建设备请求
@@ -807,9 +816,65 @@ func (s *DeviceService) DeleteSchedule(ctx context.Context, deviceID primitive.O
 }
 
 // UploadFile 上传文件
-func (s *DeviceService) UploadFile(ctx context.Context, deviceID, userID primitive.ObjectID, filePath string) error {
-	// TODO: Implement file upload
-	return nil
+func (s *DeviceService) UploadFile(ctx context.Context, deviceID, userID primitive.ObjectID, file io.Reader, filename string, fileSize int64, remotePath string) (map[string]interface{}, error) {
+	device, err := s.deviceRepo.FindByID(ctx, deviceID)
+	if err != nil {
+		return nil, apperrors.ErrDeviceNotFound
+	}
+
+	if device.Status != "running" {
+		return nil, apperrors.ErrDeviceNotRunning
+	}
+
+	if s.storage == nil {
+		return nil, fmt.Errorf("storage service not available")
+	}
+
+	objectName := fmt.Sprintf("device-files/%s/%d_%s", deviceID.Hex(), time.Now().Unix(), filepath.Base(filename))
+	bucketName := "cloudphone"
+
+	if err := s.storage.Upload(ctx, bucketName, objectName, file, fileSize, "application/octet-stream"); err != nil {
+		return nil, fmt.Errorf("failed to upload file to storage: %w", err)
+	}
+
+	downloadURL, err := s.storage.GetPresignedURL(ctx, bucketName, objectName, time.Hour)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate download URL: %w", err)
+	}
+
+	agentID := device.AgentID
+	if agentID == "" {
+		return nil, fmt.Errorf("device has no agent assigned")
+	}
+
+	agentInfo, ok := s.agentMgr.GetAgent(agentID)
+	if !ok {
+		return nil, fmt.Errorf("agent not found: %s", agentID)
+	}
+	_ = agentInfo
+
+	agentClient := s.agentMgr.Client()
+	if agentClient == nil {
+		return nil, fmt.Errorf("agent client not available")
+	}
+
+	result, err := agentClient.PushFile(ctx, agentID, &agent.FilePushRequest{
+		DeviceID:      device.DeviceID,
+		DownloadURL:   downloadURL,
+		RemotePath:    remotePath,
+		FileName:      filename,
+		Timeout:       300,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to push file to device: %w", err)
+	}
+
+	go func() {
+		time.Sleep(5 * time.Minute)
+		s.storage.DeleteObject(context.Background(), bucketName, objectName)
+	}()
+
+	return result, nil
 }
 
 // DownloadFile 下载文件

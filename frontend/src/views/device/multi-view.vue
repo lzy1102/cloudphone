@@ -23,6 +23,7 @@
               <el-dropdown-item command="restart">重启</el-dropdown-item>
               <el-dropdown-item command="capture">截图</el-dropdown-item>
               <el-dropdown-item command="installApp">安装应用</el-dropdown-item>
+              <el-dropdown-item command="uploadFile">上传文件到手机</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -118,6 +119,54 @@
         </el-empty>
       </div>
     </div>
+
+    <!-- 隐藏的文件上传 input -->
+    <input
+      ref="fileInputRef"
+      type="file"
+      style="display: none"
+      @change="handleFileSelected"
+    />
+
+    <!-- 上传路径选择对话框 -->
+    <el-dialog
+      v-model="uploadDialogVisible"
+      title="上传文件到手机"
+      width="480px"
+      :close-on-click-modal="!uploadingFiles"
+    >
+      <div v-if="uploadForm.file" style="margin-bottom: 16px;">
+        <div style="font-weight: 500; margin-bottom: 8px;">已选择文件：</div>
+        <div style="color: #409eff; word-break: break-all;">{{ uploadForm.file.name }}</div>
+        <div style="color: #909399; font-size: 12px; margin-top: 4px;">
+          {{ (uploadForm.file.size / 1024 / 1024).toFixed(2) }} MB
+        </div>
+      </div>
+      <el-form label-position="top">
+        <el-form-item label="上传到手机的位置：">
+          <el-select v-model="uploadForm.remotePath" style="width: 100%;">
+            <el-option
+              v-for="opt in uploadPathOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="uploadForm.remotePath === 'custom'" label="自定义路径：">
+          <el-input v-model="uploadPathCustom" placeholder="/sdcard/Download/" />
+        </el-form-item>
+      </el-form>
+      <div style="color: #909399; font-size: 12px; margin-top: 8px;">
+        推送完成后，系统会自动通知 Android 刷新文件列表，文件会立即在手机文件管理器中可见。
+      </div>
+      <template #footer>
+        <el-button @click="uploadDialogVisible = false" :disabled="uploadingFiles">取消</el-button>
+        <el-button type="primary" @click="confirmUpload" :loading="uploadingFiles">
+          {{ uploadingFiles ? '推送中...' : '确认推送' }}
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 设备选择对话框 -->
     <el-dialog
@@ -556,22 +605,94 @@ async function handleBatchCommand(command: string){
         ElMessage.success(`成功截取 ${Object.keys(result.data).length} 个设备的截图`)
         break
       case 'installApp':
-        // 这里可以添加安装应用的逻辑，例如弹出文件选择对话框
         ElMessage.info('请在弹出的对话框中选择应用文件')
         break
+      case 'uploadFile':
+        fileInputRef.value?.click()
+        return
       default:
         ElMessage.warning('未知命令')
         return
     }
     ElMessage.success('批量操作成功')
     
-    // 刷新设备状态
     setTimeout(() => {
       refreshAll()
     }, 1000)
   } catch (error) {
     ElMessage.error('批量操作失败')
     console.error('批量操作失败:', error)
+  }
+}
+
+const fileInputRef = ref<HTMLInputElement>()
+const uploadingFiles = ref(false)
+const uploadDialogVisible = ref(false)
+const uploadForm = reactive({
+  file: null as File | null,
+  remotePath: '/sdcard/Download/',
+})
+const uploadPathOptions = [
+  { label: 'Download（下载目录）', value: '/sdcard/Download/' },
+  { label: 'Pictures（图片目录）', value: '/sdcard/Pictures/' },
+  { label: 'Music（音乐目录）', value: '/sdcard/Music/' },
+  { label: 'Movies（视频目录）', value: '/sdcard/Movies/' },
+  { label: 'Documents（文档目录）', value: '/sdcard/Documents/' },
+  { label: '自定义路径', value: 'custom' },
+]
+const uploadPathCustom = ref('')
+
+async function handleFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (!input.files || input.files.length === 0) return
+
+  uploadForm.file = input.files[0]
+  uploadDialogVisible.value = true
+}
+
+function getUploadRemotePath(): string {
+  if (uploadForm.remotePath === 'custom') {
+    return uploadPathCustom.value || '/sdcard/Download/'
+  }
+  return uploadForm.remotePath
+}
+
+async function confirmUpload() {
+  if (!uploadForm.file) return
+
+  const selectedIds = Array.from(selectedDevices.value)
+  if (selectedIds.length === 0) {
+    ElMessage.warning('请先选择设备')
+    return
+  }
+
+  const remotePath = getUploadRemotePath()
+  uploadingFiles.value = true
+  let successCount = 0
+  let failCount = 0
+  let lastRemotePath = ''
+
+  try {
+    for (const deviceId of selectedIds) {
+      try {
+        const resp = await deviceApi.uploadFileToDevice(deviceId, uploadForm.file, remotePath)
+        lastRemotePath = resp.data?.remote_path || remotePath
+        successCount++
+      } catch (e) {
+        failCount++
+        console.error(`上传到设备 ${deviceId} 失败:`, e)
+      }
+    }
+
+    if (successCount > 0) {
+      ElMessage.success(`已推送 ${uploadForm.file.name} 到 ${successCount} 个设备的 ${lastRemotePath}${failCount > 0 ? `，${failCount} 个失败` : ''}`)
+      uploadDialogVisible.value = false
+    } else {
+      ElMessage.error('文件推送失败')
+    }
+  } finally {
+    uploadingFiles.value = false
+    if (fileInputRef.value) fileInputRef.value.value = ''
   }
 }
 </script>
@@ -607,6 +728,8 @@ async function handleBatchCommand(command: string){
   display: grid;
   gap: 16px;
   overflow: auto;
+  align-content: start;
+  grid-auto-rows: 1fr;
 }
 
 .grid-2x2{
@@ -628,6 +751,9 @@ async function handleBatchCommand(command: string){
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
   transition: box-shadow 0.2s, border-color 0.2s;
   border: 2px solid transparent;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .device-cell:hover{
@@ -679,6 +805,8 @@ async function handleBatchCommand(command: string){
 .device-preview{
   position: relative;
   aspect-ratio: 9/16;
+  flex: 1;
+  min-height: 0;
 }
 
 .preview-placeholder{

@@ -240,6 +240,72 @@ class CommandHandler:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
+    # ==================== 文件推送命令 ====================
+
+    async def _handle_file_push(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        推送文件到设备
+        流程：从 MinIO 下载文件 → adb push 到 Android
+        """
+        import tempfile
+        import os
+
+        device_id = data.get("device_id")
+        download_url = data.get("download_url")
+        download_headers = data.get("download_headers", {})
+        remote_path = data.get("remote_path", "/sdcard/Download/")
+        file_name = data.get("file_name", "unknown")
+        timeout = data.get("timeout", 300)
+
+        if not download_url:
+            return {"success": False, "error": "No download_url provided"}
+
+        temp_file = None
+        try:
+            temp_dir = tempfile.mkdtemp(prefix=f"filepush_{device_id}_")
+            temp_file = os.path.join(temp_dir, file_name)
+
+            logger.info(f"[FILE_PUSH] Downloading {file_name} from MinIO...")
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.get(download_url, headers=download_headers)
+                if resp.status_code != 200:
+                    return {"success": False, "error": f"Download failed: HTTP {resp.status_code}"}
+                with open(temp_file, "wb") as f:
+                    f.write(resp.content)
+
+            file_size = os.path.getsize(temp_file)
+            logger.info(f"[FILE_PUSH] Downloaded {file_name}, size: {file_size / (1024*1024):.2f} MB")
+
+            if remote_path.endswith("/"):
+                target_path = remote_path + file_name
+            else:
+                target_path = remote_path
+
+            logger.info(f"[FILE_PUSH] Pushing to device {device_id}: {target_path}")
+            success = await self.device_manager.push_file(device_id, temp_file, target_path)
+
+            if success:
+                logger.info(f"[FILE_PUSH] Successfully pushed {file_name} to {target_path}")
+                try:
+                    await self.device_manager.scan_media(device_id, target_path)
+                    logger.info(f"[FILE_PUSH] Media scan triggered for {target_path}")
+                except Exception as e:
+                    logger.warning(f"[FILE_PUSH] Media scan failed (non-fatal): {e}")
+                return {"success": True, "remote_path": target_path, "file_size": file_size}
+            else:
+                return {"success": False, "error": "adb push failed"}
+
+        except Exception as e:
+            logger.error(f"[FILE_PUSH] Error: {e}", exc_info=True)
+            return {"success": False, "error": str(e)}
+        finally:
+            if temp_file and os.path.exists(temp_file):
+                try:
+                    import shutil
+                    shutil.rmtree(os.path.dirname(temp_file), ignore_errors=True)
+                except Exception:
+                    pass
+
     # ==================== 截图命令 ====================
 
     async def _handle_device_screenshot(self, data: Dict[str, Any]) -> Dict[str, Any]:

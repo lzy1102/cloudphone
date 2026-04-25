@@ -148,7 +148,10 @@ func main() {
 	}
 
 	deviceService := service.NewDeviceService(deviceRepo, userRepo, proxyRepo, agentMgr, nil)
-	deviceService.SetAgentService(agentService) // 注入 AgentService 用于高级调度
+	deviceService.SetAgentService(agentService)
+	if storageAdapter != nil {
+		deviceService.SetStorage(storageAdapter)
+	}
 
 	// 初始化 BackupService 并设置存储
 	backupService := service.NewBackupServiceSimple(backupRepo, deviceRepo)

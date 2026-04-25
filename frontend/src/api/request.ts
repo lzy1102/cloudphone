@@ -18,13 +18,15 @@ service.interceptors.request.use(
   (config) => {
     NProgress.start()
 
-    // 添加 Token
+    if (config.data instanceof FormData) {
+      delete config.headers['Content-Type']
+    }
+
     const token = Cookie.get('token')
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
 
-    // 添加请求 ID
     config.headers['X-Request-ID'] = generateRequestId()
 
     return config

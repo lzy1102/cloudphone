@@ -993,7 +993,10 @@ class StreamServerClient:
                 x_raw = data.get("x", 0)
                 y_raw = data.get("y", 0)
 
-                # 前端发送归一化坐标 (0-10000)，用 scrcpy 真实分辨率转换为像素
+                if x_raw is None or y_raw is None:
+                    logger.warning(f"[INPUT] touch with None coords, skipping: x={x_raw}, y={y_raw}, device_id={device_id}")
+                    return False
+
                 client = scrcpy_manager.get_client(device_id)
                 x = int(x_raw)
                 y = int(y_raw)

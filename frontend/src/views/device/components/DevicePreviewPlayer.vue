@@ -432,32 +432,39 @@ function getVideoContentRect(videoEl: HTMLVideoElement) {
 }
 
 function screenToDeviceCoords(screenX: number, screenY: number) {
-  // 优先使用 video 元素计算，因为视频可能有黑边
   const videoEl = videoRef.value
-  if (!videoEl || !containerRef.value) return { x: 0, y: 0 }
+  if (!containerRef.value) return { x: 0, y: 0 }
 
   const containerRect = containerRef.value.getBoundingClientRect()
-  const contentRect = getVideoContentRect(videoEl)
+  if (containerRect.width <= 0 || containerRect.height <= 0) return { x: 0, y: 0 }
 
-  // 计算相对于视频内容区域的坐标
-  const relX = screenX - containerRect.left - contentRect.left
-  const relY = screenY - containerRect.top - contentRect.top
-
-  // 检查是否点击在视频内容区域内
-  if (relX < 0 || relY < 0 || relX > contentRect.width || relY > contentRect.height) {
-    // 点击在黑边上，映射到最近的视频边缘
-    const clampedX = Math.max(0, Math.min(contentRect.width, relX))
-    const clampedY = Math.max(0, Math.min(contentRect.height, relY))
+  if (!videoEl) {
+    const relX = screenX - containerRect.left
+    const relY = screenY - containerRect.top
     return {
-      x: Math.round((clampedX / contentRect.width) * 10000),
-      y: Math.round((clampedY / contentRect.height) * 10000),
+      x: Math.round((relX / containerRect.width) * 10000),
+      y: Math.round((relY / containerRect.height) * 10000),
     }
   }
 
-  // 返回归一化坐标 (0-10000)，Agent 会根据实际设备分辨率转换
+  const contentRect = getVideoContentRect(videoEl)
+  if (contentRect.width <= 0 || contentRect.height <= 0) {
+    const relX = screenX - containerRect.left
+    const relY = screenY - containerRect.top
+    return {
+      x: Math.round((relX / containerRect.width) * 10000),
+      y: Math.round((relY / containerRect.height) * 10000),
+    }
+  }
+
+  const relX = screenX - containerRect.left - contentRect.left
+  const relY = screenY - containerRect.top - contentRect.top
+
+  const clampedX = Math.max(0, Math.min(contentRect.width, relX))
+  const clampedY = Math.max(0, Math.min(contentRect.height, relY))
   return {
-    x: Math.round((relX / contentRect.width) * 10000),
-    y: Math.round((relY / contentRect.height) * 10000),
+    x: Math.round((clampedX / contentRect.width) * 10000),
+    y: Math.round((clampedY / contentRect.height) * 10000),
   }
 }
 
@@ -686,6 +693,8 @@ defineExpose({
 <style scoped>
 .preview-player {
   position: relative;
+  width: 100%;
+  height: 100%;
   background: #000;
   border-radius: 4px;
   overflow: hidden;

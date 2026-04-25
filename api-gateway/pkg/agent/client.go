@@ -468,6 +468,26 @@ func (c *Client) RestoreBackup(ctx context.Context, agentID string, req *BackupR
 	return &resp, nil
 }
 
+// FilePushRequest 文件推送请求
+type FilePushRequest struct {
+	DeviceID        string            `json:"device_id"`
+	DownloadURL     string            `json:"download_url"`
+	DownloadHeaders map[string]string `json:"download_headers,omitempty"`
+	RemotePath      string            `json:"remote_path"`
+	FileName        string            `json:"file_name"`
+	Timeout         int               `json:"timeout,omitempty"`
+}
+
+// PushFile 推送文件到设备
+func (c *Client) PushFile(ctx context.Context, agentID string, req *FilePushRequest) (map[string]interface{}, error) {
+	var resp map[string]interface{}
+	err := c.SendCommand(ctx, agentID, "file.push", req, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
 // Manager Agent 管理器
 type Manager struct {
 	client *Client

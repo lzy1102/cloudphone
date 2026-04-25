@@ -49,6 +49,10 @@
             <el-icon><Folder /></el-icon>
             备份
           </el-button>
+          <el-button type="success" @click="triggerFileUpload" :disabled="device?.status !== 'running'">
+            <el-icon><Upload /></el-icon>
+            上传文件
+          </el-button>
         </el-button-group>
       </template>
     </el-page-header>
@@ -189,6 +193,54 @@
         <el-button type="primary" @click="createBackup" :loading="backingUp">创建备份</el-button>
       </template>
     </el-dialog>
+
+    <!-- 隐藏的文件上传 input -->
+    <input
+      ref="detailFileInputRef"
+      type="file"
+      style="display: none"
+      @change="handleDetailFileSelected"
+    />
+
+    <!-- 上传路径选择对话框 -->
+    <el-dialog
+      v-model="detailUploadDialogVisible"
+      title="上传文件到手机"
+      width="480px"
+      :close-on-click-modal="!detailUploading"
+    >
+      <div v-if="detailUploadFile" style="margin-bottom: 16px;">
+        <div style="font-weight: 500; margin-bottom: 8px;">已选择文件：</div>
+        <div style="color: #409eff; word-break: break-all;">{{ detailUploadFile.name }}</div>
+        <div style="color: #909399; font-size: 12px; margin-top: 4px;">
+          {{ (detailUploadFile.size / 1024 / 1024).toFixed(2) }} MB
+        </div>
+      </div>
+      <el-form label-position="top">
+        <el-form-item label="上传到手机的位置：">
+          <el-select v-model="detailUploadPath" style="width: 100%;">
+            <el-option
+              v-for="opt in detailUploadPathOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="detailUploadPath === 'custom'" label="自定义路径：">
+          <el-input v-model="detailUploadPathCustom" placeholder="/sdcard/Download/" />
+        </el-form-item>
+      </el-form>
+      <div style="color: #909399; font-size: 12px; margin-top: 8px;">
+        推送完成后，系统会自动通知 Android 刷新文件列表，文件会立即在手机文件管理器中可见。
+      </div>
+      <template #footer>
+        <el-button @click="detailUploadDialogVisible = false" :disabled="detailUploading">取消</el-button>
+        <el-button type="primary" @click="confirmDetailUpload" :loading="detailUploading">
+          {{ detailUploading ? '推送中...' : '确认推送' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -199,7 +251,7 @@ import { ElMessage, ElInput } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
   VideoPlay, VideoPause, RefreshRight, Folder, Camera, FullScreen,
-  VideoCamera, Edit, MagicStick
+  VideoCamera, Edit, MagicStick, Upload
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device } from '@/api/device'
 import { backupApi, type Backup } from '@/api/backup'
@@ -490,6 +542,56 @@ onMounted(() => {
     fetchBackups()
   }
 })
+
+const detailFileInputRef = ref<HTMLInputElement>()
+
+const detailUploadDialogVisible = ref(false)
+const detailUploadFile = ref<File | null>(null)
+const detailUploadPath = ref('/sdcard/Download/')
+const detailUploading = ref(false)
+const detailUploadPathOptions = [
+  { label: 'Download（下载目录）', value: '/sdcard/Download/' },
+  { label: 'Pictures（图片目录）', value: '/sdcard/Pictures/' },
+  { label: 'Music（音乐目录）', value: '/sdcard/Music/' },
+  { label: 'Movies（视频目录）', value: '/sdcard/Movies/' },
+  { label: 'Documents（文档目录）', value: '/sdcard/Documents/' },
+  { label: '自定义路径', value: 'custom' },
+]
+const detailUploadPathCustom = ref('')
+
+function triggerFileUpload() {
+  detailFileInputRef.value?.click()
+}
+
+async function handleDetailFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (!input.files || input.files.length === 0) return
+
+  detailUploadFile.value = input.files[0]
+  detailUploadPath.value = '/sdcard/Download/'
+  detailUploadDialogVisible.value = true
+}
+
+async function confirmDetailUpload() {
+  if (!detailUploadFile.value) return
+
+  const remotePath = detailUploadPath.value === 'custom'
+    ? (detailUploadPathCustom.value || '/sdcard/Download/')
+    : detailUploadPath.value
+
+  detailUploading.value = true
+  try {
+    const resp = await deviceApi.uploadFileToDevice(deviceId.value, detailUploadFile.value, remotePath)
+    const actualPath = resp.data?.remote_path || remotePath
+    ElMessage.success(`${detailUploadFile.value.name} 已推送到手机 ${actualPath}`)
+    detailUploadDialogVisible.value = false
+  } catch (e) {
+    ElMessage.error(`推送失败: ${e}`)
+  } finally {
+    detailUploading.value = false
+    if (detailFileInputRef.value) detailFileInputRef.value.value = ''
+  }
+}
 
 watch(deviceId, (newId, oldId) => {
   if (!newId || newId === oldId) return

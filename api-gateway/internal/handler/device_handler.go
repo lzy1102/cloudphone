@@ -853,7 +853,7 @@ func (h *DeviceHandler) DeleteSchedule(c *gin.Context) {
 
 // ==================== 文件传输 ====================
 
-// UploadFile 上传文件
+// UploadFile 上传文件到设备
 func (h *DeviceHandler) UploadFile(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
@@ -862,18 +862,25 @@ func (h *DeviceHandler) UploadFile(c *gin.Context) {
 		return
 	}
 
-	filePath := c.PostForm("path")
-	if filePath == "" {
-		response.BadRequest(c, "文件路径不能为空")
+	file, header, err := c.Request.FormFile("file")
+	if err != nil {
+		response.BadRequest(c, "请选择要上传的文件")
 		return
 	}
+	defer file.Close()
 
-	if err := h.deviceService.UploadFile(c.Request.Context(), id, userID, filePath); err != nil {
+	remotePath := c.PostForm("path")
+	if remotePath == "" {
+		remotePath = "/sdcard/Download/"
+	}
+
+	result, err := h.deviceService.UploadFile(c.Request.Context(), id, userID, file, header.Filename, header.Size, remotePath)
+	if err != nil {
 		response.Error(c, err)
 		return
 	}
 
-	response.Success(c, nil)
+	response.Success(c, result)
 }
 
 // DownloadFile 下载文件

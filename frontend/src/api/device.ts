@@ -265,6 +265,18 @@ export const deviceApi = {
     return request.get(`/devices/${deviceId}/files`, { params: { dir } })
   },
 
+  // 上传文件到设备
+  uploadFileToDevice(deviceId: string, file: File, remotePath?: string): Promise<ApiResponse<any>> {
+    const formData = new FormData()
+    formData.append('file', file)
+    if (remotePath) {
+      formData.append('path', remotePath)
+    }
+    return request.post(`/devices/${deviceId}/files/upload`, formData, {
+      timeout: 600000,
+    })
+  },
+
   // 删除文件
   deleteFile(deviceId: string, path: string): Promise<ApiResponse<null>> {
     return request.delete(`/devices/${deviceId}/files`, { params: { path } })
