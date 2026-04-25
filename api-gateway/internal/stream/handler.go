@@ -215,6 +215,15 @@ func (h *Handler) userReadPump(session *Session, userConn *UserConnection) {
 			continue
 		}
 
+		msgType, _ := rawMsg["type"].(string)
+		if msgType != "ping" {
+			h.log.Info("User message received",
+				zap.String("type", msgType),
+				zap.String("session_id", session.ID),
+				zap.String("device_id", session.DeviceID),
+			)
+		}
+
 		rawMsg["device_id"] = session.DeviceID
 		data, _ = json.Marshal(rawMsg)
 

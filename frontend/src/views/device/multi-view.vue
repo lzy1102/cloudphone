@@ -86,7 +86,7 @@
             {{ deviceId === baseDeviceId ? '基准设备' : '设为基准' }}
           </el-button>
         </div>
-        <div class="device-preview" @click.stop @mousedown.stop @touchstart.stop>
+        <div class="device-preview" @click.stop>
           <DevicePreviewPlayer
             v-if="state.session"
             :ref="(el: any) => { if (el) playerRefs[deviceId] = el }"
