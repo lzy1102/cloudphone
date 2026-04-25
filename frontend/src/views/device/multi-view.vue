@@ -59,9 +59,8 @@
           error: state.status === 'error',
           'base-device': deviceId === baseDeviceId
         }"
-        @click="handleDeviceClick(deviceId)"
       >
-        <div class="device-header">
+        <div class="device-header" @click="handleDeviceClick(deviceId)">
           <el-checkbox
             v-model="selectedDevices"
             :value="deviceId"
@@ -87,9 +86,10 @@
             {{ deviceId === baseDeviceId ? '基准设备' : '设为基准' }}
           </el-button>
         </div>
-        <div class="device-preview">
+        <div class="device-preview" @click.stop @mousedown.stop @touchstart.stop>
           <DevicePreviewPlayer
             v-if="state.session"
+            :ref="(el: any) => { if (el) playerRefs[deviceId] = el }"
             :device-id="deviceId"
             :device-name="state.name"
             :session="state.session"
@@ -389,63 +389,56 @@ function handleDeviceError(deviceId: string, error: Error){
   }
 }
 
+// Player refs for WebSocket-based sync control
+const playerRefs = reactive<Record<string, any>>({})
+
 // Handle device touch event
-async function handleDeviceTouch(deviceId: string, event: any){
+function handleDeviceTouch(deviceId: string, event: any){
   if (syncControlEnabled.value && deviceId === baseDeviceId.value) {
-    // Get target devices (excluding base device)
     const targetDeviceIds = Array.from(selectedDevices.value).filter(id => id !== baseDeviceId.value)
-    if (targetDeviceIds.length > 0) {
-      try {
-        await deviceApi.batchControl({
-          device_ids: targetDeviceIds,
-          control_type: 'touch',
+    for (const targetId of targetDeviceIds) {
+      const player = playerRefs[targetId]
+      if (player) {
+        player.sendTouchEvent({
+          action: event.action || 'down',
           x: event.x,
-          y: event.y
+          y: event.y,
         })
-      } catch (error) {
-        console.error('Failed to sync touch event:', error)
       }
     }
   }
 }
 
 // Handle device swipe event
-async function handleDeviceSwipe(deviceId: string, event: any){
+function handleDeviceSwipe(deviceId: string, event: any){
   if (syncControlEnabled.value && deviceId === baseDeviceId.value) {
-    // Get target devices (excluding base device)
     const targetDeviceIds = Array.from(selectedDevices.value).filter(id => id !== baseDeviceId.value)
-    if (targetDeviceIds.length > 0) {
-      try {
-        await deviceApi.batchControl({
-          device_ids: targetDeviceIds,
-          control_type: 'swipe',
-          x: event.x1,
-          y: event.y1,
-          x2: event.x2,
-          y2: event.y2,
-          duration: event.duration || 500
+    for (const targetId of targetDeviceIds) {
+      const player = playerRefs[targetId]
+      if (player) {
+        player.sendSwipeEvent({
+          start_x: event.x1,
+          start_y: event.y1,
+          end_x: event.x2,
+          end_y: event.y2,
+          duration: event.duration || 300,
         })
-      } catch (error) {
-        console.error('Failed to sync swipe event:', error)
       }
     }
   }
 }
 
 // Handle device key event
-async function handleDeviceKey(deviceId: string, event: any){
+function handleDeviceKey(deviceId: string, event: any){
   if (syncControlEnabled.value && deviceId === baseDeviceId.value) {
-    // Get target devices (excluding base device)
     const targetDeviceIds = Array.from(selectedDevices.value).filter(id => id !== baseDeviceId.value)
-    if (targetDeviceIds.length > 0) {
-      try {
-        await deviceApi.batchControl({
-          device_ids: targetDeviceIds,
-          control_type: 'key',
-          key_code: event.keyCode
+    for (const targetId of targetDeviceIds) {
+      const player = playerRefs[targetId]
+      if (player) {
+        player.sendKeyEvent({
+          keycode: event.keyCode,
+          action: event.action || 'down',
         })
-      } catch (error) {
-        console.error('Failed to sync key event:', error)
       }
     }
   }

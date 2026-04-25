@@ -124,8 +124,8 @@
                 {{ getStatusText(device?.status) }}
               </el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="内存">{{ device?.config?.memory || 2048 }} MB</el-descriptions-item>
-            <el-descriptions-item label="存储">{{ device?.config?.storage || 16 }} GB</el-descriptions-item>
+            <el-descriptions-item label="内存">{{ formatMemory(device?.config?.memory) }}</el-descriptions-item>
+            <el-descriptions-item label="存储">{{ formatStorage(device?.config?.storage) }}</el-descriptions-item>
             <el-descriptions-item label="系统版本">
               {{ device?.config?.android_version || device?.config?.ios_version || '-' }}
             </el-descriptions-item>
@@ -470,6 +470,18 @@ function formatSize(size?: number) {
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
   if (size < 1024 * 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`
   return `${(size / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+
+function formatMemory(memory?: number) {
+  if (!memory) return '2 GB'
+  if (memory < 100) return `${memory} GB`
+  return `${(memory / 1024).toFixed(0)} GB`
+}
+
+function formatStorage(storage?: number) {
+  if (!storage) return '8 GB'
+  if (storage < 200) return `${storage} GB`
+  return `${(storage / 1024).toFixed(0)} GB`
 }
 
 onMounted(() => {

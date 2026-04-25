@@ -116,7 +116,7 @@
         </el-table-column>
         <el-table-column prop="config.memory" label="配置" width="120">
           <template #default="{ row }">
-            {{ row.config?.memory || 2 }}GB / {{ row.config?.storage || 16 }}GB
+            {{ formatMemory(row.config?.memory) }} / {{ formatStorage(row.config?.storage) }}
           </template>
         </el-table-column>
         <el-table-column prop="agent_id" label="节点" width="120">
@@ -747,6 +747,18 @@ function getStatusText(status: string) {
 function formatDate(date: string) {
   if (!date) return '-'
   return new Date(date).toLocaleString('zh-CN')
+}
+
+function formatMemory(memory?: number) {
+  if (!memory) return '2 GB'
+  if (memory < 100) return `${memory} GB`
+  return `${(memory / 1024).toFixed(0)} GB`
+}
+
+function formatStorage(storage?: number) {
+  if (!storage) return '8 GB'
+  if (storage < 200) return `${storage} GB`
+  return `${(storage / 1024).toFixed(0)} GB`
 }
 
 // 平台相关函数

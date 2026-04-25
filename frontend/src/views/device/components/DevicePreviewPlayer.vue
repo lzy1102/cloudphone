@@ -472,7 +472,7 @@ function onMouseDown(e: MouseEvent) {
   inputState.lastX = coords.x
   inputState.lastY = coords.y
 
-  emit('touch', props.deviceId, { x: coords.x, y: coords.y })
+  emit('touch', props.deviceId, { action: 'down', x: coords.x, y: coords.y })
   sendInputMessage('touch', {
     action: 'down',
     x: coords.x,
@@ -487,6 +487,7 @@ function onMouseMove(e: MouseEvent) {
   inputState.lastX = coords.x
   inputState.lastY = coords.y
 
+  emit('touch', props.deviceId, { action: 'move', x: coords.x, y: coords.y })
   sendInputMessage('touch', {
     action: 'move',
     x: coords.x,
@@ -503,6 +504,7 @@ function onMouseUp(e: MouseEvent) {
   const deltaY = coords.y - inputState.startY
   const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY)
 
+  emit('touch', props.deviceId, { action: 'up', x: coords.x, y: coords.y })
   sendInputMessage('touch', {
     action: 'up',
     x: coords.x,
@@ -542,7 +544,7 @@ function onTouchStart(e: TouchEvent) {
   inputState.lastX = coords.x
   inputState.lastY = coords.y
 
-  emit('touch', props.deviceId, { x: coords.x, y: coords.y })
+  emit('touch', props.deviceId, { action: 'down', x: coords.x, y: coords.y })
   sendInputMessage('touch', {
     action: 'down',
     x: coords.x,
@@ -559,6 +561,7 @@ function onTouchMove(e: TouchEvent) {
   inputState.lastX = coords.x
   inputState.lastY = coords.y
 
+  emit('touch', props.deviceId, { action: 'move', x: coords.x, y: coords.y })
   sendInputMessage('touch', {
     action: 'move',
     x: coords.x,
@@ -574,6 +577,7 @@ function onTouchEnd(e: TouchEvent) {
   const deltaY = inputState.lastY - inputState.startY
   const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY)
 
+  emit('touch', props.deviceId, { action: 'up', x: inputState.lastX, y: inputState.lastY })
   sendInputMessage('touch', {
     action: 'up',
     x: inputState.lastX,
