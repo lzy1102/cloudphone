@@ -80,6 +80,7 @@ func main() {
 	recycleRepo := repository.NewRecycleRepository(db)
 	proxyRepo := repository.NewProxyRepository(db)
 	automationRepo := repository.NewAutomationRepository(db)
+	fileLibraryRepo := repository.NewFileLibraryRepository(db)
 
 	// 初始化存储
 	var storageAdapter storage.Storage
@@ -314,6 +315,13 @@ func main() {
 	streamSessionHandler := handler.NewStreamSessionHandler(deviceService, streamClient, agentClient)
 	automationHandler := handler.NewAutomationHandler(automationService, deviceService)
 
+	fileLibraryService := service.NewFileLibraryService(fileLibraryRepo, deviceRepo, userRepo, agentMgr)
+	if storageAdapter != nil {
+		fileLibraryService.SetStorage(storageAdapter)
+		fileLibraryService.SetBucketName("cloudphone")
+	}
+	fileLibraryHandler := handler.NewFileLibraryHandler(fileLibraryService)
+
 	// 初始化 WebSocket Hub 和 Handler (本地模式，兼容单机部署)
 	wsHub := websocket.NewHub(log, deviceRepo)
 	go wsHub.Run()
@@ -343,6 +351,7 @@ func main() {
 		Recycle:       recycleHandler,
 		Proxy:         proxyHandler,
 		Automation:    automationHandler,
+		FileLibrary:   fileLibraryHandler,
 	}, jwtService, wsHandler)
 
 	// ==================== Stream Server 分配 API ====================

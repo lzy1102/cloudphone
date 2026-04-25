@@ -763,39 +763,74 @@ if (config.data instanceof FormData) {
 1. **FormData Content-Type 覆盖** — axios 默认 `application/json` 覆盖了 FormData 的 `multipart/form-data; boundary=...`，导致 Go `FormFile()` 无法解析。修复：请求拦截器中检测 FormData 并删除 Content-Type
 2. **nginx 上传大小限制** — `client_max_body_size 100M` 改为 `0`（不限制）
 
-## 文件管理（列表+删除）功能 (2026-04-25)
+## 文件库功能 (2026-04-25)
 
 ### 功能概述
 
-文件管理页面从模拟数据改为真实的设备文件浏览器，支持浏览 Android 设备目录、删除文件。
+文件库是独立于设备的文件存储，用户上传文件到 MinIO，然后在设备远程界面选择文件库中的文件推送到手机。
+
+### 架构
+
+```
+文件库（MinIO + MongoDB）  ←→  设备远程界面（选择文件 → 推送到手机）
+```
 
 ### 数据流
 
+**上传到文件库：**
 ```
-Browser → API Gateway → NATS file.list/file.delete → Agent → ADB (ls -la / rm -rf) → Android
+Browser (FormData) → POST /api/v1/files/upload → MinIO (存储) + MongoDB (记录)
+```
+
+**推送到手机：**
+```
+Browser → POST /api/v1/files/:id/push → API Gateway 生成 presigned URL → NATS file.push → Agent 下载 → adb push → Android
 ```
 
 ### 关键实现
 
-**1. Agent** — `command_handler.py` + `device_manager.py`
+**1. API Gateway** — `file_library_handler.go` + `file_library_service.go`
 
-- `_handle_file_list`: 通过 ADB `ls -la` 列出目录内容，解析返回文件名、大小、权限、是否目录
-- `_handle_file_delete`: 通过 ADB `rm -rf` 删除文件或目录
+- `Upload`: 接收 multipart 文件 → 上传到 MinIO `file-library/{userId}/` → 保存记录到 MongoDB `file_library` 集合
+- `List`: 查询 MongoDB，支持关键词搜索和分页
+- `Delete`: 同时删除 MinIO 对象和 MongoDB 记录
+- `PushToDevice`: 生成 presigned URL → NATS `file.push` 命令给 Agent
 
-**2. API Gateway** — `device_service.go` + `agent/client.go`
+**2. 前端** — `files/index.vue` + `fileLibrary.ts`
 
-- `ListFiles()`: NATS 发送 `file.list` 命令，解析 Agent 返回的文件列表转为 `model.FileInfo`
-- `DeleteFile()`: NATS 发送 `file.delete` 命令
+- 文件库页面：上传（带真实进度条 `onUploadProgress`）、列表、删除、推送到手机
+- 设备详情页：点"推送文件" → 从文件库选择 → 选路径 → 确认推送
+- 多设备页面：批量操作"从文件库推送" → 选文件 → 选路径 → 推到多个设备
 
-**3. 前端** — `files/index.vue`
+**3. 数据模型** — `model/file_library.go`
 
-- 选择运行中的设备 → 浏览目录（面包屑导航 + 双击进入文件夹）
-- 删除文件后自动刷新列表
-- 上传文件到当前目录
+```go
+type FileLibraryItem struct {
+    ID         primitive.ObjectID  // MongoDB _id
+    UserID     primitive.ObjectID  // 所属用户
+    FileName   string              // 原始文件名
+    ObjectName string              // MinIO 对象路径
+    FileSize   int64               // 文件大小
+    BucketName string              // MinIO bucket
+    CreatedAt  primitive.DateTime  // 上传时间
+}
+```
 
-### 原问题
+### API 路由
 
-文件管理页面使用模拟数据，删除只是从本地数组移除，刷新后模拟数据重新生成导致文件"又有了"。后端 `ListFiles`/`DeleteFile` Service 层全是 TODO 空实现。
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/v1/files/upload` | 上传文件到文件库 |
+| GET | `/api/v1/files` | 列出文件库文件 |
+| DELETE | `/api/v1/files/:id` | 删除文件 |
+| POST | `/api/v1/files/:id/push` | 推送到手机 |
+
+### 已修复的问题
+
+1. **MinIO Access Key 不匹配** — API Gateway 用 `admin`，MinIO 容器实际 root 用户是 `minioadmin`，修复 `.env`
+2. **Go 编译缓存** — `go build` 使用缓存导致新代码未编译，需 `go build -a` 强制重编译
+3. **Repository 类型错误** — `*repository.FileLibraryRepository` 是指向接口的指针，应使用接口类型 `repository.FileLibraryRepository`
+4. **上传进度条** — 使用 axios `onUploadProgress` 回调替代假的进度
 
 ## 多设备同步控制修复 (2026-04-25)
 

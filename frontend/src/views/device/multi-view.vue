@@ -23,7 +23,7 @@
               <el-dropdown-item command="restart">重启</el-dropdown-item>
               <el-dropdown-item command="capture">截图</el-dropdown-item>
               <el-dropdown-item command="installApp">安装应用</el-dropdown-item>
-              <el-dropdown-item command="uploadFile">上传文件到手机</el-dropdown-item>
+              <el-dropdown-item command="pushFromLib">从文件库推送</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -120,50 +120,51 @@
       </div>
     </div>
 
-    <!-- 隐藏的文件上传 input -->
-    <input
-      ref="fileInputRef"
-      type="file"
-      style="display: none"
-      @change="handleFileSelected"
-    />
-
-    <!-- 上传路径选择对话框 -->
+    <!-- 从文件库推送对话框 -->
     <el-dialog
-      v-model="uploadDialogVisible"
-      title="上传文件到手机"
-      width="480px"
-      :close-on-click-modal="!uploadingFiles"
+      v-model="pushFromLibVisible"
+      title="从文件库推送到手机"
+      width="600px"
+      :close-on-click-modal="!pushFromLibLoading"
     >
-      <div v-if="uploadForm.file" style="margin-bottom: 16px;">
-        <div style="font-weight: 500; margin-bottom: 8px;">已选择文件：</div>
-        <div style="color: #409eff; word-break: break-all;">{{ uploadForm.file.name }}</div>
-        <div style="color: #909399; font-size: 12px; margin-top: 4px;">
-          {{ (uploadForm.file.size / 1024 / 1024).toFixed(2) }} MB
-        </div>
-      </div>
-      <el-form label-position="top">
-        <el-form-item label="上传到手机的位置：">
-          <el-select v-model="uploadForm.remotePath" style="width: 100%;">
+      <el-table
+        :data="libFiles"
+        v-loading="libFilesLoading"
+        stripe
+        highlight-current-row
+        @current-change="onLibFileSelect"
+        style="margin-bottom: 16px;"
+      >
+        <el-table-column label="文件名" min-width="250">
+          <template #default="{ row }">
+            {{ row.file_name }}
+          </template>
+        </el-table-column>
+        <el-table-column label="大小" width="100">
+          <template #default="{ row }">
+            {{ formatLibSize(row.file_size) }}
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-form label-position="top" v-if="selectedLibFile">
+        <el-form-item label="推送到手机的位置：">
+          <el-select v-model="pushFromLibPath" style="width: 100%;">
             <el-option
-              v-for="opt in uploadPathOptions"
+              v-for="opt in pushFromLibPathOptions"
               :key="opt.value"
               :label="opt.label"
               :value="opt.value"
             />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="uploadForm.remotePath === 'custom'" label="自定义路径：">
-          <el-input v-model="uploadPathCustom" placeholder="/sdcard/Download/" />
+        <el-form-item v-if="pushFromLibPath === 'custom'" label="自定义路径：">
+          <el-input v-model="pushFromLibPathCustom" placeholder="/sdcard/Download/" />
         </el-form-item>
       </el-form>
-      <div style="color: #909399; font-size: 12px; margin-top: 8px;">
-        推送完成后，系统会自动通知 Android 刷新文件列表，文件会立即在手机文件管理器中可见。
-      </div>
       <template #footer>
-        <el-button @click="uploadDialogVisible = false" :disabled="uploadingFiles">取消</el-button>
-        <el-button type="primary" @click="confirmUpload" :loading="uploadingFiles">
-          {{ uploadingFiles ? '推送中...' : '确认推送' }}
+        <el-button @click="pushFromLibVisible = false" :disabled="pushFromLibLoading">取消</el-button>
+        <el-button type="primary" @click="confirmPushFromLib" :loading="pushFromLibLoading" :disabled="!selectedLibFile">
+          {{ pushFromLibLoading ? '推送中...' : '确认推送' }}
         </el-button>
       </template>
     </el-dialog>
@@ -246,6 +247,7 @@ import {
   Plus, Minus, Refresh, VideoCamera, ArrowDown, Monitor, Iphone
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device, type StreamSession } from '@/api/device'
+import { fileLibraryApi } from '@/api/fileLibrary'
 import DevicePreviewPlayer from './components/DevicePreviewPlayer.vue'
 
 defineOptions({ name: 'DeviceMultiView' })
@@ -607,8 +609,8 @@ async function handleBatchCommand(command: string){
       case 'installApp':
         ElMessage.info('请在弹出的对话框中选择应用文件')
         break
-      case 'uploadFile':
-        fileInputRef.value?.click()
+      case 'pushFromLib':
+        openPushFromLibDialog()
         return
       default:
         ElMessage.warning('未知命令')
@@ -625,14 +627,14 @@ async function handleBatchCommand(command: string){
   }
 }
 
-const fileInputRef = ref<HTMLInputElement>()
-const uploadingFiles = ref(false)
-const uploadDialogVisible = ref(false)
-const uploadForm = reactive({
-  file: null as File | null,
-  remotePath: '/sdcard/Download/',
-})
-const uploadPathOptions = [
+const pushFromLibVisible = ref(false)
+const pushFromLibLoading = ref(false)
+const libFiles = ref<any[]>([])
+const libFilesLoading = ref(false)
+const selectedLibFile = ref<any>(null)
+const pushFromLibPath = ref('/sdcard/Download/')
+const pushFromLibPathCustom = ref('')
+const pushFromLibPathOptions = [
   { label: 'Download（下载目录）', value: '/sdcard/Download/' },
   { label: 'Pictures（图片目录）', value: '/sdcard/Pictures/' },
   { label: 'Music（音乐目录）', value: '/sdcard/Music/' },
@@ -640,25 +642,41 @@ const uploadPathOptions = [
   { label: 'Documents（文档目录）', value: '/sdcard/Documents/' },
   { label: '自定义路径', value: 'custom' },
 ]
-const uploadPathCustom = ref('')
 
-async function handleFileSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  if (!input.files || input.files.length === 0) return
-
-  uploadForm.file = input.files[0]
-  uploadDialogVisible.value = true
-}
-
-function getUploadRemotePath(): string {
-  if (uploadForm.remotePath === 'custom') {
-    return uploadPathCustom.value || '/sdcard/Download/'
+async function openPushFromLibDialog() {
+  const selectedIds = Array.from(selectedDevices.value)
+  if (selectedIds.length === 0) {
+    ElMessage.warning('请先选择设备')
+    return
   }
-  return uploadForm.remotePath
+  pushFromLibVisible.value = true
+  selectedLibFile.value = null
+  pushFromLibPath.value = '/sdcard/Download/'
+  libFilesLoading.value = true
+  try {
+    const res = await fileLibraryApi.list({ page: 1, page_size: 100 })
+    libFiles.value = res.data?.items || res.data?.list || []
+  } catch {
+    libFiles.value = []
+  } finally {
+    libFilesLoading.value = false
+  }
 }
 
-async function confirmUpload() {
-  if (!uploadForm.file) return
+function onLibFileSelect(row: any) {
+  selectedLibFile.value = row
+}
+
+function formatLibSize(bytes: number): string {
+  if (!bytes) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
+}
+
+async function confirmPushFromLib() {
+  if (!selectedLibFile.value) return
 
   const selectedIds = Array.from(selectedDevices.value)
   if (selectedIds.length === 0) {
@@ -666,8 +684,11 @@ async function confirmUpload() {
     return
   }
 
-  const remotePath = getUploadRemotePath()
-  uploadingFiles.value = true
+  const remotePath = pushFromLibPath.value === 'custom'
+    ? (pushFromLibPathCustom.value || '/sdcard/Download/')
+    : pushFromLibPath.value
+
+  pushFromLibLoading.value = true
   let successCount = 0
   let failCount = 0
   let lastRemotePath = ''
@@ -675,24 +696,23 @@ async function confirmUpload() {
   try {
     for (const deviceId of selectedIds) {
       try {
-        const resp = await deviceApi.uploadFileToDevice(deviceId, uploadForm.file, remotePath)
+        const resp = await fileLibraryApi.pushToDevice(selectedLibFile.value.id, deviceId, remotePath)
         lastRemotePath = resp.data?.remote_path || remotePath
         successCount++
       } catch (e) {
         failCount++
-        console.error(`上传到设备 ${deviceId} 失败:`, e)
+        console.error(`推送到设备 ${deviceId} 失败:`, e)
       }
     }
 
     if (successCount > 0) {
-      ElMessage.success(`已推送 ${uploadForm.file.name} 到 ${successCount} 个设备的 ${lastRemotePath}${failCount > 0 ? `，${failCount} 个失败` : ''}`)
-      uploadDialogVisible.value = false
+      ElMessage.success(`已推送 ${selectedLibFile.value.file_name} 到 ${successCount} 个设备的 ${lastRemotePath}${failCount > 0 ? `，${failCount} 个失败` : ''}`)
+      pushFromLibVisible.value = false
     } else {
       ElMessage.error('文件推送失败')
     }
   } finally {
-    uploadingFiles.value = false
-    if (fileInputRef.value) fileInputRef.value.value = ''
+    pushFromLibLoading.value = false
   }
 }
 </script>

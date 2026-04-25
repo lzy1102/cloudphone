@@ -25,6 +25,7 @@ type Handlers struct {
 	Billing       *handler.BillingHandler
 	Recycle       *handler.RecycleHandler
 	Agent         *handler.AgentHandler
+	FileLibrary   *handler.FileLibraryHandler
 }
 
 // WebSocketHandler WebSocket 处理器接口
@@ -136,6 +137,15 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				devices.GET("/:id/files/download", handlers.Device.DownloadFile)
 				devices.GET("/:id/files", handlers.Device.ListFiles)
 				devices.DELETE("/:id/files", handlers.Device.DeleteFile)
+			}
+
+			// ==================== 文件库接口 ====================
+			fileLibrary := authGroup.Group("/files")
+			{
+				fileLibrary.POST("/upload", handlers.FileLibrary.Upload)
+				fileLibrary.GET("", handlers.FileLibrary.List)
+				fileLibrary.DELETE("/:id", handlers.FileLibrary.Delete)
+				fileLibrary.POST("/:id/push", handlers.FileLibrary.PushToDevice)
 			}
 
 			// ==================== 设备分组接口 ====================
