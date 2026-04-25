@@ -146,7 +146,6 @@ class iOSAgentNATSHandler:
         streams = {
             "AGENTS": ["agent.>", "agent.heartbeat"],  # Agent 注册、心跳
             "DEVICES": ["device.>"],  # 设备状态
-            "COMMANDS": ["command.>"],  # 命令
             "EVENTS": ["event.>"],  # 事件
         }
 
@@ -157,6 +156,13 @@ class iOSAgentNATSHandler:
             except Exception as e:
                 if "stream name already in use" not in str(e).lower():
                     logger.warning(f"Stream {stream_name}: {e}")
+
+        for obsolete in ["COMMANDS"]:
+            try:
+                await self._js.delete_stream(name=obsolete)
+                logger.info(f"Deleted obsolete stream: {obsolete}")
+            except Exception:
+                pass
 
     async def _heartbeat_loop(self) -> None:
         """心跳循环 - 定期发送心跳以保持 Agent 活跃状态"""

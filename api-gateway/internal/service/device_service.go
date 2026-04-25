@@ -546,6 +546,63 @@ func (s *DeviceService) GetScreenshot(ctx context.Context, id, userID primitive.
 	return resp.Data, nil
 }
 
+// PickColor 取色 - 获取屏幕指定位置的像素颜色
+func (s *DeviceService) PickColor(ctx context.Context, id, userID primitive.ObjectID, x, y int) (*agent.PickColorResponse, error) {
+	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
+	if err != nil {
+		return nil, apperrors.ErrDeviceNotFound
+	}
+
+	if device.Status != model.DeviceStatusRunning {
+		return nil, apperrors.ErrDeviceNotRunning
+	}
+
+	resp, err := s.agentMgr.Client().PickColor(ctx, device.AgentID, device.DeviceID, x, y)
+	if err != nil {
+		return nil, apperrors.ErrAgentUnavailable
+	}
+
+	return resp, nil
+}
+
+// PickColors 多点取色 - 获取屏幕多个位置的像素颜色
+func (s *DeviceService) PickColors(ctx context.Context, id, userID primitive.ObjectID, points []map[string]int) (*agent.PickColorsResponse, error) {
+	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
+	if err != nil {
+		return nil, apperrors.ErrDeviceNotFound
+	}
+
+	if device.Status != model.DeviceStatusRunning {
+		return nil, apperrors.ErrDeviceNotRunning
+	}
+
+	resp, err := s.agentMgr.Client().PickColors(ctx, device.AgentID, device.DeviceID, points)
+	if err != nil {
+		return nil, apperrors.ErrAgentUnavailable
+	}
+
+	return resp, nil
+}
+
+// FindMultiColor 多点找色 - 在屏幕中查找颜色组合
+func (s *DeviceService) FindMultiColor(ctx context.Context, id, userID primitive.ObjectID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*agent.FindMultiColorResponse, error) {
+	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
+	if err != nil {
+		return nil, apperrors.ErrDeviceNotFound
+	}
+
+	if device.Status != model.DeviceStatusRunning {
+		return nil, apperrors.ErrDeviceNotRunning
+	}
+
+	resp, err := s.agentMgr.Client().FindMultiColor(ctx, device.AgentID, device.DeviceID, firstColor, offsetColors, region, threshold, colorTolerance)
+	if err != nil {
+		return nil, apperrors.ErrAgentUnavailable
+	}
+
+	return resp, nil
+}
+
 // BatchStart 批量启动设备
 func (s *DeviceService) BatchStart(ctx context.Context, userID primitive.ObjectID, ids []primitive.ObjectID) error {
 	// 检查用户余额和配额

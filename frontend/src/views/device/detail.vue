@@ -61,6 +61,10 @@
             <div class="card-header">
               <span>实时画面</span>
               <div class="stream-actions">
+                <el-button size="small" :type="colorPickerActive ? 'warning' : ''" @click="toggleColorPicker" :disabled="!connected">
+                  <el-icon><MagicStick /></el-icon>
+                  {{ colorPickerActive ? '退出取色' : '取色' }}
+                </el-button>
                 <el-button size="small" @click="takeScreenshot" :disabled="!connected">
                   <el-icon><Camera /></el-icon>
                   截图
@@ -72,20 +76,27 @@
               </div>
             </div>
           </template>
-          <DeviceStreamPlayer
-            v-if="device && device.status === 'running'"
-            ref="streamPlayerRef"
-            :device-id="deviceId"
-            :width="360"
-            :height="640"
-            :device-width="device?.config?.width || 720"
-            :device-height="device?.config?.height || 1280"
-            :show-stats="true"
-            @connect="handleStreamConnect"
-            @disconnect="handleStreamDisconnect"
-            @error="handleStreamError"
-            @screenshot="handleScreenshot"
-          />
+          <div v-if="device && device.status === 'running'" class="stream-container" style="position: relative;">
+            <DeviceStreamPlayer
+              ref="streamPlayerRef"
+              :device-id="deviceId"
+              :width="360"
+              :height="640"
+              :device-width="device?.config?.width || 720"
+              :device-height="device?.config?.height || 1280"
+              :show-stats="true"
+              @connect="handleStreamConnect"
+              @disconnect="handleStreamDisconnect"
+              @error="handleStreamError"
+              @screenshot="handleScreenshot"
+            />
+            <ColorPickerOverlay
+              :active="colorPickerActive"
+              :device-id="deviceId"
+              :device-width="device?.config?.width || 720"
+              :device-height="device?.config?.height || 1280"
+            />
+          </div>
           <div v-else class="stream-placeholder">
             <el-icon :size="64" color="#909399"><VideoCamera /></el-icon>
             <p>设备未运行</p>
@@ -188,11 +199,12 @@ import { ElMessage, ElInput } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
   VideoPlay, VideoPause, RefreshRight, Folder, Camera, FullScreen,
-  VideoCamera, Edit
+  VideoCamera, Edit, MagicStick
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device } from '@/api/device'
 import { backupApi, type Backup } from '@/api/backup'
 import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
+import ColorPickerOverlay from '@/components/ColorPickerOverlay.vue'
 import { useOperationFeedback } from '@/composables/useOperationFeedback'
 
 defineOptions({ name: 'DeviceDetail' })
@@ -209,6 +221,11 @@ const isAdmin = computed(() => userStore.isAdmin)
 const device = ref<Device | null>(null)
 const loading = ref(true)
 const connected = ref(false)
+const colorPickerActive = ref(false)
+
+function toggleColorPicker() {
+  colorPickerActive.value = !colorPickerActive.value
+}
 
 // 备份
 const backups = ref<Backup[]>([])

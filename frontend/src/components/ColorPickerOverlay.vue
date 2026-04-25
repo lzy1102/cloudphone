@@ -1,0 +1,329 @@
+<template>
+  <div class="color-picker-overlay" :class="{ active: active }" @click="handleClick" @mousemove="handleMouseMove">
+    <div v-if="active" class="picker-cursor" :style="cursorStyle">
+      <div class="cursor-ring"></div>
+      <div class="cursor-color" :style="{ backgroundColor: cursorColor }"></div>
+    </div>
+
+    <div v-if="pickedPoints.length > 0" class="picked-points-panel">
+      <div class="panel-header">
+        <span>取色结果</span>
+        <el-button size="small" text type="danger" @click.stop="clearPoints">
+          <el-icon><Delete /></el-icon>
+        </el-button>
+      </div>
+      <div class="points-list">
+        <div v-for="(pt, idx) in pickedPoints" :key="idx" class="point-item">
+          <div class="point-color" :style="{ backgroundColor: pt.hexColor }"></div>
+          <div class="point-info">
+            <span class="point-hex">{{ pt.hexColor }}</span>
+            <span class="point-pos">({{ pt.deviceX }}, {{ pt.deviceY }})</span>
+            <span v-if="idx > 0" class="point-offset">dx={{ pt.dx }}, dy={{ pt.dy }}</span>
+          </div>
+          <el-button size="small" text type="danger" @click.stop="removePoint(idx)">
+            <el-icon><Close /></el-icon>
+          </el-button>
+        </div>
+      </div>
+      <div v-if="pickedPoints.length >= 2" class="offset-result">
+        <div class="result-label">first_color:</div>
+        <el-input size="small" :model-value="firstColor" readonly>
+          <template #append>
+            <el-button @click.stop="copyText(firstColor)">复制</el-button>
+          </template>
+        </el-input>
+        <div class="result-label">offset_colors:</div>
+        <el-input size="small" :model-value="offsetColors" readonly>
+          <template #append>
+            <el-button @click.stop="copyText(offsetColors)">复制</el-button>
+          </template>
+        </el-input>
+      </div>
+      <div v-if="pickedPoints.length >= 2" class="test-section">
+        <el-button size="small" type="primary" @click.stop="testFindColor" :loading="testing">
+          测试找色
+        </el-button>
+        <el-tag v-if="testResult !== null" :type="testResult ? 'success' : 'danger'" size="small">
+          {{ testResult ? '找到' : '未找到' }}
+        </el-tag>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed } from 'vue'
+import { Delete, Close } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { deviceApi } from '@/api/device'
+
+interface PickedPoint {
+  deviceX: number
+  deviceY: number
+  hexColor: string
+  dx: number
+  dy: number
+}
+
+const props = defineProps<{
+  active: boolean
+  deviceId: string
+  deviceWidth: number
+  deviceHeight: number
+}>()
+
+const emit = defineEmits<{
+  (e: 'pick', point: { x: number; y: number; hex: string }): void
+}>()
+
+const pickedPoints = ref<PickedPoint[]>([])
+const cursorX = ref(0)
+const cursorY = ref(0)
+const cursorColor = ref('#000000')
+const testing = ref(false)
+const testResult = ref<boolean | null>(null)
+
+const cursorStyle = computed(() => ({
+  left: `${cursorX.value}px`,
+  top: `${cursorY.value}px`,
+}))
+
+const firstColor = computed(() => {
+  if (pickedPoints.value.length === 0) return ''
+  return pickedPoints.value[0].hexColor
+})
+
+const offsetColors = computed(() => {
+  if (pickedPoints.value.length < 2) return ''
+  return pickedPoints.value
+    .slice(1)
+    .map((pt) => `${pt.dx}|${pt.dy}|${pt.hexColor}`)
+    .join('|')
+})
+
+function getDeviceCoords(e: MouseEvent) {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  const relX = e.clientX - rect.left
+  const relY = e.clientY - rect.top
+  const scaleX = props.deviceWidth / rect.width
+  const scaleY = props.deviceHeight / rect.height
+  return {
+    deviceX: Math.round(relX * scaleX),
+    deviceY: Math.round(relY * scaleY),
+    relX,
+    relY,
+  }
+}
+
+function handleMouseMove(e: MouseEvent) {
+  if (!props.active) return
+  const { relX, relY } = getDeviceCoords(e)
+  cursorX.value = relX
+  cursorY.value = relY
+}
+
+async function handleClick(e: MouseEvent) {
+  if (!props.active) return
+  e.preventDefault()
+  e.stopPropagation()
+
+  const { deviceX, deviceY } = getDeviceCoords(e)
+
+  try {
+    const resp = await deviceApi.pickColor(props.deviceId, deviceX, deviceY)
+    const colorData = resp.data?.color
+    if (colorData?.hex) {
+      const baseX = pickedPoints.value.length > 0 ? pickedPoints.value[0].deviceX : deviceX
+      const baseY = pickedPoints.value.length > 0 ? pickedPoints.value[0].deviceY : deviceY
+
+      pickedPoints.value.push({
+        deviceX,
+        deviceY,
+        hexColor: `#${colorData.hex}`,
+        dx: deviceX - baseX,
+        dy: deviceY - baseY,
+      })
+
+      testResult.value = null
+      emit('pick', { x: deviceX, y: deviceY, hex: colorData.hex })
+    }
+  } catch {
+    ElMessage.error('取色失败')
+  }
+}
+
+function removePoint(idx: number) {
+  pickedPoints.value.splice(idx, 1)
+  if (idx === 0 && pickedPoints.value.length > 0) {
+    const newBase = pickedPoints.value[0]
+    pickedPoints.value.forEach((pt) => {
+      pt.dx = pt.deviceX - newBase.deviceX
+      pt.dy = pt.deviceY - newBase.deviceY
+    })
+  }
+  testResult.value = null
+}
+
+function clearPoints() {
+  pickedPoints.value = []
+  testResult.value = null
+}
+
+async function testFindColor() {
+  if (!firstColor.value || !offsetColors.value) return
+  testing.value = true
+  testResult.value = null
+  try {
+    const resp = await deviceApi.findMultiColor(props.deviceId, {
+      first_color: firstColor.value.replace('#', ''),
+      offset_colors: offsetColors.value.replace(/#/g, ''),
+      threshold: 0.9,
+      color_tolerance: 10,
+    })
+    const findData = resp.data
+    testResult.value = findData?.found ?? false
+  } catch {
+    testResult.value = false
+    ElMessage.error('找色测试失败')
+  } finally {
+    testing.value = false
+  }
+}
+
+function copyText(text: string) {
+  navigator.clipboard.writeText(text).then(() => {
+    ElMessage.success('已复制')
+  }).catch(() => {
+    ElMessage.error('复制失败')
+  })
+}
+</script>
+
+<style scoped>
+.color-picker-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.color-picker-overlay.active {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+.picker-cursor {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 11;
+}
+
+.cursor-ring {
+  width: 24px;
+  height: 24px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.5), 0 0 4px rgba(0,0,0,0.3);
+}
+
+.cursor-color {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  margin: 2px auto;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.2);
+}
+
+.picked-points-panel {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 260px;
+  max-height: 80%;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 8px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.15);
+  overflow-y: auto;
+  z-index: 12;
+  pointer-events: auto;
+}
+
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid #eee;
+  font-weight: bold;
+  font-size: 13px;
+}
+
+.points-list {
+  padding: 4px 0;
+}
+
+.point-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #f5f5f5;
+}
+
+.point-item:last-child {
+  border-bottom: none;
+}
+
+.point-color {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid rgba(0,0,0,0.15);
+  flex-shrink: 0;
+}
+
+.point-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.point-hex {
+  font-family: monospace;
+  color: #303133;
+}
+
+.point-pos {
+  color: #909399;
+}
+
+.point-offset {
+  color: #409eff;
+  font-family: monospace;
+}
+
+.offset-result {
+  padding: 8px 12px;
+  border-top: 1px solid #eee;
+}
+
+.result-label {
+  font-size: 12px;
+  color: #606266;
+  margin: 4px 0 2px;
+}
+
+.test-section {
+  padding: 8px 12px;
+  border-top: 1px solid #eee;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+</style>

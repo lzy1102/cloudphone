@@ -242,6 +242,10 @@ class CommandHandler:
 
     # ==================== 截图命令 ====================
 
+    async def _handle_device_screenshot(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """设备截图（兼容 device.screenshot 命令）"""
+        return await self._handle_screenshot_capture(data)
+
     async def _handle_screenshot_capture(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """
         截图
@@ -712,4 +716,80 @@ class CommandHandler:
                 return {"success": False, "error": "Task not found or already completed"}
         except Exception as e:
             logger.error(f"Automation cancel failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    # ==================== 取色命令 ====================
+
+    async def _handle_device_pick_color(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """取色 - 获取屏幕指定位置的像素颜色"""
+        device_id = data.get("device_id")
+        x = data.get("x")
+        y = data.get("y")
+
+        if device_id is None or x is None or y is None:
+            return {"success": False, "error": "device_id, x, y are required"}
+
+        try:
+            from automation.image_matcher import ImageMatcher
+            matcher = ImageMatcher(self.device_manager)
+            result = await matcher.pick_color(device_id, int(x), int(y))
+            if result is None:
+                logger.warning(f"pick_color returned None for device={device_id} x={x} y={y}")
+                return {"success": False, "error": "Failed to pick color"}
+            logger.info(f"pick_color result: {result}")
+            return {"success": True, "color": result}
+        except Exception as e:
+            logger.error(f"pick_color failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def _handle_device_pick_colors(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """多点取色 - 获取屏幕多个位置的像素颜色，生成 offset_colors"""
+        device_id = data.get("device_id")
+        points = data.get("points")
+
+        if device_id is None or not points:
+            return {"success": False, "error": "device_id and points are required"}
+
+        try:
+            from automation.image_matcher import ImageMatcher
+            matcher = ImageMatcher(self.device_manager)
+            coord_list = [(int(p.get("x", 0)), int(p.get("y", 0))) for p in points]
+            result = await matcher.pick_colors(device_id, coord_list)
+            if not result:
+                return {"success": False, "error": "Failed to pick colors"}
+            return {"success": True, "data": result}
+        except Exception as e:
+            logger.error(f"pick_colors failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def _handle_device_find_multi_color(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """多点找色 - 在屏幕中查找颜色组合"""
+        device_id = data.get("device_id")
+        first_color = data.get("first_color", "")
+        offset_colors = data.get("offset_colors", "")
+        region = data.get("region")
+        threshold = data.get("threshold", 0.9)
+        color_tolerance = data.get("color_tolerance", 10)
+        similarity = data.get("similarity", 1)
+        find_all = data.get("find_all", False)
+
+        if not device_id or not first_color or not offset_colors:
+            return {"success": False, "error": "device_id, first_color, offset_colors are required"}
+
+        try:
+            from automation.image_matcher import ImageMatcher
+            matcher = ImageMatcher(self.device_manager)
+            result = await matcher.find_multi_color(
+                device_id, first_color, offset_colors,
+                region=region, threshold=threshold,
+                color_tolerance=color_tolerance, similarity=similarity,
+                find_all=find_all,
+            )
+            if result is None or (isinstance(result, list) and not result):
+                return {"success": True, "found": False}
+            if find_all:
+                return {"success": True, "found": True, "positions": result}
+            return {"success": True, "found": True, "x": result[0], "y": result[1]}
+        except Exception as e:
+            logger.error(f"find_multi_color failed: {e}")
             return {"success": False, "error": str(e)}

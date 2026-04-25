@@ -26,6 +26,12 @@
         <el-button size="small" @click="addBlock('tap_image')">
           <el-icon><Aim /></el-icon> 图点
         </el-button>
+        <el-button size="small" @click="addBlock('find_multi_color')">
+          <el-icon><MagicStick /></el-icon> 找色
+        </el-button>
+        <el-button size="small" @click="addBlock('tap_multi_color')">
+          <el-icon><Aim /></el-icon> 色点
+        </el-button>
       </el-button-group>
     </div>
 
@@ -122,6 +128,34 @@
               <el-input-number v-model="block.params.timeout" :min="1" :max="60" />
             </el-form-item>
           </template>
+
+          <!-- find_multi_color / tap_multi_color -->
+          <template v-if="block.type === 'find_multi_color' || block.type === 'tap_multi_color'">
+            <el-form-item label="首色" class="full-width">
+              <el-input v-model="block.params.first_color" placeholder="如 ffffff (不含#)">
+                <template #prefix>
+                  <div class="color-preview" :style="{ backgroundColor: '#' + block.params.first_color }"></div>
+                </template>
+              </el-input>
+            </el-form-item>
+            <el-form-item label="偏移颜色" class="full-width">
+              <el-input
+                v-model="block.params.offset_colors"
+                type="textarea"
+                :rows="2"
+                placeholder="dx1|dy1|color1|dx2|dy2|color2 如 -7|-15|a7a8a8"
+              />
+            </el-form-item>
+            <el-form-item label="匹配阈值">
+              <el-slider v-model="block.params.threshold" :min="0.5" :max="1" :step="0.05" />
+            </el-form-item>
+            <el-form-item label="颜色容差">
+              <el-input-number v-model="block.params.color_tolerance" :min="0" :max="50" />
+            </el-form-item>
+            <el-form-item v-if="block.type === 'tap_multi_color'" label="超时(s)">
+              <el-input-number v-model="block.params.timeout" :min="1" :max="60" />
+            </el-form-item>
+          </template>
         </div>
       </div>
 
@@ -134,7 +168,7 @@
 import { ref, watch } from 'vue'
 import {
   Pointer, Rank, Timer, Edit, Key, CircleCheck,
-  Picture, Aim, ArrowUp, ArrowDown, Delete
+  Picture, Aim, ArrowUp, ArrowDown, Delete, MagicStick
 } from '@element-plus/icons-vue'
 
 interface Block {
@@ -152,7 +186,6 @@ const emit = defineEmits<{
 
 const blocks = ref<Block[]>([])
 
-// 初始化
 watch(() => props.modelValue, (val) => {
   try {
     const parsed = JSON.parse(val || '[]')
@@ -164,7 +197,6 @@ watch(() => props.modelValue, (val) => {
   }
 }, { immediate: true })
 
-// 同步到父组件
 watch(blocks, (val) => {
   emit('update:modelValue', JSON.stringify(val, null, 2))
 }, { deep: true })
@@ -179,6 +211,8 @@ function addBlock(type: string) {
     long_press: { x: 500, y: 500, duration: 500 },
     find_image: { template: '', threshold: 0.8 },
     tap_image: { template: '', threshold: 0.8, timeout: 10 },
+    find_multi_color: { first_color: '', offset_colors: '', threshold: 0.9, color_tolerance: 10 },
+    tap_multi_color: { first_color: '', offset_colors: '', threshold: 0.9, color_tolerance: 10, timeout: 10 },
   }
   blocks.value.push({
     type,
@@ -216,6 +250,8 @@ function getBlockLabel(type: string): string {
     long_press: '长按',
     find_image: '查找图片',
     tap_image: '点击图片',
+    find_multi_color: '多点找色',
+    tap_multi_color: '找色点击',
   }
   return labels[type] || type
 }
@@ -258,6 +294,8 @@ function getBlockLabel(type: string): string {
 .block-long_press { border-left-color: #8e44ad; }
 .block-find_image { border-left-color: #16a085; }
 .block-tap_image { border-left-color: #d35400; }
+.block-find_multi_color { border-left-color: #e91e63; }
+.block-tap_multi_color { border-left-color: #ff5722; }
 
 .block-header {
   display: flex;
@@ -284,5 +322,16 @@ function getBlockLabel(type: string): string {
 .block-params :deep(.el-form-item__label) {
   font-size: 12px;
   padding-right: 8px;
+}
+
+.block-params :deep(.full-width) {
+  grid-column: 1 / -1;
+}
+
+.color-preview {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1px solid rgba(0,0,0,0.15);
 }
 </style>

@@ -325,7 +325,11 @@ class ADBClient:
     async def screencap(self, device_serial: str) -> Optional[bytes]:
         """截取屏幕"""
         try:
-            # 使用 exec-out 获取二进制数据
+            if ":" in device_serial:
+                parts = device_serial.rsplit(":", 1)
+                if len(parts) == 2:
+                    await self.connect(parts[0], int(parts[1]))
+
             cmd = [self.adb_path, "-s", device_serial, "exec-out", "screencap", "-p"]
 
             process = await asyncio.create_subprocess_exec(

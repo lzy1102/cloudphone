@@ -465,6 +465,100 @@ func (h *DeviceHandler) GetScreenshot(c *gin.Context) {
 	})
 }
 
+// PickColor 取色 - 获取屏幕指定位置的像素颜色
+func (h *DeviceHandler) PickColor(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	var req struct {
+		X int `json:"x" binding:"required"`
+		Y int `json:"y" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	result, err := h.deviceService.PickColor(c.Request.Context(), id, userID, req.X, req.Y)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, result)
+}
+
+// PickColors 多点取色 - 获取屏幕多个位置的像素颜色
+func (h *DeviceHandler) PickColors(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	var req struct {
+		Points []map[string]int `json:"points" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	result, err := h.deviceService.PickColors(c.Request.Context(), id, userID, req.Points)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, result)
+}
+
+// FindMultiColor 多点找色 - 在屏幕中查找颜色组合
+func (h *DeviceHandler) FindMultiColor(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	var req struct {
+		FirstColor     string  `json:"first_color" binding:"required"`
+		OffsetColors   string  `json:"offset_colors" binding:"required"`
+		Region         []int   `json:"region"`
+		Threshold      float64 `json:"threshold"`
+		ColorTolerance int     `json:"color_tolerance"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	if req.Threshold == 0 {
+		req.Threshold = 0.9
+	}
+	if req.ColorTolerance == 0 {
+		req.ColorTolerance = 10
+	}
+
+	result, err := h.deviceService.FindMultiColor(
+		c.Request.Context(), id, userID,
+		req.FirstColor, req.OffsetColors, req.Region,
+		req.Threshold, req.ColorTolerance,
+	)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, result)
+}
+
 // GetStreamSession 获取流会话 token
 // 用户请求连接设备时，API Gateway 生成 JWT session token
 func (h *DeviceHandler) GetStreamSession(c *gin.Context) {
