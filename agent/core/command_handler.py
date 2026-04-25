@@ -306,6 +306,26 @@ class CommandHandler:
                 except Exception:
                     pass
 
+    async def _handle_file_list(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        device_id = data.get("device_id")
+        remote_path = data.get("path", "/sdcard/")
+        if not device_id:
+            return {"success": False, "error": "No device_id provided"}
+        logger.info(f"[FILE_LIST] Listing {remote_path} on device {device_id}")
+        result = await self.device_manager.list_files(device_id, remote_path)
+        return result
+
+    async def _handle_file_delete(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        device_id = data.get("device_id")
+        file_path = data.get("path", "")
+        if not device_id:
+            return {"success": False, "error": "No device_id provided"}
+        if not file_path:
+            return {"success": False, "error": "No path provided"}
+        logger.info(f"[FILE_DELETE] Deleting {file_path} on device {device_id}")
+        result = await self.device_manager.delete_file(device_id, file_path)
+        return result
+
     # ==================== 截图命令 ====================
 
     async def _handle_device_screenshot(self, data: Dict[str, Any]) -> Dict[str, Any]:

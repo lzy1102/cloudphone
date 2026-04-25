@@ -885,13 +885,96 @@ func (s *DeviceService) DownloadFile(ctx context.Context, deviceID, userID primi
 
 // ListFiles 列出文件
 func (s *DeviceService) ListFiles(ctx context.Context, deviceID, userID primitive.ObjectID, dir string) ([]*model.FileInfo, error) {
-	// TODO: Implement file list
-	return nil, nil
+	device, err := s.deviceRepo.FindByID(ctx, deviceID)
+	if err != nil {
+		return nil, apperrors.ErrDeviceNotFound
+	}
+	if device.Status != "running" {
+		return nil, apperrors.ErrDeviceNotRunning
+	}
+	agentID := device.AgentID
+	if agentID == "" {
+		return nil, fmt.Errorf("device has no agent assigned")
+	}
+	agentClient := s.agentMgr.Client()
+	if agentClient == nil {
+		return nil, fmt.Errorf("agent client not available")
+	}
+	if dir == "" {
+		dir = "/sdcard/"
+	}
+	result, err := agentClient.ListFiles(ctx, agentID, &agent.FileListRequest{
+		DeviceID:   device.DeviceID,
+		RemotePath: dir,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list files: %w", err)
+	}
+	if success, ok := result["success"].(bool); !ok || !success {
+		errMsg := "unknown error"
+		if e, ok := result["error"].(string); ok {
+			errMsg = e
+		}
+		return nil, fmt.Errorf("failed to list files: %s", errMsg)
+	}
+	var files []*model.FileInfo
+	if rawFiles, ok := result["files"].([]interface{}); ok {
+		for _, raw := range rawFiles {
+			if fMap, ok := raw.(map[string]interface{}); ok {
+				fi := &model.FileInfo{}
+				if v, ok := fMap["name"].(string); ok {
+					fi.Name = v
+				}
+				if v, ok := fMap["path"].(string); ok {
+					fi.Path = v
+				}
+				if v, ok := fMap["is_dir"].(bool); ok {
+					fi.IsDir = v
+				}
+				if v, ok := fMap["size"].(float64); ok {
+					fi.Size = int64(v)
+				}
+				if v, ok := fMap["mod_time"].(string); ok {
+					fi.ModTime = v
+				}
+				files = append(files, fi)
+			}
+		}
+	}
+	return files, nil
 }
 
 // DeleteFile 删除文件
 func (s *DeviceService) DeleteFile(ctx context.Context, deviceID, userID primitive.ObjectID, filePath string) error {
-	// TODO: Implement file delete
+	device, err := s.deviceRepo.FindByID(ctx, deviceID)
+	if err != nil {
+		return apperrors.ErrDeviceNotFound
+	}
+	if device.Status != "running" {
+		return apperrors.ErrDeviceNotRunning
+	}
+	agentID := device.AgentID
+	if agentID == "" {
+		return fmt.Errorf("device has no agent assigned")
+	}
+	agentClient := s.agentMgr.Client()
+	if agentClient == nil {
+		return fmt.Errorf("agent client not available")
+	}
+	result, err := agentClient.DeleteFile(ctx, agentID, &agent.FileDeleteRequest{
+		DeviceID: device.DeviceID,
+		Path:     filePath,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to delete file: %w", err)
+	}
+	if success, ok := result["success"].(bool); !ok || !success {
+		errMsg := "unknown error"
+		if e, ok := result["error"].(string); ok {
+			errMsg = e
+		}
+		return fmt.Errorf("failed to delete file: %s", errMsg)
+	}
 	return nil
 }
 

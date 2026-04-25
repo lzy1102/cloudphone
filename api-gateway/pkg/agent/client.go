@@ -488,6 +488,34 @@ func (c *Client) PushFile(ctx context.Context, agentID string, req *FilePushRequ
 	return resp, nil
 }
 
+type FileListRequest struct {
+	DeviceID   string `json:"device_id"`
+	RemotePath string `json:"path"`
+}
+
+func (c *Client) ListFiles(ctx context.Context, agentID string, req *FileListRequest) (map[string]interface{}, error) {
+	var resp map[string]interface{}
+	err := c.SendCommand(ctx, agentID, "file.list", req, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+type FileDeleteRequest struct {
+	DeviceID string `json:"device_id"`
+	Path     string `json:"path"`
+}
+
+func (c *Client) DeleteFile(ctx context.Context, agentID string, req *FileDeleteRequest) (map[string]interface{}, error) {
+	var resp map[string]interface{}
+	err := c.SendCommand(ctx, agentID, "file.delete", req, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
 // Manager Agent 管理器
 type Manager struct {
 	client *Client

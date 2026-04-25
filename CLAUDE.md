@@ -421,6 +421,8 @@ command.{agent_id}.input.tap/swipe/key/text
 command.{agent_id}.stream.start/stop/config
 command.{agent_id}.backup.create/restore
 command.{agent_id}.file.push
+command.{agent_id}.file.list
+command.{agent_id}.file.delete
 device.{device_id}.status/metrics/screenshot
 event.device.* / event.agent.* / event.stream.* / event.billing.*
 
@@ -760,6 +762,40 @@ if (config.data instanceof FormData) {
 
 1. **FormData Content-Type 覆盖** — axios 默认 `application/json` 覆盖了 FormData 的 `multipart/form-data; boundary=...`，导致 Go `FormFile()` 无法解析。修复：请求拦截器中检测 FormData 并删除 Content-Type
 2. **nginx 上传大小限制** — `client_max_body_size 100M` 改为 `0`（不限制）
+
+## 文件管理（列表+删除）功能 (2026-04-25)
+
+### 功能概述
+
+文件管理页面从模拟数据改为真实的设备文件浏览器，支持浏览 Android 设备目录、删除文件。
+
+### 数据流
+
+```
+Browser → API Gateway → NATS file.list/file.delete → Agent → ADB (ls -la / rm -rf) → Android
+```
+
+### 关键实现
+
+**1. Agent** — `command_handler.py` + `device_manager.py`
+
+- `_handle_file_list`: 通过 ADB `ls -la` 列出目录内容，解析返回文件名、大小、权限、是否目录
+- `_handle_file_delete`: 通过 ADB `rm -rf` 删除文件或目录
+
+**2. API Gateway** — `device_service.go` + `agent/client.go`
+
+- `ListFiles()`: NATS 发送 `file.list` 命令，解析 Agent 返回的文件列表转为 `model.FileInfo`
+- `DeleteFile()`: NATS 发送 `file.delete` 命令
+
+**3. 前端** — `files/index.vue`
+
+- 选择运行中的设备 → 浏览目录（面包屑导航 + 双击进入文件夹）
+- 删除文件后自动刷新列表
+- 上传文件到当前目录
+
+### 原问题
+
+文件管理页面使用模拟数据，删除只是从本地数组移除，刷新后模拟数据重新生成导致文件"又有了"。后端 `ListFiles`/`DeleteFile` Service 层全是 TODO 空实现。
 
 ## 多设备同步控制修复 (2026-04-25)
 

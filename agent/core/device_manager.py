@@ -834,6 +834,103 @@ class DeviceManager:
             logger.warning(f"scan_media error (non-fatal): {e}")
             return False
 
+    async def list_files(self, device_id: str, remote_path: str) -> Dict[str, Any]:
+        from container.adb_client import get_adb_client
+        adb_client = get_adb_client()
+
+        device = self.devices.get(device_id)
+        if not device:
+            return {"success": False, "error": f"Device {device_id} not found"}
+
+        host = "host.docker.internal"
+        port = device.get("adb_port", 5555)
+        serial = f"{host}:{port}"
+
+        try:
+            connected = await adb_client.connect(serial)
+            if not connected:
+                serial = f"localhost:{port}"
+                connected = await adb_client.connect(serial)
+                if not connected:
+                    return {"success": False, "error": f"Cannot connect to ADB for device {device_id}"}
+
+            if not remote_path.endswith("/"):
+                remote_path += "/"
+
+            exit_code, output = await adb_client.shell(
+                serial,
+                f"ls -la {remote_path}",
+                timeout=30,
+            )
+            if exit_code != 0:
+                return {"success": False, "error": f"ls failed: {output}"}
+
+            files = []
+            for line in output.strip().split("\n"):
+                line = line.strip()
+                if not line or line.startswith("total"):
+                    continue
+                parts = line.split(None, 7)
+                if len(parts) < 7:
+                    continue
+                perms = parts[0]
+                is_dir = perms.startswith("d")
+                name = parts[6] if len(parts) == 7 else " ".join(parts[6:])
+                if name in (".", ".."):
+                    continue
+                try:
+                    size = int(parts[4])
+                except ValueError:
+                    size = 0
+                file_path = remote_path + name
+                files.append({
+                    "name": name,
+                    "path": file_path,
+                    "is_dir": is_dir,
+                    "size": size,
+                    "permissions": perms,
+                    "mod_time": f"{parts[5]} {parts[5 + 0] if len(parts) > 6 else ''}",
+                })
+
+            return {"success": True, "files": files, "path": remote_path}
+        except Exception as e:
+            logger.error(f"list_files error: {e}", exc_info=True)
+            return {"success": False, "error": str(e)}
+
+    async def delete_file(self, device_id: str, file_path: str) -> Dict[str, Any]:
+        from container.adb_client import get_adb_client
+        adb_client = get_adb_client()
+
+        device = self.devices.get(device_id)
+        if not device:
+            return {"success": False, "error": f"Device {device_id} not found"}
+
+        host = "host.docker.internal"
+        port = device.get("adb_port", 5555)
+        serial = f"{host}:{port}"
+
+        try:
+            connected = await adb_client.connect(serial)
+            if not connected:
+                serial = f"localhost:{port}"
+                connected = await adb_client.connect(serial)
+                if not connected:
+                    return {"success": False, "error": f"Cannot connect to ADB for device {device_id}"}
+
+            exit_code, output = await adb_client.shell(
+                serial,
+                f"rm -rf '{file_path}'",
+                timeout=30,
+            )
+            if exit_code != 0:
+                return {"success": False, "error": f"rm failed: {output}"}
+
+            logger.info(f"Deleted {file_path} on device {device_id}")
+            return {"success": True, "path": file_path}
+        except Exception as e:
+            logger.error(f"delete_file error: {e}", exc_info=True)
+            return {"success": False, "error": str(e)}
+
     # ========== 备份恢复 ==========
 
     async def create_backup(
