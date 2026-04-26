@@ -559,6 +559,84 @@ command.{ios_agent_id}.device.screenshot
 
 ## 架构改进记录
 
+### 设备暂停/启动状态同步修复 (2026-04-26)
+
+#### 问题
+用户点击暂停按钮后再点击启动，设备一直停留在暂停状态。根因是数据库状态与Docker容器状态不同步：`stop_device()` 执行后容器实际未停，数据库却标记为 stopped；`start_device()` 尝试启动已在运行的容器导致失败。
+
+#### 修复
+
+**1. start_device() 容器状态检查** — `agent/container/android_manager.py`
+
+```python
+# 启动前先检查容器是否已在运行
+container_info = await self.runtime.get_container_info(device.container_id)
+is_running = container_info is not None and container_info.status == ContainerStatus.RUNNING
+if is_running:
+    logger.info(f"Container already running, skipping start")
+else:
+    await self.runtime.start_container(device.container_id)
+```
+
+**2. stop_device() 容器状态检查** — `agent/container/android_manager.py`
+
+```python
+# 停止前先检查容器是否已停止
+container_info = await self.runtime.get_container_info(device.container_id)
+is_running = container_info is not None and container_info.status == ContainerStatus.RUNNING
+if is_running:
+    await self.runtime.stop_container(device.container_id, timeout)
+else:
+    logger.info(f"Container already stopped, skipping")
+```
+
+**3. 移除 config.device_profile 错误引用** — `start_device()` 中引用了不存在的 `config.device_profile`，已移除。
+
+### 可视化脚本编辑器增强 (2026-04-26)
+
+#### 改进
+
+**1. 控制流积木** — `frontend/src/views/script/components/VisualScriptEditor.vue`
+- 新增 `if_image`（找图判断）、`if_color`（找色判断）条件积木
+- 新增 `loop`（循环：次数/找图退出/找色退出）积木
+- 新增 `loop_wait`（等待图片/颜色出现）积木
+- 支持容器块嵌套子步骤（children 数组）
+- 支持拖拽排序（HTML5 drag API）
+- 支持复制积木
+
+**2. 导出 Python** — VisualScriptEditor
+- `blockToPython()` 函数将 JSON 积木块转换为等效 Python `async def main()`
+- 导出弹窗支持预览、复制、一键创建为 Python 脚本
+
+**3. Agent 脚本引擎控制流** — `agent/automation/script.py`
+- `_execute_blocks()` 递归执行，支持 if/loop 嵌套
+- `_execute_if_image()` / `_execute_if_color()` 条件判断
+- `_execute_loop()` 三种循环模式（count/until_image/until_color）
+- `_execute_loop_wait()` 等待图片/颜色出现
+- ScriptLanguage 枚举移除 LUA
+
+### 设备伪装功能 (2026-04-26)
+
+#### 功能
+
+Agent 支持通过预设 Profile 伪装 redroid 设备属性，绕过基础环境检测。
+
+**1. DEVICE_PROFILES** — `agent/container/android_manager.py`
+- 5 种预设：xiaomi_10 / samsung_s21 / pixel_6 / huawei_p40 / oppo_find_x3
+- 包含 manufacturer、brand、model、fingerprint、android_version 等字段
+
+**2. _build_spoof_params()** — 生成 redroid 启动参数
+- `ro.product.manufacturer` / `ro.product.brand` / `ro.product.model` 等 Build 属性覆盖
+- `ro.build.type=user` / `ro.build.tags=release-keys` / `ro.debuggable=0` 反调试标记
+- `ro.serialno` / `ril.*` / `gsm.*` 通信属性
+
+**3. _apply_spoof_after_boot()** — ADB 连接后执行伪装命令
+- `settings put global device_name` / `settings put secure android_id`
+- `dumpsys battery set` / `settings put global wifi_on` / `settings put global bluetooth_on`
+- 基于 profile 哈希生成唯一 serial 和 android_id
+
+**4. AndroidDeviceConfig** 新增 `device_profile` 字段
+
 ### Agent 架构优化 (2026-04-23)
 
 #### 问题

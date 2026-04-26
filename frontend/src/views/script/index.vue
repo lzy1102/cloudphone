@@ -197,7 +197,7 @@
         </el-form-item>
         <!-- 可视化脚本积木编辑器 -->
         <el-form-item v-if="scriptForm.language === 'visual'" label="积木编辑">
-          <VisualScriptEditor v-model="scriptForm.content" />
+          <VisualScriptEditor v-model="scriptForm.content" @create-as-python="onCreateAsPython" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -378,6 +378,11 @@ function editScript(script: Script) {
   scriptForm.description = script.description
   scriptForm.content = script.content
   scriptDialogVisible.value = true
+}
+
+function onCreateAsPython(code: string) {
+  scriptForm.value.language = 'python'
+  scriptForm.value.content = code
 }
 
 async function saveScript() {

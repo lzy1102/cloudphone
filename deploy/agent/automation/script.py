@@ -122,12 +122,151 @@ class ScriptEngine:
         if not isinstance(blocks, list):
             raise ValueError("Visual script must be a JSON array of blocks")
 
+        await self._execute_blocks(task, blocks)
+
+    async def _execute_blocks(self, task: Task, blocks: list) -> None:
         for i, block in enumerate(blocks):
             if task.status == TaskStatus.CANCELLED:
                 return
 
-            task.progress = (i + 1) / len(blocks) * 100
-            await self._execute_block(task.device_id, block)
+            block_type = block.get("type", "")
+            params = block.get("params", block)
+            children = block.get("children", [])
+
+            if block_type == "if_image":
+                await self._execute_if_image(task, params, children)
+            elif block_type == "if_color":
+                await self._execute_if_color(task, params, children)
+            elif block_type == "loop":
+                await self._execute_loop(task, params, children)
+            elif block_type == "loop_wait":
+                await self._execute_loop_wait(task, params)
+            else:
+                task.progress = (i + 1) / len(blocks) * 100
+                await self._execute_block(task.device_id, block)
+
+    async def _execute_if_image(self, task: Task, params: Dict, children: list) -> None:
+        import base64
+        template_data = params.get("template", b"")
+        if isinstance(template_data, str) and template_data:
+            template_data = base64.b64decode(template_data)
+        threshold = params.get("threshold")
+        timeout = params.get("timeout", 5)
+
+        matcher = ImageMatcher(self._device_manager)
+        pos = await matcher.find_image(task.device_id, template_data, threshold)
+        if pos is not None:
+            logger.info(f"[ScriptEngine] if_image: found at {pos}, executing {len(children)} children")
+            await self._execute_blocks(task, children)
+        else:
+            logger.info(f"[ScriptEngine] if_image: not found, skipping {len(children)} children")
+
+    async def _execute_if_color(self, task: Task, params: Dict, children: list) -> None:
+        first_color = params.get("first_color", "")
+        offset_colors = params.get("offset_colors", "")
+        threshold = params.get("threshold", 0.9)
+
+        matcher = ImageMatcher(self._device_manager)
+        pos = await matcher.find_multi_color(task.device_id, first_color, offset_colors, None, threshold)
+        if pos is not None:
+            logger.info(f"[ScriptEngine] if_color: found at {pos}, executing {len(children)} children")
+            await self._execute_blocks(task, children)
+        else:
+            logger.info(f"[ScriptEngine] if_color: not found, skipping {len(children)} children")
+
+    async def _execute_loop(self, task: Task, params: Dict, children: list) -> None:
+        loop_type = params.get("loop_type", "count")
+        interval = params.get("interval", 500) / 1000
+
+        if loop_type == "count":
+            count = params.get("count", 1)
+            for i in range(count):
+                if task.status == TaskStatus.CANCELLED:
+                    return
+                logger.info(f"[ScriptEngine] loop count {i + 1}/{count}")
+                await self._execute_blocks(task, children)
+                if interval > 0 and i < count - 1:
+                    await asyncio.sleep(interval)
+
+        elif loop_type == "until_image":
+            import base64
+            template_data = params.get("template", b"")
+            if isinstance(template_data, str) and template_data:
+                template_data = base64.b64decode(template_data)
+            threshold = params.get("threshold")
+            timeout = params.get("timeout", 30)
+            matcher = ImageMatcher(self._device_manager)
+            start = asyncio.get_event_loop().time()
+            iteration = 0
+            while True:
+                if task.status == TaskStatus.CANCELLED:
+                    return
+                elapsed = asyncio.get_event_loop().time() - start
+                if elapsed > timeout:
+                    logger.info(f"[ScriptEngine] loop until_image: timed out after {timeout}s")
+                    break
+                pos = await matcher.find_image(task.device_id, template_data, threshold)
+                if pos is not None:
+                    logger.info(f"[ScriptEngine] loop until_image: found at {pos}, exiting loop")
+                    break
+                logger.info(f"[ScriptEngine] loop until_image iteration {iteration + 1}: not found")
+                await self._execute_blocks(task, children)
+                if interval > 0:
+                    await asyncio.sleep(interval)
+                iteration += 1
+
+        elif loop_type == "until_color":
+            first_color = params.get("first_color", "")
+            offset_colors = params.get("offset_colors", "")
+            threshold = params.get("threshold", 0.9)
+            timeout = params.get("timeout", 30)
+            matcher = ImageMatcher(self._device_manager)
+            start = asyncio.get_event_loop().time()
+            iteration = 0
+            while True:
+                if task.status == TaskStatus.CANCELLED:
+                    return
+                elapsed = asyncio.get_event_loop().time() - start
+                if elapsed > timeout:
+                    logger.info(f"[ScriptEngine] loop until_color: timed out after {timeout}s")
+                    break
+                pos = await matcher.find_multi_color(task.device_id, first_color, offset_colors, None, threshold)
+                if pos is not None:
+                    logger.info(f"[ScriptEngine] loop until_color: found at {pos}, exiting loop")
+                    break
+                logger.info(f"[ScriptEngine] loop until_color iteration {iteration + 1}: not found")
+                await self._execute_blocks(task, children)
+                if interval > 0:
+                    await asyncio.sleep(interval)
+                iteration += 1
+
+    async def _execute_loop_wait(self, task: Task, params: Dict) -> None:
+        wait_type = params.get("wait_type", "image")
+        timeout = params.get("timeout", 30)
+        interval = params.get("interval", 1000) / 1000
+        matcher = ImageMatcher(self._device_manager)
+
+        if wait_type == "image":
+            import base64
+            template_data = params.get("template", b"")
+            if isinstance(template_data, str) and template_data:
+                template_data = base64.b64decode(template_data)
+            threshold = params.get("threshold")
+            pos = await matcher.wait_image(task.device_id, template_data, threshold, timeout, interval)
+            if pos is None:
+                raise TimeoutError(f"Image not found within {timeout}s")
+            logger.info(f"[ScriptEngine] loop_wait image: found at {pos}")
+
+        elif wait_type == "color":
+            first_color = params.get("first_color", "")
+            offset_colors = params.get("offset_colors", "")
+            threshold = params.get("threshold", 0.9)
+            pos = await matcher.find_multi_color_loop(
+                task.device_id, first_color, offset_colors, None, threshold, timeout, interval
+            )
+            if pos is None:
+                raise TimeoutError(f"Color pattern not found within {timeout}s")
+            logger.info(f"[ScriptEngine] loop_wait color: found at {pos}")
 
     async def _execute_block(self, device_id: str, block: Dict) -> None:
         block_type = block.get("type", "")

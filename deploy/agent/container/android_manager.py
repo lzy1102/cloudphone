@@ -3,6 +3,7 @@ Android 容器管理器
 整合容器运行时、ADB 客户端和端口管理器
 """
 import asyncio
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -46,13 +47,12 @@ class AndroidDeviceConfig:
     resolution: str = "1080x1920"
     dpi: int = 320
     network: str = "cloudphone_cloudphone-network"
-    # 内部网络模式 - 不映射端口到宿主机，Agent和Android容器通过Docker内部网络通信
     internal_network: bool = True
-    # 代理配置
     proxy_enabled: bool = False
     proxy_url: str = ""
     proxy_dns: str = "8.8.8.8"
     proxy_image: str = "ghcr.io/xjasonlyu/tun2socks:latest"
+    device_profile: str = ""
 
 
 @dataclass
@@ -78,11 +78,165 @@ class AndroidContainerManager:
     # 默认 Android 镜像
     DEFAULT_IMAGE = "redroid/redroid:12.0.0_64only-latest"
 
+    DEVICE_PROFILES = {
+        "xiaomi_10": {
+            "manufacturer": "Xiaomi",
+            "brand": "Xiaomi",
+            "model": "Mi 10",
+            "device": "umi",
+            "product": "umi",
+            "board": "kona",
+            "hardware": "qcom",
+            "fingerprint": "Xiaomi/umi/umi:12/SKQ1.211006.001/V14.0.4.0.TJACNXM:user/release-keys",
+            "android_version": "12",
+            "build_id": "SKQ1.211006.001",
+            "build_display": "SKQ1.211006.001 test-keys",
+        },
+        "samsung_s21": {
+            "manufacturer": "samsung",
+            "brand": "samsung",
+            "model": "SM-G9910",
+            "device": "o1s",
+            "product": "o1szhc",
+            "board": "s5e9925",
+            "hardware": "qcom",
+            "fingerprint": "samsung/o1szhc/o1s:13/TP1A.220624.014/G9910ZHS5FWK1:user/release-keys",
+            "android_version": "13",
+            "build_id": "TP1A.220624.014",
+            "build_display": "TP1A.220624.014",
+        },
+        "pixel_6": {
+            "manufacturer": "Google",
+            "brand": "google",
+            "model": "Pixel 6",
+            "device": "oriole",
+            "product": "oriole",
+            "board": "oriole",
+            "hardware": "oriole",
+            "fingerprint": "google/oriole/oriole:13/TQ3A.230901.001/10750268:user/release-keys",
+            "android_version": "13",
+            "build_id": "TQ3A.230901.001",
+            "build_display": "TQ3A.230901.001",
+        },
+        "huawei_p40": {
+            "manufacturer": "HUAWEI",
+            "brand": "HUAWEI",
+            "model": "ANA-AL00",
+            "device": "ANA",
+            "product": "ANA-AL00",
+            "board": "kirin990",
+            "hardware": "kirin990",
+            "fingerprint": "HUAWEI/ANA-AL00/HWANA:12/HUAWEIANA-AL00/102.0.0.230:user/release-keys",
+            "android_version": "12",
+            "build_id": "HUAWEIANA-AL00",
+            "build_display": "102.0.0.230",
+        },
+        "oppo_find_x3": {
+            "manufacturer": "OPPO",
+            "brand": "OPPO",
+            "model": "PEDM00",
+            "device": "OP4ED1",
+            "product": "PEDM00",
+            "board": "qcom",
+            "hardware": "qcom",
+            "fingerprint": "OPPO/PEDM00/OP4ED1:13/TP1A.220905.004/PEDM00_11_C.22:user/release-keys",
+            "android_version": "13",
+            "build_id": "TP1A.220905.004",
+            "build_display": "PEDM00_11_C.22",
+        },
+    }
+
     # 设备标签
     LABEL_PREFIX = "cloudphone"
     LABEL_DEVICE_ID = f"{LABEL_PREFIX}.device-id"
     LABEL_DEVICE_NAME = f"{LABEL_PREFIX}.device-name"
     LABEL_TYPE = f"{LABEL_PREFIX}.type"
+
+    def _build_spoof_params(self, profile_name: str) -> list:
+        if not profile_name or profile_name not in self.DEVICE_PROFILES:
+            return []
+        p = self.DEVICE_PROFILES[profile_name]
+        return [
+            f"ro.product.manufacturer={p['manufacturer']}",
+            f"ro.product.brand={p['brand']}",
+            f"ro.product.model={p['model']}",
+            f"ro.product.device={p['device']}",
+            f"ro.product.name={p['product']}",
+            f"ro.product.board={p['board']}",
+            f"ro.hardware={p['hardware']}",
+            f"ro.build.fingerprint={p['fingerprint']}",
+            f"ro.build.id={p['build_id']}",
+            f"ro.build.display.id={p['build_display']}",
+            f"ro.build.version.release={p['android_version']}",
+            f"ro.boot.hardware={p['hardware']}",
+            f"ro.board.platform={p['hardware']}",
+            "ro.build.type=user",
+            "ro.build.tags=release-keys",
+            "ro.debuggable=0",
+            "persist.sys.timezone=Asia/Shanghai",
+            "persist.sys.language=zh",
+            "persist.sys.country=CN",
+            f"ro.serialno=CP{hashlib.md5(p['model'].encode()).hexdigest()[:12].upper()}",
+            f"ro.ril.devicename={p['model']}",
+            "ro.telephony.default_network=10",
+            "gsm.operator.numeric=46000",
+            "gsm.operator.alpha=China Mobile",
+            "gsm.sim.operator.numeric=46000",
+            "gsm.sim.operator.alpha=China Mobile",
+            "gsm.numeric=46000",
+            "gsm.version.ril-impl=android qualcomm RIL 1.0",
+            "ro.ril.hsxda=1",
+            "ro.ril.gprsclass=12",
+            "ro.ril.enable.3g.prefix=1",
+            "ro.ril.vmail.46000=10086",
+            "ro.com.google.gmsversion=12_r7",
+            "ro.setupwizard.mode=OPTIONAL",
+            "ro.com.android.dataroaming=false",
+        ]
+
+    async def _apply_spoof_after_boot(self, device_id: str, profile_name: str) -> None:
+        if not profile_name or profile_name not in self.DEVICE_PROFILES:
+            return
+        try:
+            device = self._devices.get(device_id)
+            if not device:
+                return
+
+            p = self.DEVICE_PROFILES[profile_name]
+            serial = f"CP{hashlib.md5(device_id.encode()).hexdigest()[:12].upper()}"
+            android_id = hashlib.md5((device_id + "_android_id").encode()).hexdigest()[:16]
+
+            adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
+            adb_serial = f"{adb_host}:{device.ports.get(PortType.ADB, 5555)}"
+
+            adb_cmds = [
+                f"settings put global device_name {p['model']}",
+                f"settings put secure android_id {android_id}",
+                "settings put system screen_brightness 128",
+                "settings put system screen_off_timeout 600000",
+                "settings put global wifi_on 1",
+                "settings put global wifi_scan_always_enabled 0",
+                "dumpsys battery set ac 1",
+                "dumpsys battery set level 85",
+                "dumpsys battery set status 3",
+                "settings put global bluetooth_on 1",
+                "settings put global airplane_mode_on 0",
+                "settings put global auto_time 1",
+                "settings put global auto_time_zone 1",
+                f"setprop ro.serialno {serial}",
+                "settings put global package_verifier_enable 1",
+                "settings put global verifier_verify_adb_installs 1",
+            ]
+
+            for cmd in adb_cmds:
+                try:
+                    await self.adb_client.shell(adb_serial, cmd)
+                except Exception as e:
+                    logger.debug(f"Spoof cmd skipped: {cmd[:50]}... ({e})")
+
+            logger.info(f"Applied post-boot spoof for profile: {profile_name}")
+        except Exception as e:
+            logger.warning(f"Failed to apply post-boot spoof: {e}")
 
     def __init__(
         self,
@@ -446,6 +600,11 @@ class AndroidContainerManager:
                 "persist.adb.tcp.port=5555",
             ]
 
+            spoof_params = self._build_spoof_params(config.device_profile)
+            if spoof_params:
+                container_command.extend(spoof_params)
+                logger.info(f"Applied device profile: {config.device_profile}")
+
             # GPU 模式自动检测:
             # NVIDIA GPU 与 redroid 不兼容（Linux 驱动不支持 Android GBM gralloc），
             # Intel 集显在多容器下 GBM 也会失败。因此默认使用 guest 模式（软件渲染）。
@@ -776,6 +935,11 @@ class AndroidContainerManager:
             "persist.adb.tcp.port=5555",
         ])
 
+        spoof_params = self._build_spoof_params(config.device_profile)
+        if spoof_params:
+            cmd.extend(spoof_params)
+            logger.info(f"Applied device profile: {config.device_profile} (proxy mode)")
+
         logger.debug(f"Creating Android container with proxy: {' '.join(cmd)}")
 
         process = await asyncio.create_subprocess_exec(
@@ -830,19 +994,23 @@ class AndroidContainerManager:
         device.status = AndroidDeviceStatus.STARTING
 
         try:
-            # 启动容器
-            await self.runtime.start_container(device.container_id)
+            try:
+                container_info = await self.runtime.get_container_info(device.container_id)
+                is_running = container_info is not None and container_info.status == ContainerStatus.RUNNING
+            except Exception:
+                is_running = False
 
-            # 等待 ADB 就绪
-            await asyncio.sleep(5)  # 等待容器启动
+            if is_running:
+                logger.info(f"Container {device.container_id} already running, skipping start")
+            else:
+                await self.runtime.start_container(device.container_id)
+                await asyncio.sleep(5)
 
-            # 连接 ADB - 通过宿主机端口映射连接 (docker-proxy 处理 IPv4→IPv6 转发)
             adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
             host = adb_host
             port = device.ports[PortType.ADB]
             logger.info(f"Device ports: {device.ports}, connecting to {host}:{port}")
 
-            # QEMU TCG 模式下 Android 启动较慢（3-5 分钟），增加重试次数和间隔
             for attempt in range(40):
                 if await self.adb_client.connect(host, port):
                     logger.info(f"ADB connected: {host}:{port} (attempt {attempt + 1})")
@@ -883,13 +1051,20 @@ class AndroidContainerManager:
         device.status = AndroidDeviceStatus.STOPPING
 
         try:
-            # 断开 ADB - 通过宿主机端口映射连接
             host = os.environ.get("ADB_HOST", "host.docker.internal")
             port = device.ports.get(PortType.ADB, 5555)
             await self.adb_client.disconnect(host, port)
 
-            # 停止容器
-            await self.runtime.stop_container(device.container_id, timeout)
+            try:
+                container_info = await self.runtime.get_container_info(device.container_id)
+                is_running = container_info is not None and container_info.status == ContainerStatus.RUNNING
+            except Exception:
+                is_running = True
+
+            if is_running:
+                await self.runtime.stop_container(device.container_id, timeout)
+            else:
+                logger.info(f"Container {device.container_id} already stopped, skipping")
 
             device.status = AndroidDeviceStatus.STOPPED
             logger.info(f"Android device stopped: {device_id}")
