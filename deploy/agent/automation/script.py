@@ -1,313 +1,446 @@
 """
 自动化脚本引擎
+NATS-only 架构：不依赖 db/mq，通过 DeviceManager 执行操作
 """
 import asyncio
 import json
+import tempfile
+import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from pydantic import BaseModel, Field
 from loguru import logger
 
-from core import db, mq
-from core.device_manager import Device, DeviceStatus
+from automation.image_matcher import ImageMatcher
 
 
 class ScriptLanguage(str, Enum):
-    """脚本语言"""
-
     PYTHON = "python"
-    JAVASCRIPT = "javascript"
-    LUA = "lua"
-    VISUAL = "visual"  # 可视化脚本
+    VISUAL = "visual"
 
 
 class TaskStatus(str, Enum):
-    """任务状态"""
-
     PENDING = "pending"
     RUNNING = "running"
-    PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
 
 
-class Script(BaseModel):
-    """脚本模型"""
-
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    user_id: str
-    name: str
-    description: str = ""
-    language: ScriptLanguage = ScriptLanguage.PYTHON
-    content: str
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
-
-
-class Task(BaseModel):
-    """任务模型"""
-
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    device_id: str
-    script_id: str
-    status: TaskStatus = TaskStatus.PENDING
-    progress: float = 0.0
-    result: Optional[str] = None
-    error: Optional[str] = None
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+class Task:
+    def __init__(
+        self,
+        task_id: str,
+        device_id: str,
+        script_id: str,
+        script_language: str,
+        script_content: str,
+    ):
+        self.id = task_id
+        self.device_id = device_id
+        self.script_id = script_id
+        self.script_language = script_language
+        self.script_content = script_content
+        self.status = TaskStatus.PENDING
+        self.progress = 0.0
+        self.result: Optional[str] = None
+        self.error: Optional[str] = None
+        self.started_at: Optional[datetime] = None
+        self.completed_at: Optional[datetime] = None
+        self.created_at = datetime.now(timezone.utc)
 
 
 class ScriptEngine:
-    """脚本引擎"""
-
-    def __init__(self):
+    def __init__(self, device_manager):
+        self._device_manager = device_manager
         self._running_tasks: Dict[str, asyncio.Task] = {}
-        self._task_contexts: Dict[str, Dict] = {}
+        self._tasks: Dict[str, Task] = {}
         self._handlers: Dict[str, Callable] = {}
 
     def register_handler(self, name: str, handler: Callable) -> None:
-        """注册命令处理器"""
         self._handlers[name] = handler
 
-    async def execute_script(self, device: Device, script: Script) -> Task:
-        """执行脚本"""
-        if device.status != DeviceStatus.RUNNING:
-            raise ValueError("Device not running")
-
+    async def run_script(
+        self,
+        device_id: str,
+        script_id: str,
+        language: str,
+        content: str,
+    ) -> Task:
         task = Task(
-            device_id=device.device_id,
-            script_id=script.id,
-            status=TaskStatus.PENDING,
+            task_id=str(uuid.uuid4()),
+            device_id=device_id,
+            script_id=script_id,
+            script_language=language,
+            script_content=content,
         )
+        self._tasks[task.id] = task
 
-        # 保存任务
-        await db.tasks.insert_one(task.model_dump())
-
-        # 创建异步任务
-        async_task = asyncio.create_task(self._run_script(device, script, task))
+        async_task = asyncio.create_task(self._run_script(task))
         self._running_tasks[task.id] = async_task
 
-        logger.info(f"Task started: {task.id}")
+        logger.info(f"Automation task started: {task.id}, script: {script_id}, device: {device_id}")
         return task
 
-    async def _run_script(self, device: Device, script: Script, task: Task) -> None:
-        """运行脚本"""
+    async def _run_script(self, task: Task) -> None:
         try:
             task.status = TaskStatus.RUNNING
-            task.started_at = datetime.utcnow()
-            await self._update_task(task)
+            task.started_at = datetime.now(timezone.utc)
 
-            # 创建执行上下文
-            context = {
-                "device": device,
-                "task": task,
-                "log": [],
-                "variables": {},
-            }
-            self._task_contexts[task.id] = context
-
-            # 解析并执行脚本
-            if script.language == ScriptLanguage.VISUAL:
-                await self._execute_visual_script(device, script, task, context)
+            if task.script_language == ScriptLanguage.VISUAL:
+                await self._execute_visual_script(task)
             else:
-                await self._execute_code_script(device, script, task, context)
+                await self._execute_code_script(task)
 
             task.status = TaskStatus.COMPLETED
             task.progress = 100.0
-            task.completed_at = datetime.utcnow()
+            task.completed_at = datetime.now(timezone.utc)
+            logger.info(f"Automation task completed: {task.id}")
 
         except asyncio.CancelledError:
             task.status = TaskStatus.CANCELLED
-            task.completed_at = datetime.utcnow()
-            logger.info(f"Task cancelled: {task.id}")
+            task.completed_at = datetime.now(timezone.utc)
+            logger.info(f"Automation task cancelled: {task.id}")
 
         except Exception as e:
             task.status = TaskStatus.FAILED
             task.error = str(e)
-            task.completed_at = datetime.utcnow()
-            logger.error(f"Task failed: {task.id}, error: {e}")
+            task.completed_at = datetime.now(timezone.utc)
+            logger.error(f"Automation task failed: {task.id}, error: {e}")
 
         finally:
-            await self._update_task(task)
             self._running_tasks.pop(task.id, None)
-            self._task_contexts.pop(task.id, None)
 
-    async def _execute_visual_script(
-        self, device: Device, script: Script, task: Task, context: Dict
-    ) -> None:
-        """执行可视化脚本"""
-        # 解析可视化脚本 (JSON 格式)
+    async def _execute_visual_script(self, task: Task) -> None:
         try:
-            blocks = json.loads(script.content)
+            blocks = json.loads(task.script_content)
         except json.JSONDecodeError:
-            raise ValueError("Invalid visual script format")
+            raise ValueError("Invalid visual script format: expected JSON array")
+
+        if not isinstance(blocks, list):
+            raise ValueError("Visual script must be a JSON array of blocks")
 
         for i, block in enumerate(blocks):
-            # 检查是否被取消
             if task.status == TaskStatus.CANCELLED:
                 return
 
-            # 更新进度
             task.progress = (i + 1) / len(blocks) * 100
-            await self._update_task(task)
+            await self._execute_block(task.device_id, block)
 
-            # 执行块
-            await self._execute_block(device, block, context)
-
-            # 记录日志
-            context["log"].append({
-                "time": datetime.utcnow().isoformat(),
-                "block": block.get("type"),
-                "status": "completed",
-            })
-
-    async def _execute_block(self, device: Device, block: Dict, context: Dict) -> None:
-        """执行单个脚本块"""
-        block_type = block.get("type")
-        params = block.get("params", {})
+    async def _execute_block(self, device_id: str, block: Dict) -> None:
+        block_type = block.get("type", "")
+        params = block.get("params", block)
 
         handler = self._handlers.get(block_type)
         if handler:
-            await handler(device, params, context)
+            await handler(device_id, params)
         else:
             logger.warning(f"Unknown block type: {block_type}")
 
-    async def _execute_code_script(
-        self, device: Device, script: Script, task: Task, context: Dict
-    ) -> None:
-        """执行代码脚本"""
-        # TODO: 实现安全的代码执行环境
-        # 这里需要考虑安全性，可以使用沙箱执行
-        raise NotImplementedError("Code script execution not implemented")
+    async def _execute_code_script(self, task: Task) -> None:
+        if task.script_language == ScriptLanguage.PYTHON:
+            await self._execute_python_script(task)
+        else:
+            raise ValueError(f"Unsupported script language: {task.script_language}")
 
-    async def _update_task(self, task: Task) -> None:
-        """更新任务"""
-        await db.tasks.update_one(
-            {"id": task.id},
-            {"$set": task.model_dump()},
-        )
+    async def _execute_python_script(self, task: Task, timeout: int = 300) -> None:
+        wrapper = _build_python_wrapper(task.device_id, task.script_content, self._device_manager)
+        cmd = "python3"
+        if os.name == "nt":
+            cmd = "python"
+        await self._run_subprocess(cmd, wrapper, task, timeout)
+
+    async def _run_subprocess(self, cmd: str, code: str, task: Task, timeout: int) -> None:
+        suffix = ".py"
+        with tempfile.NamedTemporaryFile(mode="w", suffix=suffix, delete=False, encoding="utf-8") as f:
+            f.write(code)
+            script_path = f.name
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                cmd, script_path,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+
+            try:
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.communicate()
+                raise TimeoutError(f"Script execution timed out after {timeout}s")
+
+            if proc.returncode != 0:
+                error_msg = stderr.decode("utf-8", errors="replace").strip()
+                if not error_msg:
+                    error_msg = stdout.decode("utf-8", errors="replace").strip()
+                raise RuntimeError(f"Script exited with code {proc.returncode}: {error_msg}")
+
+            output = stdout.decode("utf-8", errors="replace").strip()
+            if output:
+                task.result = output
+
+        finally:
+            try:
+                os.unlink(script_path)
+            except OSError:
+                pass
 
     async def cancel_task(self, task_id: str) -> bool:
-        """取消任务"""
         async_task = self._running_tasks.get(task_id)
         if async_task:
             async_task.cancel()
             return True
-        return False
 
-    async def get_task(self, task_id: str) -> Optional[Task]:
-        """获取任务"""
-        doc = await db.tasks.find_one({"id": task_id})
-        if doc:
-            return Task(**doc)
-        return None
-
-    async def pause_task(self, task_id: str) -> bool:
-        """暂停任务"""
-        context = self._task_contexts.get(task_id)
-        if context:
-            context["paused"] = True
+        task = self._tasks.get(task_id)
+        if task and task.status in (TaskStatus.PENDING, TaskStatus.RUNNING):
+            task.status = TaskStatus.CANCELLED
+            task.completed_at = datetime.now(timezone.utc)
             return True
+
         return False
 
-    async def resume_task(self, task_id: str) -> bool:
-        """恢复任务"""
-        context = self._task_contexts.get(task_id)
-        if context:
-            context["paused"] = False
-            return True
-        return False
+    def get_task(self, task_id: str) -> Optional[Task]:
+        return self._tasks.get(task_id)
+
+    @property
+    def running_count(self) -> int:
+        return len(self._running_tasks)
 
 
-# 脚本块处理器
-class BlockHandlers:
-    """脚本块处理器"""
-
-    @staticmethod
-    async def tap(device: Device, params: Dict, context: Dict) -> None:
-        """点击"""
-        from control import input_manager
-
-        x = params.get("x", 0)
-        y = params.get("y", 0)
-        await input_manager.touch(device, x, y, "tap")
-
-        # 等待
-        if delay := params.get("delay"):
+def _create_block_handlers(device_manager) -> Dict[str, Callable]:
+    async def tap(device_id: str, params: Dict) -> None:
+        x = int(params.get("x", 0))
+        y = int(params.get("y", 0))
+        await device_manager.tap(device_id, x, y)
+        delay = params.get("delay")
+        if delay:
             await asyncio.sleep(delay / 1000)
 
-    @staticmethod
-    async def swipe(device: Device, params: Dict, context: Dict) -> None:
-        """滑动"""
-        from control import input_manager
+    async def swipe(device_id: str, params: Dict) -> None:
+        await device_manager.swipe(
+            device_id,
+            int(params.get("start_x", params.get("x1", 0))),
+            int(params.get("start_y", params.get("y1", 0))),
+            int(params.get("end_x", params.get("x2", 0))),
+            int(params.get("end_y", params.get("y2", 0))),
+            params.get("duration", 300),
+        )
 
-        start_x = params.get("start_x", 0)
-        start_y = params.get("start_y", 0)
-        end_x = params.get("end_x", 0)
-        end_y = params.get("end_y", 0)
-        duration = params.get("duration", 300)
-
-        await input_manager.swipe(device, start_x, start_y, end_x, end_y, duration)
-
-    @staticmethod
-    async def wait(device: Device, params: Dict, context: Dict) -> None:
-        """等待"""
+    async def wait(device_id: str, params: Dict) -> None:
         duration = params.get("duration", 1000)
         await asyncio.sleep(duration / 1000)
 
-    @staticmethod
-    async def key(device: Device, params: Dict, context: Dict) -> None:
-        """按键"""
-        from control import input_manager
+    async def key(device_id: str, params: Dict) -> None:
+        keycode = int(params.get("keycode", 0))
+        await device_manager.key_event(device_id, keycode)
 
-        keycode = params.get("keycode", 0)
-        await input_manager.key(device, keycode)
+    async def text(device_id: str, params: Dict) -> None:
+        text_value = params.get("text", "")
+        await device_manager.input_text(device_id, text_value)
 
-    @staticmethod
-    async def text(device: Device, params: Dict, context: Dict) -> None:
-        """输入文本"""
-        from control import input_manager
+    async def long_press(device_id: str, params: Dict) -> None:
+        x = int(params.get("x", 0))
+        y = int(params.get("y", 0))
+        duration = params.get("duration", 500)
+        await device_manager.long_press(device_id, x, y, duration)
 
-        text = params.get("text", "")
-        await input_manager.text(device, text)
+    matcher = ImageMatcher(device_manager)
 
-    @staticmethod
-    async def loop(device: Device, params: Dict, context: Dict) -> None:
-        """循环"""
-        count = params.get("count", 1)
-        blocks = params.get("blocks", [])
+    async def find_image(device_id: str, params: Dict) -> None:
+        template_data = params.get("template", b"")
+        if isinstance(template_data, str):
+            import base64
+            template_data = base64.b64decode(template_data)
+        threshold = params.get("threshold")
+        pos = await matcher.find_image(device_id, template_data, threshold)
+        if pos is None:
+            raise ValueError("Image not found on screen")
 
-        engine = script_engine
-        for _ in range(count):
-            for block in blocks:
-                await engine._execute_block(device, block, context)
+    async def wait_for_image(device_id: str, params: Dict) -> None:
+        template_data = params.get("template", b"")
+        if isinstance(template_data, str):
+            import base64
+            template_data = base64.b64decode(template_data)
+        threshold = params.get("threshold")
+        timeout = params.get("timeout", 30.0)
+        interval = params.get("interval", 1.0)
+        pos = await matcher.wait_image(device_id, template_data, threshold, timeout, interval)
+        if pos is None:
+            raise TimeoutError(f"Image not found within {timeout}s")
 
-    @staticmethod
-    async def condition(device: Device, params: Dict, context: Dict) -> None:
-        """条件判断"""
-        # TODO: 实现条件判断逻辑
-        pass
+    async def tap_image(device_id: str, params: Dict) -> None:
+        template_data = params.get("template", b"")
+        if isinstance(template_data, str):
+            import base64
+            template_data = base64.b64decode(template_data)
+        threshold = params.get("threshold")
+        timeout = params.get("timeout", 10.0)
+        found = await matcher.find_and_tap(device_id, template_data, threshold, timeout)
+        if not found:
+            raise TimeoutError(f"Image not found within {timeout}s, cannot tap")
+
+    async def find_multi_color(device_id: str, params: Dict) -> Optional[Tuple[int, int]]:
+        first_color = params.get("first_color", "")
+        offset_colors = params.get("offset_colors", "")
+        region = params.get("region")
+        threshold = params.get("threshold", 0.9)
+        pos = await matcher.find_multi_color(device_id, first_color, offset_colors, region, threshold)
+        if pos is None:
+            raise ValueError("Multi-color pattern not found on screen")
+        return pos
+
+    async def find_multi_color_loop(device_id: str, params: Dict) -> Optional[Tuple[int, int]]:
+        first_color = params.get("first_color", "")
+        offset_colors = params.get("offset_colors", "")
+        region = params.get("region")
+        threshold = params.get("threshold", 0.9)
+        timeout = params.get("timeout", 0)
+        interval = params.get("interval", 0.5)
+        pos = await matcher.find_multi_color_loop(
+            device_id, first_color, offset_colors, region, threshold, timeout, interval
+        )
+        if pos is None:
+            raise TimeoutError("Multi-color pattern not found within timeout")
+        return pos
+
+    async def tap_multi_color(device_id: str, params: Dict) -> None:
+        first_color = params.get("first_color", "")
+        offset_colors = params.get("offset_colors", "")
+        region = params.get("region")
+        threshold = params.get("threshold", 0.9)
+        timeout = params.get("timeout", 10.0)
+        interval = params.get("interval", 0.5)
+        found = await matcher.find_multi_color_and_tap(
+            device_id, first_color, offset_colors, region, threshold, timeout, interval
+        )
+        if not found:
+            raise TimeoutError(f"Multi-color pattern not found within {timeout}s, cannot tap")
+
+    return {
+        "tap": tap,
+        "swipe": swipe,
+        "wait": wait,
+        "key": key,
+        "text": text,
+        "long_press": long_press,
+        "find_image": find_image,
+        "wait_for_image": wait_for_image,
+        "tap_image": tap_image,
+        "find_multi_color": find_multi_color,
+        "find_multi_color_loop": find_multi_color_loop,
+        "tap_multi_color": tap_multi_color,
+    }
 
 
-# 全局实例
-script_engine = ScriptEngine()
-
-# 注册处理器
-script_engine.register_handler("tap", BlockHandlers.tap)
-script_engine.register_handler("swipe", BlockHandlers.swipe)
-script_engine.register_handler("wait", BlockHandlers.wait)
-script_engine.register_handler("key", BlockHandlers.key)
-script_engine.register_handler("text", BlockHandlers.text)
-script_engine.register_handler("loop", BlockHandlers.loop)
-script_engine.register_handler("condition", BlockHandlers.condition)
+def create_script_engine(device_manager) -> ScriptEngine:
+    engine = ScriptEngine(device_manager)
+    for name, handler in _create_block_handlers(device_manager).items():
+        engine.register_handler(name, handler)
+    return engine
 
 
-async def get_script_engine() -> ScriptEngine:
-    """获取脚本引擎"""
-    return script_engine
+PYTHON_WRAPPER = '''\
+import asyncio
+import sys
+import json
+import base64
+
+# 注入自动化 API
+_device_id = "{device_id}"
+_device_manager = None
+_image_matcher = None
+
+async def _init_api():
+    global _device_manager, _image_matcher
+    if _device_manager is None:
+        import sys
+        sys.path.insert(0, "{agent_path}")
+        from core.device_manager import get_device_manager
+        from automation.image_matcher import ImageMatcher
+        _device_manager = get_device_manager()
+        _image_matcher = ImageMatcher(_device_manager)
+
+async def tap(x, y):
+    await _init_api()
+    await _device_manager.tap(_device_id, x, y)
+
+async def swipe(x1, y1, x2, y2, duration=300):
+    await _init_api()
+    await _device_manager.swipe(_device_id, x1, y1, x2, y2, duration)
+
+async def wait(duration):
+    await asyncio.sleep(duration / 1000)
+
+async def key(keycode):
+    await _init_api()
+    await _device_manager.key_event(_device_id, keycode)
+
+async def text(text_value):
+    await _init_api()
+    await _device_manager.input_text(_device_id, text_value)
+
+async def long_press(x, y, duration=500):
+    await _init_api()
+    await _device_manager.long_press(_device_id, x, y, duration)
+
+async def find_image(template_b64, threshold=None):
+    await _init_api()
+    template_data = base64.b64decode(template_b64)
+    pos = await _image_matcher.find_image(_device_id, template_data, threshold)
+    if pos is None:
+        raise ValueError("Image not found on screen")
+    return pos
+
+async def wait_for_image(template_b64, threshold=None, timeout=30.0, interval=1.0):
+    await _init_api()
+    template_data = base64.b64decode(template_b64)
+    pos = await _image_matcher.wait_image(_device_id, template_data, threshold, timeout, interval)
+    if pos is None:
+        raise TimeoutError(f"Image not found within {{timeout}}s")
+    return pos
+
+async def tap_image(template_b64, threshold=None, timeout=10.0):
+    await _init_api()
+    template_data = base64.b64decode(template_b64)
+    found = await _image_matcher.find_and_tap(_device_id, template_data, threshold, timeout)
+    if not found:
+        raise TimeoutError(f"Image not found within {{timeout}}s, cannot tap")
+
+async def find_multi_color(first_color, offset_colors, region=None, threshold=0.9):
+    await _init_api()
+    pos = await _image_matcher.find_multi_color(_device_id, first_color, offset_colors, region, threshold)
+    if pos is None:
+        raise ValueError("Multi-color pattern not found on screen")
+    return pos
+
+async def find_multi_color_loop(first_color, offset_colors, region=None, threshold=0.9, timeout=0, interval=0.5):
+    await _init_api()
+    pos = await _image_matcher.find_multi_color_loop(_device_id, first_color, offset_colors, region, threshold, timeout, interval)
+    if pos is None:
+        raise TimeoutError("Multi-color pattern not found within timeout")
+    return pos
+
+async def tap_multi_color(first_color, offset_colors, region=None, threshold=0.9, timeout=10.0, interval=0.5):
+    await _init_api()
+    found = await _image_matcher.find_multi_color_and_tap(_device_id, first_color, offset_colors, region, threshold, timeout, interval)
+    if not found:
+        raise TimeoutError(f"Multi-color pattern not found within {{timeout}}s, cannot tap")
+
+async def main():
+{body}
+
+asyncio.run(main())
+'''
+
+def _build_python_wrapper(device_id: str, user_code: str, device_manager) -> str:
+    import os
+    agent_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    indented = "\n".join("    " + line for line in user_code.strip().split("\n"))
+    return PYTHON_WRAPPER.format(
+        device_id=device_id,
+        agent_path=agent_path,
+        body=indented,
+    )

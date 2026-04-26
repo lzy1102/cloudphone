@@ -7,6 +7,7 @@ import asyncio
 import subprocess
 import struct
 import socket
+import time
 from typing import Optional, Callable, Any
 from dataclasses import dataclass
 from enum import Enum
@@ -59,7 +60,7 @@ class ScrcpyConfig:
     """Scrcpy 配置 - 优化低延迟版本"""
     max_size: int = 720  # 优化: 1080 -> 720 (减少数据量)
     bit_rate: int = 2_000_000  # 优化: 4Mbps -> 2Mbps (减少传输延迟)
-    max_fps: int = 60  # 优化: 30 -> 60 (更流畅)
+    max_fps: int = 30  # guest 模式下 hwcomposer VSYNC 稀疏，30fps 更稳定
     codec: ScrcpyCodec = ScrcpyCodec.H264
     crop: Optional[str] = None  # "width:height:x:y"
     lock_video_orientation: Optional[int] = None  # 0-3
@@ -119,6 +120,17 @@ class ScrcpyClient:
         self._device_width = 1080
         self._device_height = 1920
 
+    def _reset_state(self) -> None:
+        """重置所有状态，确保干净启动"""
+        self._sps_pps_data = None  # 清理 SPS/PPS 缓存
+        self._start_event.clear()
+        self._start_error = None
+        self._server_ready = False
+        self._device_width = 1080
+        self._device_height = 1920
+        self._control_protocol = None
+        logger.debug("[SCRCPY] State reset for fresh start")
+
     async def _ensure_device_online(self, device_serial: str, max_retries: int = 3) -> bool:
         """
         确保设备在线，如果离线则尝试重连
@@ -132,7 +144,6 @@ class ScrcpyClient:
         """
         for attempt in range(max_retries):
             try:
-                # 检查设备状态
                 cmd = [self.adb_path, "-s", device_serial, "get-state"]
                 process = await asyncio.create_subprocess_exec(
                     *cmd,
@@ -148,18 +159,7 @@ class ScrcpyClient:
 
                 logger.warning(f"[SCRCPY_ADB] 设备状态: {state}, 尝试重连 ({attempt + 1}/{max_retries})...")
 
-                # 断开连接
-                cmd = [self.adb_path, "-s", device_serial, "disconnect"]
-                process = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                await process.communicate()
-
-                # 重新连接
                 if ":" in device_serial:
-                    # 网络设备 (host:port)
                     cmd = [self.adb_path, "connect", device_serial]
                     process = await asyncio.create_subprocess_exec(
                         *cmd,
@@ -168,6 +168,14 @@ class ScrcpyClient:
                     )
                     stdout, stderr = await process.communicate()
                     logger.info(f"[SCRCPY_ADB] 重新连接: {stdout.decode().strip()}")
+                else:
+                    cmd = [self.adb_path, "-s", device_serial, "reconnect"]
+                    process = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    await process.communicate()
 
                 await asyncio.sleep(1)
 
@@ -196,6 +204,9 @@ class ScrcpyClient:
         if self._running:
             logger.warning("Scrcpy already running")
             return True
+
+        # 重置状态，确保干净启动
+        self._reset_state()
 
         self._frame_callback = frame_callback
         local_port = local_port or self.DEFAULT_PORT
@@ -246,8 +257,11 @@ class ScrcpyClient:
         stdout, stderr = await process.communicate()
 
         if process.returncode != 0:
-            # 可能已经存在，忽略错误
-            logger.debug(f"Push server output: {stderr.decode()}")
+            err_msg = stderr.decode().strip()
+            logger.error(f"[SCRCPY_PUSH] ✗ 推送 scrcpy-server.jar 失败: {err_msg}")
+            raise RuntimeError(f"Failed to push scrcpy-server.jar: {err_msg}")
+
+        logger.info(f"[SCRCPY_PUSH] ✓ scrcpy-server.jar 已推送到 {device_serial}")
 
     async def _setup_port_forward(self, device_serial: str, local_port: int) -> None:
         """设置端口转发"""
@@ -312,13 +326,16 @@ class ScrcpyClient:
         server_ready = await asyncio.wait_for(wait_for_server_ready(), timeout=30.0)
         
         if not server_ready:
+            if self._process and self._process.returncode is not None:
+                logger.error(f"[SCRCPY] ✗ scrcpy server 进程已退出, returncode={self._process.returncode}")
+                raise RuntimeError(f"scrcpy server 进程异常退出 (code={self._process.returncode})")
             logger.warning("[SCRCPY] 等待 server 就绪超时，继续尝试连接...")
 
         # 额外等待确保 socket 已准备好
         await asyncio.sleep(0.5)
 
         # 连接到视频 socket (带重试)
-        max_retries = 5
+        max_retries = 3
         for attempt in range(max_retries):
             try:
                 await self._connect_socket(local_port)
@@ -350,20 +367,29 @@ class ScrcpyClient:
             raise RuntimeError("视频流初始化超时")
 
     def _build_server_args(self) -> list[str]:
-        """构建 scrcpy server 参数 (scrcpy 3.3.4) - 针对 redroid 软件渲染优化"""
+        """构建 scrcpy server 参数 (scrcpy 3.3.4) - 针对 redroid 软件渲染优化
+
+        video_codec_options: 传递给 Android MediaFormat 的参数
+          - i-frame-interval: 关键帧间隔（秒），0=所有帧都是关键帧，
+            确保User连接后立即获得可解码的帧（guest模式下帧率低，带宽可控）
+          - repeat-previous-frame-after:long: 屏幕静止时重复上一帧的间隔（微秒），
+            2秒=2000000us，解决 redroid guest 模式下 hwcomposer VSYNC 稀疏导致
+            scrcpy 不发帧的问题
+        """
         args = [
             "log_level=info",
             f"max_size={self.config.max_size}",
             f"video_bit_rate={self.config.bit_rate}",
             f"max_fps={self.config.max_fps}",
             f"video_codec={self.config.codec.value}",
+            "video_codec_options=i-frame-interval=0,repeat-previous-frame-after:long=2000000",
             "tunnel_forward=true",
             "send_device_meta=true",
             "send_frame_meta=true",
             "send_dummy_byte=true",
             "audio=false",
             f"control={str(self.config.control).lower()}",
-            "cleanup=true",
+            "cleanup=false",
             "power_off_on_close=false",
             "clipboard_autosync=false",
             "downsize_on_error=true",
@@ -525,13 +551,18 @@ class ScrcpyClient:
             logger.info("[SCRCPY_FRAME] ✓ 开始接收视频帧循环...")
 
             frame_count = 0
+            no_frame_start = time.time()
             while self._running:
-                # 4. 读取帧头 (固定 12 字节)
-                #    pts_and_flags: 8 bytes big-endian int64
-                #    packet_size: 4 bytes big-endian int32
                 header = await self._recv_exact(12)
                 if not header:
-                    logger.warning("[SCRCPY_FRAME] 无法读取帧头，退出循环")
+                    if frame_count == 0:
+                        elapsed = time.time() - no_frame_start
+                        logger.error(
+                            f"[SCRCPY_FRAME] 视频流初始化后 {elapsed:.1f}s 未收到任何帧，"
+                            f"可能是 GPU/SurfaceFlinger 异常 (dequeueBuffer error)"
+                        )
+                    else:
+                        logger.warning("[SCRCPY_FRAME] 无法读取帧头，退出循环")
                     break
 
                 pts_and_flags = struct.unpack(">q", header[0:8])[0]
@@ -581,9 +612,7 @@ class ScrcpyClient:
                 # 第一个 keyframe 前拼接 SPS/PPS (Annex B)
                 if is_keyframe and self._sps_pps_data:
                     frame_data = self._sps_pps_data + frame_data
-                    self._sps_pps_data = None
                     logger.info(f"[SCRCPY_FRAME] keyframe 拼接 SPS/PPS, 总大小={len(frame_data)} bytes")
-                    logger.info(f"[SCRCPY_FRAME] keyframe 前 64 bytes hex: {frame_data[:64].hex()}")
 
                 # 创建视频帧
                 frame = VideoFrame(
@@ -707,8 +736,8 @@ class ScrcpyClient:
                     msg = line.decode("utf-8", errors="replace").rstrip()
                     if msg:
                         logger.info(f"[SCRCPY_SERVER:{name}] {msg}")
-                        # 检测 server 就绪
-                        if name == "stdout" and ("Device:" in msg or "INFO: Device:" in msg):
+                        # 检测 server 就绪 — scrcpy 3.3.4 日志输出到 stderr
+                        if "Device:" in msg or "INFO: Device:" in msg:
                             self._server_ready = True
                             logger.info("[SCRCPY] ✓ scrcpy server 已就绪")
             except Exception:
@@ -1256,8 +1285,8 @@ class ScrcpyManager:
                     await old_client.stop(device_serial)
                     del self._clients[device_id]
 
-            # 只在必要时清理残留进程（避免误杀正常工作的 scrcpy server）
-            # 只有当 _clients 中没有该设备时，才说明可能是残留进程
+            # 清理残留进程 - 每个设备独立清理，使用 device_serial 限定范围
+            # _cleanup_stale_scrcpy 使用 adb -s device_serial，不会误杀其他设备
             if device_id not in self._clients:
                 await self._cleanup_stale_scrcpy(device_serial)
 
@@ -1266,8 +1295,8 @@ class ScrcpyManager:
                 config=config,
             )
 
-            # 分配端口
-            port = self.DEFAULT_PORT + hash(device_id) % 1000
+            # 分配端口 - 使用确定性哈希避免进程重启后端口变化
+            port = self._allocate_port(device_id)
 
             success = await client.start(device_serial, frame_callback, port)
 
@@ -1285,21 +1314,40 @@ class ScrcpyManager:
         Args:
             device_serial: 设备序列号
         """
-        # 1. 杀掉设备上残留的 scrcpy-server 进程
-        try:
-            kill_cmd = [
-                self.adb_path, "-s", device_serial,
-                "shell", "pkill -f 'com.genymobile.scrcpy.Server'"
-            ]
-            process = await asyncio.create_subprocess_exec(
-                *kill_cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            await process.communicate()
-            logger.info(f"[SCRCPY_CLEANUP] 已清理设备上的 scrcpy-server 残留进程")
-        except Exception as e:
-            logger.debug(f"[SCRCPY_CLEANUP] 清理 scrcpy-server 进程失败 (非致命): {e}")
+        # 1. 杀掉设备上残留的 scrcpy-server 进程（多轮清理确保彻底）
+        for attempt in range(3):
+            try:
+                kill_cmd = [
+                    self.adb_path, "-s", device_serial,
+                    "shell", "pkill -9 -f 'com.genymobile.scrcpy.Server'"
+                ]
+                process = await asyncio.create_subprocess_exec(
+                    *kill_cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                await process.communicate()
+
+                # 验证进程是否真的被杀
+                check_cmd = [
+                    self.adb_path, "-s", device_serial,
+                    "shell", "pgrep -f 'com.genymobile.scrcpy.Server'"
+                ]
+                check_process = await asyncio.create_subprocess_exec(
+                    *check_cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, _ = await check_process.communicate()
+                if not stdout.strip():
+                    logger.info(f"[SCRCPY_CLEANUP] ✓ 已清理设备上的 scrcpy-server 残留进程 (第 {attempt+1} 轮)")
+                    break
+                else:
+                    logger.warning(f"[SCRCPY_CLEANUP] scrcpy-server 进程仍存在，重试清理 (第 {attempt+1} 轮)")
+                    await asyncio.sleep(0.5)
+            except Exception as e:
+                logger.debug(f"[SCRCPY_CLEANUP] 清理 scrcpy-server 进程失败 (非致命): {e}")
+                break
 
         # 2. 仅移除本设备的残留端口转发 (tcp:27183~28182)
         # 注意: adb forward --list 可能显示所有设备的转发，必须按 device_serial 过滤
@@ -1335,8 +1383,27 @@ class ScrcpyManager:
         except Exception as e:
             logger.debug(f"[SCRCPY_CLEANUP] 清理端口转发失败 (非致命): {e}")
 
-        # 3. 短暂等待，确保进程和端口释放
-        await asyncio.sleep(0.5)
+        # 3. 等待进程和端口释放 - 轮询验证端口是否真正释放
+        for attempt in range(10):
+            await asyncio.sleep(0.2)
+            try:
+                test_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                test_sock.settimeout(1.0)
+                result = test_sock.connect_ex(('127.0.0.1', self.DEFAULT_PORT))
+                test_sock.close()
+                if result != 0:  # 端口已释放
+                    logger.info(f"[SCRCPY_CLEANUP] 端口已释放 (尝试 {attempt + 1})")
+                    break
+            except Exception:
+                pass
+        else:
+            logger.warning(f"[SCRCPY_CLEANUP] 端口释放等待超时，继续执行")
+
+    def _allocate_port(self, device_id: str) -> int:
+        """分配端口 - 使用确定性哈希确保进程重启后相同设备获得相同端口"""
+        # 使用 sum of ordinals 作为确定性哈希
+        hash_val = sum(ord(c) for c in device_id)
+        return self.DEFAULT_PORT + (hash_val % 1000)
 
     async def stop_capture(self, device_id: str, device_serial: str) -> None:
         """停止设备屏幕捕获"""

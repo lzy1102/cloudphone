@@ -1,6 +1,6 @@
 import { request } from './request'
 
-export type ScriptLanguage = 'visual' | 'python' | 'javascript'
+export type ScriptLanguage = 'visual' | 'python'
 
 export interface Script {
   id: string

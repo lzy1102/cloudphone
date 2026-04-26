@@ -18,8 +18,9 @@ from core.nats_client import nats_client
 class CommandHandler:
     """命令处理器"""
 
-    def __init__(self, device_manager):
+    def __init__(self, device_manager, script_engine=None):
         self.device_manager = device_manager
+        self.script_engine = script_engine
 
     async def handle(self, msg: Msg) -> None:
         """处理命令"""
@@ -239,7 +240,97 @@ class CommandHandler:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
+    # ==================== 文件推送命令 ====================
+
+    async def _handle_file_push(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        推送文件到设备
+        流程：从 MinIO 下载文件 → adb push 到 Android
+        """
+        import tempfile
+        import os
+
+        device_id = data.get("device_id")
+        download_url = data.get("download_url")
+        download_headers = data.get("download_headers", {})
+        remote_path = data.get("remote_path", "/sdcard/Download/")
+        file_name = data.get("file_name", "unknown")
+        timeout = data.get("timeout", 300)
+
+        if not download_url:
+            return {"success": False, "error": "No download_url provided"}
+
+        temp_file = None
+        try:
+            temp_dir = tempfile.mkdtemp(prefix=f"filepush_{device_id}_")
+            temp_file = os.path.join(temp_dir, file_name)
+
+            logger.info(f"[FILE_PUSH] Downloading {file_name} from MinIO...")
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.get(download_url, headers=download_headers)
+                if resp.status_code != 200:
+                    return {"success": False, "error": f"Download failed: HTTP {resp.status_code}"}
+                with open(temp_file, "wb") as f:
+                    f.write(resp.content)
+
+            file_size = os.path.getsize(temp_file)
+            logger.info(f"[FILE_PUSH] Downloaded {file_name}, size: {file_size / (1024*1024):.2f} MB")
+
+            if remote_path.endswith("/"):
+                target_path = remote_path + file_name
+            else:
+                target_path = remote_path
+
+            logger.info(f"[FILE_PUSH] Pushing to device {device_id}: {target_path}")
+            success = await self.device_manager.push_file(device_id, temp_file, target_path)
+
+            if success:
+                logger.info(f"[FILE_PUSH] Successfully pushed {file_name} to {target_path}")
+                try:
+                    await self.device_manager.scan_media(device_id, target_path)
+                    logger.info(f"[FILE_PUSH] Media scan triggered for {target_path}")
+                except Exception as e:
+                    logger.warning(f"[FILE_PUSH] Media scan failed (non-fatal): {e}")
+                return {"success": True, "remote_path": target_path, "file_size": file_size}
+            else:
+                return {"success": False, "error": "adb push failed"}
+
+        except Exception as e:
+            logger.error(f"[FILE_PUSH] Error: {e}", exc_info=True)
+            return {"success": False, "error": str(e)}
+        finally:
+            if temp_file and os.path.exists(temp_file):
+                try:
+                    import shutil
+                    shutil.rmtree(os.path.dirname(temp_file), ignore_errors=True)
+                except Exception:
+                    pass
+
+    async def _handle_file_list(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        device_id = data.get("device_id")
+        remote_path = data.get("path", "/sdcard/")
+        if not device_id:
+            return {"success": False, "error": "No device_id provided"}
+        logger.info(f"[FILE_LIST] Listing {remote_path} on device {device_id}")
+        result = await self.device_manager.list_files(device_id, remote_path)
+        return result
+
+    async def _handle_file_delete(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        device_id = data.get("device_id")
+        file_path = data.get("path", "")
+        if not device_id:
+            return {"success": False, "error": "No device_id provided"}
+        if not file_path:
+            return {"success": False, "error": "No path provided"}
+        logger.info(f"[FILE_DELETE] Deleting {file_path} on device {device_id}")
+        result = await self.device_manager.delete_file(device_id, file_path)
+        return result
+
     # ==================== 截图命令 ====================
+
+    async def _handle_device_screenshot(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """设备截图（兼容 device.screenshot 命令）"""
+        return await self._handle_screenshot_capture(data)
 
     async def _handle_screenshot_capture(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -649,4 +740,142 @@ class CommandHandler:
             await self.device_manager.stop_stream(device_id)
             return {"success": True}
         except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def _handle_stream_disconnect(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """用户主动断开远程，停止推流并清理资源"""
+        device_id = data.get("device_id")
+
+        try:
+            await self.device_manager.stop_stream(device_id)
+            return {"success": True}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    # ==================== 自动化命令 ====================
+
+    async def _handle_automation_run(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """执行自动化脚本"""
+        if not self.script_engine:
+            return {"success": False, "error": "Script engine not available"}
+
+        device_id = data.get("device_id")
+        script_id = data.get("script_id")
+        language = data.get("language", "visual")
+        content = data.get("content", "")
+
+        if not device_id:
+            return {"success": False, "error": "device_id is required"}
+        if not content:
+            return {"success": False, "error": "script content is required"}
+
+        try:
+            task = await self.script_engine.run_script(
+                device_id=device_id,
+                script_id=script_id or "",
+                language=language,
+                content=content,
+            )
+            return {
+                "success": True,
+                "task_id": task.id,
+                "status": task.status.value,
+            }
+        except Exception as e:
+            logger.error(f"Automation run failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def _handle_automation_cancel(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """取消自动化任务"""
+        if not self.script_engine:
+            return {"success": False, "error": "Script engine not available"}
+
+        task_id = data.get("task_id")
+        if not task_id:
+            return {"success": False, "error": "task_id is required"}
+
+        try:
+            cancelled = await self.script_engine.cancel_task(task_id)
+            if cancelled:
+                return {"success": True, "task_id": task_id}
+            else:
+                return {"success": False, "error": "Task not found or already completed"}
+        except Exception as e:
+            logger.error(f"Automation cancel failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    # ==================== 取色命令 ====================
+
+    async def _handle_device_pick_color(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """取色 - 获取屏幕指定位置的像素颜色"""
+        device_id = data.get("device_id")
+        x = data.get("x")
+        y = data.get("y")
+
+        if device_id is None or x is None or y is None:
+            return {"success": False, "error": "device_id, x, y are required"}
+
+        try:
+            from automation.image_matcher import ImageMatcher
+            matcher = ImageMatcher(self.device_manager)
+            result = await matcher.pick_color(device_id, int(x), int(y))
+            if result is None:
+                logger.warning(f"pick_color returned None for device={device_id} x={x} y={y}")
+                return {"success": False, "error": "Failed to pick color"}
+            logger.info(f"pick_color result: {result}")
+            return {"success": True, "color": result}
+        except Exception as e:
+            logger.error(f"pick_color failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def _handle_device_pick_colors(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """多点取色 - 获取屏幕多个位置的像素颜色，生成 offset_colors"""
+        device_id = data.get("device_id")
+        points = data.get("points")
+
+        if device_id is None or not points:
+            return {"success": False, "error": "device_id and points are required"}
+
+        try:
+            from automation.image_matcher import ImageMatcher
+            matcher = ImageMatcher(self.device_manager)
+            coord_list = [(int(p.get("x", 0)), int(p.get("y", 0))) for p in points]
+            result = await matcher.pick_colors(device_id, coord_list)
+            if not result:
+                return {"success": False, "error": "Failed to pick colors"}
+            return {"success": True, "data": result}
+        except Exception as e:
+            logger.error(f"pick_colors failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def _handle_device_find_multi_color(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """多点找色 - 在屏幕中查找颜色组合"""
+        device_id = data.get("device_id")
+        first_color = data.get("first_color", "")
+        offset_colors = data.get("offset_colors", "")
+        region = data.get("region")
+        threshold = data.get("threshold", 0.9)
+        color_tolerance = data.get("color_tolerance", 10)
+        similarity = data.get("similarity", 1)
+        find_all = data.get("find_all", False)
+
+        if not device_id or not first_color or not offset_colors:
+            return {"success": False, "error": "device_id, first_color, offset_colors are required"}
+
+        try:
+            from automation.image_matcher import ImageMatcher
+            matcher = ImageMatcher(self.device_manager)
+            result = await matcher.find_multi_color(
+                device_id, first_color, offset_colors,
+                region=region, threshold=threshold,
+                color_tolerance=color_tolerance, similarity=similarity,
+                find_all=find_all,
+            )
+            if result is None or (isinstance(result, list) and not result):
+                return {"success": True, "found": False}
+            if find_all:
+                return {"success": True, "found": True, "positions": result}
+            return {"success": True, "found": True, "x": result[0], "y": result[1]}
+        except Exception as e:
+            logger.error(f"find_multi_color failed: {e}")
             return {"success": False, "error": str(e)}

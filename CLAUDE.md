@@ -842,6 +842,62 @@ type FileLibraryItem struct {
 4. **前端部署路径** — scp 目标为 `/opt/cloudphone/frontend/dist/`（不是 `/opt/cloudphone/frontend/`）
 5. **nginx 缓存** — `index.html` 设置 `Cache-Control: no-cache`，避免浏览器缓存旧版引用旧 JS
 
+## 视频解码架构优化 (2026-04-26)
+
+### 移除 jmuxer，统一 WebCodecs + Canvas
+
+移除了 jmuxer (MSE) 解码方案，所有 WebSocket 视频流统一使用 WebCodecs `VideoDecoder` + Canvas 渲染。
+
+#### 变更内容
+
+1. **DeviceStreamPlayer.vue** — 移除 jmuxer fallback 分支，WebCodecs 不可用时直接报错提示用户升级浏览器
+2. **DevicePreviewPlayer.vue** — 从 jmuxer MSE 改为 WebCodecs `FrameDecoder` + `<canvas>` 渲染
+3. **package.json** — 移除 `jmuxer` 依赖（减少 ~46KB gzip ~15KB）
+4. **FrameDecoder** — 新增 `onFirstRender` 回调，在真正 `drawImage` 到 canvas 后触发
+
+#### 性能对比
+
+| | jmuxer (MSE) | WebCodecs + Canvas |
+|---|---|---|
+| 延迟 | ~100-200ms（MSE 内部缓冲） | ~30-50ms（直接控制帧时机） |
+| 丢帧控制 | 无法控制，MSE 自行缓冲 | 完全可控，SmartFrameBuffer 智能丢帧 |
+| 首帧时间 | 较慢（MSE 初始化 + 缓冲） | 更快（解码即渲染） |
+| 兼容性 | 所有现代浏览器 | Chrome 94+ / Edge 94+ |
+
+#### 当前视频解码架构
+
+| 场景 | 解码方式 | 渲染目标 |
+|------|---------|---------|
+| 主播放器 WebSocket | WebCodecs `VideoDecoder` | `<canvas>` |
+| 多设备预览 WebSocket | WebCodecs `VideoDecoder` | `<canvas>` |
+| WebRTC 模式 | 浏览器内置 WebRTC | `<video>` |
+
+### 连接过渡特效
+
+远程连接时添加了过渡动画，消除黑屏间隙：
+
+1. **手机轮廓动画** — 蓝色边框手机骨架 + 屏幕渐变光晕 + 扫描线动画
+2. **三步连接进度** — 获取会话 → 建立连接 → 视频流就绪（蓝色脉冲/绿色完成）
+3. **首帧淡入** — `firstFrameRendered` 追踪首帧真正渲染到 canvas 的时刻，loading overlay 0.6s 淡出 + 视频 0.4s 淡入
+4. **FrameDecoder.onFirstRender** — 在 `renderFrame()` 真正 `drawImage` 后触发，而非帧收到时
+
+### 自动化脚本引擎精简
+
+移除 JavaScript 和 Lua 脚本语言支持，只保留：
+
+- **可视化脚本 (Visual)** — 图形化拖拽编排
+- **Python** — 代码脚本
+
+### 浏览器后台保活
+
+修复浏览器切换 Tab 或最小化后远程画面暂停的问题：
+
+1. **frameDecoder.ts** — `scheduleRender()` 在 `document.hidden` 时用 `setTimeout(33ms)` 替代 `requestAnimationFrame`
+2. **websocket.ts** — 新增 `REQUEST_KEY_FRAME` 消息类型和 `requestKeyFrame()` 方法
+3. **DeviceStreamPlayer.vue** — 页面恢复可见时调用 `client.requestKeyFrame()` 请求关键帧
+4. **DevicePreviewPlayer.vue** — 添加 `visibilitychange` 监听，恢复时发送 `request_key_frame`
+5. **Agent stream_client.py** — 处理 `request_key_frame` 消息，发送缓存的关键帧
+
 ## Environment Configuration
 
 Copy `.env.example` to `.env` and configure:

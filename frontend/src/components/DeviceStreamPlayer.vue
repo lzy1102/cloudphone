@@ -2,11 +2,12 @@
   <div class="device-player" ref="containerRef" tabindex="0" @wheel.prevent="handleZoomWheel" @keydown="handleKeyDown" @keyup="handleKeyUp" @mousedown="focusPlayer">
     <div class="video-wrapper" ref="videoWrapperRef">
     <div class="zoom-container">
-    <!-- 视频元素 (WebRTC 或 jmuxer MSE fallback) -->
+    <!-- 视频元素 (WebRTC) -->
     <video
       ref="videoRef"
-      v-show="activeProtocol === 'webrtc' || useJmuxer"
+      v-show="activeProtocol === 'webrtc'"
       class="webrtc-video"
+      :class="{ 'video-fade-in': firstFrameRendered }"
       :style="surfaceStyle"
       autoplay
       playsinline
@@ -19,11 +20,12 @@
       @contextmenu.prevent
     />
 
-    <!-- WebSocket 视频画布 (WebCodecs 模式) -->
+    <!-- WebSocket 视频画布 (WebCodecs) -->
     <canvas
-      v-show="activeProtocol === 'websocket' && !useJmuxer"
+      v-show="activeProtocol === 'websocket'"
       ref="canvasRef"
       class="video-canvas"
+      :class="{ 'video-fade-in': firstFrameRendered }"
       :style="surfaceStyle"
       @mousedown="handleMouseDown"
       @mousemove="handleMouseMove"
@@ -41,16 +43,42 @@
       :style="touchIndicator.style"
     />
 
-    <!-- 加载状态 -->
-    <div v-if="loading" class="loading-overlay">
-      <el-icon class="is-loading" :size="48">
-        <Loading />
-      </el-icon>
-      <p>{{ loadingText }}</p>
+    <!-- 加载过渡特效 -->
+    <transition name="loading-fade">
+    <div v-if="loading || !firstFrameRendered" class="loading-overlay">
+      <div class="phone-skeleton">
+        <div class="phone-frame">
+          <div class="phone-screen">
+            <div class="screen-glow"></div>
+            <div class="screen-scanline"></div>
+          </div>
+          <div class="phone-notch"></div>
+        </div>
+      </div>
+      <div class="loading-info">
+        <div class="loading-steps">
+          <div class="step" :class="{ active: loadingStep >= 1, done: loadingStep > 1 }">
+            <span class="step-dot"></span>
+            <span class="step-text">获取会话</span>
+          </div>
+          <div class="step-line" :class="{ active: loadingStep >= 2 }"></div>
+          <div class="step" :class="{ active: loadingStep >= 2, done: loadingStep > 2 }">
+            <span class="step-dot"></span>
+            <span class="step-text">建立连接</span>
+          </div>
+          <div class="step-line" :class="{ active: loadingStep >= 3 }"></div>
+          <div class="step" :class="{ active: loadingStep >= 3, done: loadingStep > 3 }">
+            <span class="step-dot"></span>
+            <span class="step-text">视频流就绪</span>
+          </div>
+        </div>
+        <p class="loading-hint">{{ loadingText }}</p>
+      </div>
     </div>
+    </transition>
 
     <!-- 断开连接提示 -->
-    <div v-if="!connected && !loading" class="disconnect-overlay">
+    <div v-if="!connected && !loading && !firstFrameRendered" class="disconnect-overlay">
       <el-icon :size="48" color="#f56c6c">
         <VideoPause />
       </el-icon>
@@ -97,7 +125,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { Loading, VideoPause, ArrowLeft, HomeFilled, Menu, Camera, Microphone, Mute } from '@element-plus/icons-vue'
+import { VideoPause, ArrowLeft, HomeFilled, Menu, Camera, Microphone, Mute } from '@element-plus/icons-vue'
 import {
   UnifiedDeviceClient,
   createUnifiedDeviceClient,
@@ -111,7 +139,6 @@ import { useUserStore } from '@/stores/user'
 import { deviceApi, StreamSession } from '@/api/device'
 import { getLatencyTracker, type LatencyBreakdown } from '@/utils/latencyTracker'
 import { codeToAndroid } from '@/utils/keyCodeMap'
-import JMuxer from 'jmuxer'
 
 // Props
 interface Props {
@@ -158,6 +185,8 @@ const videoRef = ref<HTMLVideoElement>()
 const loading = ref(true)
 const connected = ref(false)
 const loadingText = ref('连接中...')
+const loadingStep = ref(0)
+const firstFrameRendered = ref(false)
 const activeProtocol = ref<'webrtc' | 'websocket' | null>(null)
 const connectionState = ref<ConnectionState>('disconnected')
 
@@ -203,10 +232,6 @@ let currentSessionId: string | null = null
 // 帧解码器 (用于 WebSocket) - 优化版本
 let frameDecoder: FrameDecoder | null = null
 let frameBuffer: SmartFrameBuffer | null = null
-
-// jmuxer 实例 (WebCodecs 不可用时的 MSE fallback)
-let jmuxerInstance: JMuxer | null = null
-let useJmuxer = false
 
 // 延迟跟踪器
 const latencyTracker = getLatencyTracker({ enableLogging: false, maxSamples: 300 })
@@ -370,6 +395,8 @@ async function connect() {
   console.log('[Player] connect() called, deviceId =', props.deviceId)
   loading.value = true
   connected.value = false
+  firstFrameRendered.value = false
+  loadingStep.value = 1
   loadingText.value = '获取会话信息...'
 
   const token = userStore.token
@@ -403,6 +430,7 @@ async function connect() {
   }
 
   loadingText.value = '尝试 WebRTC 连接...'
+  loadingStep.value = 2
 
   const wsUrl = `${session.user_ws_url}?session_key=${session.user_token}`
   console.log('[Player] Creating unified client, wsUrl =', wsUrl.split('?')[0])
@@ -448,6 +476,8 @@ async function disconnect() {
   }
   connected.value = false
   activeProtocol.value = null
+  firstFrameRendered.value = false
+  loadingStep.value = 0
 
   if (lockRefreshTimer) {
     clearInterval(lockRefreshTimer)
@@ -459,11 +489,6 @@ async function disconnect() {
     frameDecoder = null
   }
 
-  if (jmuxerInstance) {
-    jmuxerInstance.destroy()
-    jmuxerInstance = null
-  }
-  useJmuxer = false
   if (videoRef.value) {
     videoRef.value.pause()
     videoRef.value.srcObject = null
@@ -552,6 +577,8 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
   loading.value = false
   connected.value = true
   activeProtocol.value = protocol
+  loadingStep.value = 3
+  loadingText.value = '等待视频流...'
   emit('connect', protocol)
   emit('protocolChange', protocol)
 
@@ -562,8 +589,12 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
       'canvasRef:', !!canvasRef.value, 'videoRef:', !!videoRef.value)
 
     if (webCodecsAvailable && canvasRef.value) {
-      // WebCodecs 可用 → 使用 FrameDecoder + Canvas
       frameDecoder = new FrameDecoder(canvasRef.value, decoderConfig)
+      frameDecoder.onFirstRender = () => {
+        firstFrameRendered.value = true
+        loadingStep.value = 4
+        console.log('[Player] First frame rendered to canvas')
+      }
 
       frameBuffer = new SmartFrameBuffer(
         decoderConfig.targetLatency,
@@ -572,29 +603,9 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
       )
 
       console.log('[Player] WebCodecs decoder initialized')
-    } else if (videoRef.value) {
-      // WebCodecs 不可用 → 使用 jmuxer + MSE (不需要 HTTPS)
-      useJmuxer = true
-      console.log('[Player] Using jmuxer MSE fallback')
-
-      videoRef.value.srcObject = null
-      videoRef.value.removeAttribute('src')
-      videoRef.value.load()
-
-      jmuxerInstance = new JMuxer({
-        node: videoRef.value,
-        mode: 'video',
-        flushingTime: 0,
-        clearBuffer: true,
-        fps: 30,
-        debug: true,
-        onError: (e: any) => {
-          console.error('[Player] jmuxer error:', e)
-        },
-      })
-      console.log('[Player] jmuxer initialized')
     } else {
-      console.error('[Player] No videoRef or canvasRef available!')
+      console.error('[Player] WebCodecs not available, cannot decode video stream')
+      emit('error', new Error('浏览器不支持 WebCodecs，请使用 Chrome 94+ 或 Edge 94+'))
     }
 
     // 启动设备锁续期
@@ -627,6 +638,9 @@ function bindPageVisibility() {
       if (client && client.isConnected()) {
         if (frameDecoder) {
           frameDecoder.flushPendingFrame()
+        }
+        if (client) {
+          client.requestKeyFrame()
         }
       } else if (connected.value && !isReconnecting) {
         console.log('[Player] Connection lost while page was hidden, reconnecting...')
@@ -687,24 +701,11 @@ function handleFrame(frame: VideoFrame) {
     }
   }
 
-  if (useJmuxer && jmuxerInstance) {
-    // jmuxer MSE fallback — 直接喂 Annex B 数据（参考 manatee 项目用法，不传 duration）
-    const data = new Uint8Array(frame.data)
-    if (frameCount.value <= 3 || frameCount.value % 200 === 0) {
-      const hex = Array.from(data.slice(0, 24)).map(b => b.toString(16).padStart(2, '0')).join(' ')
-      console.log(`[Player] jmuxer feed #${frameCount.value}: type=${frame.frame_type} size=${data.length} hex=${hex}`)
-    }
-    try {
-      jmuxerInstance.feed({ video: data })
-    } catch (e) {
-      console.error('[Player] jmuxer.feed() error:', e)
-    }
-  } else if (frameDecoder) {
-    // WebCodecs 解码器
+  if (frameDecoder) {
     frameDecoder.decode(frame)
   } else {
     if (frameCount.value === 0) {
-      console.warn('[Player] Frame received but no decoder (useJmuxer=', useJmuxer, ', jmuxer=', !!jmuxerInstance, ', frameDecoder=', !!frameDecoder, ')')
+      console.warn('[Player] Frame received but no decoder available')
     }
   }
 
@@ -724,6 +725,13 @@ function handleFrame(frame: VideoFrame) {
 function handleTrack(track: MediaStreamTrack, stream: MediaStream) {
   if (track.kind === 'video' && videoRef.value) {
     videoRef.value.srcObject = stream
+    const markFirstFrame = () => {
+      firstFrameRendered.value = true
+      loadingStep.value = 4
+      console.log('[DevicePlayer] WebRTC first frame rendered')
+    }
+    videoRef.value.onloadeddata = markFirstFrame
+    videoRef.value.onplaying = markFirstFrame
     console.log('[DevicePlayer] WebRTC video track attached')
   }
 }
@@ -761,6 +769,10 @@ function handleStateChange(state: ConnectionState) {
 
   if (state === 'connecting') {
     loadingText.value = '连接中...'
+    if (loadingStep.value < 2) loadingStep.value = 2
+  } else if (state === 'connected') {
+    loadingText.value = '等待视频流...'
+    if (loadingStep.value < 3) loadingStep.value = 3
   }
 }
 
@@ -789,7 +801,7 @@ function getObjectFitContentRect(el: HTMLElement, naturalWidth: number, naturalH
 }
 
 function screenToDevice(screenX: number, screenY: number): { x: number; y: number } {
-  const targetEl = (activeProtocol.value === 'webrtc' || useJmuxer) ? videoRef.value : canvasRef.value
+  const targetEl = activeProtocol.value === 'webrtc' ? videoRef.value : canvasRef.value
   if (!targetEl) return { x: 0, y: 0 }
   const rect = targetEl.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 }
@@ -824,7 +836,7 @@ function screenToDevice(screenX: number, screenY: number): { x: number; y: numbe
  */
 function showTouchIndicator(x: number, y: number) {
   if (!videoWrapperRef.value) return
-  const targetEl = (activeProtocol.value === 'webrtc' || useJmuxer) ? videoRef.value : canvasRef.value
+  const targetEl = activeProtocol.value === 'webrtc' ? videoRef.value : canvasRef.value
   if (!targetEl) return
   const wrapperRect = videoWrapperRef.value.getBoundingClientRect()
   const targetRect = targetEl.getBoundingClientRect()
@@ -1007,7 +1019,7 @@ function handleKeyUp(e: KeyboardEvent) {
 }
 
 function takeScreenshot() {
-  const targetEl = (activeProtocol.value === 'webrtc' || useJmuxer) ? videoRef.value : canvasRef.value
+  const targetEl = activeProtocol.value === 'webrtc' ? videoRef.value : canvasRef.value
   if (!targetEl) return
 
   let dataUrl: string
@@ -1155,6 +1167,11 @@ defineExpose({
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.webrtc-video.video-fade-in {
+  opacity: 1;
 }
 .video-canvas {
   display: block;
@@ -1162,6 +1179,11 @@ defineExpose({
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.video-canvas.video-fade-in {
+  opacity: 1;
 }
 .touch-indicator {
   position: absolute;
@@ -1186,9 +1208,146 @@ defineExpose({
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.8);
+  background: rgba(0, 0, 0, 0.85);
   color: #fff;
   gap: 16px;
+  z-index: 10;
+}
+.loading-overlay {
+  gap: 24px;
+}
+.loading-fade-leave-active {
+  transition: opacity 0.6s ease;
+}
+.loading-fade-leave-to {
+  opacity: 0;
+}
+.phone-skeleton {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.phone-frame {
+  position: relative;
+  width: 80px;
+  height: 140px;
+  border: 2px solid rgba(64, 158, 255, 0.5);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+.phone-screen {
+  position: absolute;
+  top: 8px;
+  left: 6px;
+  right: 6px;
+  bottom: 8px;
+  border-radius: 6px;
+  background: rgba(64, 158, 255, 0.05);
+  overflow: hidden;
+}
+.screen-glow {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(64, 158, 255, 0.15), rgba(103, 194, 58, 0.1), rgba(64, 158, 255, 0.15));
+  background-size: 200% 200%;
+  animation: glow-shift 2s ease-in-out infinite;
+  border-radius: 6px;
+}
+@keyframes glow-shift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+.screen-scanline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 30%;
+  background: linear-gradient(180deg, transparent, rgba(64, 158, 255, 0.12), transparent);
+  animation: scanline-move 1.8s ease-in-out infinite;
+}
+@keyframes scanline-move {
+  0% { top: -30%; }
+  100% { top: 100%; }
+}
+.phone-notch {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 24px;
+  height: 4px;
+  background: rgba(64, 158, 255, 0.4);
+  border-radius: 0 0 4px 4px;
+}
+.loading-info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.loading-steps {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+.step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0.3;
+  transition: opacity 0.3s ease;
+}
+.step.active {
+  opacity: 1;
+}
+.step-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3);
+  transition: all 0.3s ease;
+  flex-shrink: 0;
+}
+.step.active .step-dot {
+  background: #409eff;
+  box-shadow: 0 0 8px rgba(64, 158, 255, 0.6);
+  animation: dot-pulse 1s ease-in-out infinite;
+}
+.step.done .step-dot {
+  background: #67c23a;
+  box-shadow: 0 0 6px rgba(103, 194, 58, 0.5);
+  animation: none;
+}
+@keyframes dot-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.3); }
+}
+.step-text {
+  font-size: 12px;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.7);
+}
+.step.active .step-text {
+  color: #fff;
+}
+.step.done .step-text {
+  color: #67c23a;
+}
+.step-line {
+  width: 20px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.15);
+  margin: 0 6px;
+  transition: background 0.3s ease;
+}
+.step-line.active {
+  background: rgba(64, 158, 255, 0.5);
+}
+.loading-hint {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+  margin: 0;
 }
 .control-bar {
   display: flex;

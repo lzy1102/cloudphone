@@ -55,6 +55,10 @@ class StreamConnection:
     _monitor_task: Optional[asyncio.Task] = None  # 连接监控任务
     _receive_task: Optional[asyncio.Task] = None  # 控制消息接收任务
 
+    # 关键帧缓存 — User连接时立即发送，避免黑屏等待
+    _last_keyframe: Optional[bytes] = None  # 缓存最近的关键帧（含SPS/PPS的完整二进制消息）
+    _last_keyframe_time: float = 0
+
 
 class StreamServerClient:
     """
@@ -117,18 +121,125 @@ class StreamServerClient:
         logger.info(f"[WS_CONNECT] fps: {fps}, bitrate: {bitrate}")
 
         async with self._lock:
-            # Check if already connected
             if device_id in self._connections:
                 conn = self._connections[device_id]
-                # 检查 scrcpy 是否真的还在工作，不能只看 WebSocket 连接状态
                 scrcpy_alive = conn._scrcpy_started and self._scrcpy_manager and self._scrcpy_manager.is_capturing(device_id)
-                if conn.connected and scrcpy_alive:
-                    logger.warning(f"[WS_CONNECT] 设备 {device_id} 已连接且 scrcpy 正常，跳过")
+                ws_alive = conn.connected and conn.websocket and not conn.websocket.closed
+                task_running = conn._task and not conn._task.done()
+                session_key_changed = conn.session_key and session_key and conn.session_key != session_key
+                logger.info(f"[WS_CONNECT] 设备 {device_id} 已有连接: ws_alive={ws_alive}, scrcpy_alive={scrcpy_alive}, conn.connected={conn.connected}, stop_event={conn._stop_event.is_set()}, task_running={task_running}, session_key_changed={session_key_changed}")
+
+                if session_key_changed:
+                    logger.warning(f"[WS_CONNECT] 设备 {device_id} session_key 已变更，必须断开旧连接重连")
+                    if scrcpy_alive and not ws_alive:
+                        pass
+                    elif scrcpy_alive and ws_alive:
+                        try:
+                            old_ws = conn.websocket
+                            if old_ws and not old_ws.closed:
+                                await old_ws.close()
+                        except Exception:
+                            pass
+
+                        try:
+                            if conn._monitor_task and not conn._monitor_task.done():
+                                conn._monitor_task.cancel()
+                            if conn._receive_task and not conn._receive_task.done():
+                                conn._receive_task.cancel()
+
+                            session = await self._ensure_session()
+                            websocket = await session.ws_connect(
+                                stream_url,
+                                max_msg_size=10 * 1024 * 1024,
+                                heartbeat=30,
+                            )
+                            conn.websocket = websocket
+                            conn.stream_url = stream_url
+                            conn.session_key = session_key
+                            conn.connected = True
+                            conn._stop_event.clear()
+                            conn._retry_count = 0
+
+                            monitor_task = asyncio.create_task(self._monitor_connection(conn, fps, bitrate))
+                            conn._monitor_task = monitor_task
+                            receive_task = asyncio.create_task(self._receive_control_messages(conn))
+                            conn._receive_task = receive_task
+
+                            logger.info(f"[WS_CONNECT] ✓ session_key 变更，WebSocket 重建成功，scrcpy 继续推流")
+
+                            # 发送缓存的关键帧 — 新User连接时立即显示画面，避免黑屏
+                            if conn._last_keyframe:
+                                try:
+                                    await conn.websocket.send_bytes(conn._last_keyframe)
+                                    logger.info(f"[WS_CONNECT] 已发送缓存关键帧 ({len(conn._last_keyframe)} bytes, "
+                                               f"缓存于 {time.time() - conn._last_keyframe_time:.1f}s 前)")
+                                except Exception as e:
+                                    logger.warning(f"[WS_CONNECT] 发送缓存关键帧失败: {e}")
+
+                            return True
+                        except Exception as e:
+                            logger.error(f"[WS_CONNECT] ✗ session_key 变更，WebSocket 重建失败: {e}，将完全重建连接")
+                            await self._cleanup_connection(device_id)
+                    else:
+                        await self._cleanup_connection(device_id)
+                elif ws_alive and scrcpy_alive:
+                    logger.warning(f"[WS_CONNECT] 设备 {device_id} 已连接且 scrcpy 正常，跳过重复连接")
                     return True
-                else:
-                    # 旧连接 scrcpy 已死或 WebSocket 已断，必须清理重建
-                    logger.warning(f"[WS_CONNECT] 清理旧连接: {device_id}, connected={conn.connected}, scrcpy_alive={scrcpy_alive}")
-                    await self._cleanup_connection(device_id)
+                elif task_running and not conn._stop_event.is_set() and ws_alive:
+                    logger.warning(f"[WS_CONNECT] 设备 {device_id} 连接任务仍在运行中且 WebSocket 正常，跳过重复连接")
+                    return True
+
+                if scrcpy_alive and not ws_alive:
+                    logger.warning(f"[WS_CONNECT] 设备 {device_id} scrcpy 正常但 WebSocket 已断开，只重建 WebSocket")
+                    try:
+                        old_ws = conn.websocket
+                        if old_ws and not old_ws.closed:
+                            await old_ws.close()
+                    except Exception:
+                        pass
+
+                    try:
+                        if conn._monitor_task and not conn._monitor_task.done():
+                            conn._monitor_task.cancel()
+                        if conn._receive_task and not conn._receive_task.done():
+                            conn._receive_task.cancel()
+
+                        session = await self._ensure_session()
+                        websocket = await session.ws_connect(
+                            stream_url,
+                            max_msg_size=10 * 1024 * 1024,
+                            heartbeat=30,
+                        )
+                        conn.websocket = websocket
+                        conn.stream_url = stream_url
+                        conn.session_key = session_key
+                        conn.connected = True
+                        conn._stop_event.clear()
+                        conn._retry_count = 0
+
+                        monitor_task = asyncio.create_task(self._monitor_connection(conn, fps, bitrate))
+                        conn._monitor_task = monitor_task
+                        receive_task = asyncio.create_task(self._receive_control_messages(conn))
+                        conn._receive_task = receive_task
+
+                        logger.info(f"[WS_CONNECT] ✓ WebSocket 重建成功，scrcpy 继续推流")
+
+                        # 发送缓存的关键帧 — 新User连接时立即显示画面，避免黑屏
+                        if conn._last_keyframe:
+                            try:
+                                await conn.websocket.send_bytes(conn._last_keyframe)
+                                logger.info(f"[WS_CONNECT] 已发送缓存关键帧 ({len(conn._last_keyframe)} bytes, "
+                                           f"缓存于 {time.time() - conn._last_keyframe_time:.1f}s 前)")
+                            except Exception as e:
+                                logger.warning(f"[WS_CONNECT] 发送缓存关键帧失败: {e}")
+
+                        return True
+                    except Exception as e:
+                        logger.error(f"[WS_CONNECT] ✗ WebSocket 重建失败: {e}，将完全重建连接")
+                        await self._cleanup_connection(device_id)
+
+                logger.warning(f"[WS_CONNECT] 清理旧连接: {device_id}, connected={conn.connected}, scrcpy_alive={scrcpy_alive}")
+                await self._cleanup_connection(device_id)
 
             # Build WebSocket URL
             # stream_url from API Gateway already contains session_key
@@ -244,6 +355,11 @@ class StreamServerClient:
             """Handle video frame from scrcpy with latency optimization and backpressure control"""
             nonlocal frame_count, dropped_frames, backpressure_drops
             if not conn.connected or not conn.websocket or conn.websocket.closed:
+                if frame_count <= 5 or frame_count % 100 == 0:
+                    logger.info(f"[FRAME] WebSocket 断开，停止 scrcpy 采集: conn.connected={conn.connected}, ws_closed={conn.websocket.closed if conn.websocket else 'no_ws'}, device={conn.device_id}")
+                conn.connected = False
+                if self._scrcpy_manager and self._scrcpy_manager.is_capturing(conn.device_id):
+                    asyncio.create_task(self._scrcpy_manager.stop_capture(conn.device_id, adb_serial))
                 return
 
             try:
@@ -277,7 +393,8 @@ class StreamServerClient:
                     logger.info(f"[FRAME] 设备 {conn.device_id} 帧 #{frame_count}: "
                                f"类型={'关键帧' if frame.is_keyframe else 'P帧'}, "
                                f"大小={len(frame.data)} bytes, "
-                               f"丢帧={dropped_frames + backpressure_drops}")
+                               f"丢帧={dropped_frames + backpressure_drops}, "
+                               f"ws_alive={not conn.websocket.closed if conn.websocket else False}")
 
                 # Build frame header - 添加时间戳用于延迟跟踪
                 header = {
@@ -295,6 +412,11 @@ class StreamServerClient:
 
                 # Send: [header_len(4)][header][frame_data]
                 message = header_len + header_bytes + frame.data
+
+                # 缓存关键帧 — User连接时立即发送，避免黑屏等待
+                if frame.is_keyframe:
+                    conn._last_keyframe = message
+                    conn._last_keyframe_time = current_time
 
                 # 非阻塞发送
                 await conn.websocket.send_bytes(message)
@@ -335,13 +457,34 @@ class StreamServerClient:
 
                 # Wait for connection to close or scrcpy to stop
                 logger.info(f"[SCRCPY] 开始推流循环，等待连接关闭...")
-                startup_grace_period = True  # scrcpy 启动保护期
+                startup_grace_period = True
                 scrcpy_restart_count = 0
-                max_consecutive_failures = 5  # 连续失败最大次数
+                max_consecutive_failures = 5
                 consecutive_failures = 0
+                ws_disconnect_time = None
+                ws_reconnect_timeout = 10
+                scrcpy_base_delay = 2.0
+                scrcpy_max_delay = 60.0
+                container_restart_threshold = 3
 
-                while conn.connected and not conn._stop_event.is_set():
-                    # 检查 scrcpy 是否还在工作
+                while not conn._stop_event.is_set():
+                    if not conn.connected:
+                        if ws_disconnect_time is None:
+                            ws_disconnect_time = time.time()
+                            logger.info(f"[SCRCPY_LOOP] 设备 {conn.device_id} WebSocket 断开，等待重连 (最多 {ws_reconnect_timeout}s)")
+                        
+                        elapsed = time.time() - ws_disconnect_time
+                        if elapsed > ws_reconnect_timeout:
+                            logger.warning(f"[SCRCPY_LOOP] 设备 {conn.device_id} WebSocket 重连超时 ({elapsed:.1f}s)，退出推流循环")
+                            break
+                        
+                        await asyncio.sleep(0.5)
+                        continue
+                    else:
+                        if ws_disconnect_time is not None:
+                            logger.info(f"[SCRCPY_LOOP] 设备 {conn.device_id} WebSocket 已恢复，继续推流")
+                            ws_disconnect_time = None
+
                     if self._scrcpy_manager and not self._scrcpy_manager.is_capturing(conn.device_id):
                         if startup_grace_period:
                             startup_grace_period = False
@@ -349,39 +492,16 @@ class StreamServerClient:
                             if self._scrcpy_manager and self._scrcpy_manager.is_capturing(conn.device_id):
                                 continue
 
-                        # scrcpy 停止了，但 WebSocket 还在
-                        # 尝试只重启 scrcpy，不断开 WebSocket
-                        scrcpy_restart_count += 1
-                        consecutive_failures += 1
-                        if consecutive_failures <= max_consecutive_failures:
-                            logger.warning(f"[SCRCPY] scrcpy 采集已停止，尝试第 {scrcpy_restart_count} 次重启 (连续失败 {consecutive_failures}/{max_consecutive_failures})")
-                            try:
-                                await scrcpy_manager.stop_capture(conn.device_id, adb_serial)
-                                conn._scrcpy_started = False
-                                await asyncio.sleep(0.5)
-                                
-                                scrcpy_success = await scrcpy_manager.start_capture(
-                                    device_id=conn.device_id,
-                                    device_serial=adb_serial,
-                                    frame_callback=frame_callback,
-                                )
-                                if scrcpy_success:
-                                    conn._scrcpy_started = True
-                                    startup_grace_period = True
-                                    consecutive_failures = 0  # 重置连续失败计数
-                                    logger.info(f"[SCRCPY] ✓ scrcpy 重启成功 (第 {scrcpy_restart_count} 次)")
-                                    continue
-                                else:
-                                    logger.warning(f"[SCRCPY] scrcpy 重启失败")
-                            except Exception as e:
-                                logger.error(f"[SCRCPY] scrcpy 重启异常: {e}")
-
-                        # 超过最大连续失败次数，触发 WebSocket 重连
-                        logger.error(f"[SCRCPY] ⚠️ scrcpy 连续重启失败 {consecutive_failures} 次，触发重连")
+                        # scrcpy 停止后不再重启，直接退出推流循环
+                        # 原因：scrcpy 停止通常是因为 WebSocket 断开导致帧无处发送
+                        # 重启 scrcpy 只会重复同样的超时问题
+                        # 让 MONITOR 或新的 stream.start 命令来重新建立连接
+                        logger.info(f"[SCRCPY_LOOP] 设备 {conn.device_id} scrcpy 已停止，退出推流循环 "
+                                   f"(connected={conn.connected}, ws_alive={conn.websocket and not conn.websocket.closed})")
                         conn.connected = False
+                        conn._reconnect_enabled = False
                         break
 
-                    # 启动保护期（scrcpy 启动后 3 秒内不响应断开信号）
                     if startup_grace_period:
                         await asyncio.sleep(0.2)
                     else:
@@ -414,6 +534,86 @@ class StreamServerClient:
                 conn._scrcpy_started = False
                 logger.info(f"[SCRCPY] ✓ scrcpy 已停止")
             logger.info(f"[SCRCPY] ====== scrcpy 采集结束 ======")
+
+    async def _check_gpu_health(self, adb_serial: str) -> bool:
+        """
+        检查设备 GPU/SurfaceFlinger 健康状态
+        通过 logcat 检测 dequeueBuffer 错误，判断 GPU 是否损坏
+
+        Returns:
+            True = GPU 健康, False = GPU 异常
+        """
+        try:
+            scrcpy_manager = self._get_scrcpy_manager()
+            adb_path = scrcpy_manager.adb_path if scrcpy_manager else "adb"
+
+            cmd = [
+                adb_path, "-s", adb_serial,
+                "shell", "logcat -d -t 50 -s CompositionEngine:E 2>/dev/null | grep -c dequeueBuffer"
+            ]
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=5.0)
+            count_str = stdout.decode().strip()
+            count = int(count_str) if count_str.isdigit() else 0
+
+            if count > 5:
+                logger.error(f"[GPU_HEALTH] 设备 {adb_serial} dequeueBuffer 错误计数: {count}，GPU 状态异常")
+                return False
+            elif count > 0:
+                logger.warning(f"[GPU_HEALTH] 设备 {adb_serial} dequeueBuffer 错误计数: {count}，GPU 状态不稳定")
+                return True
+
+            return True
+        except asyncio.TimeoutError:
+            logger.warning(f"[GPU_HEALTH] 检查超时，假定 GPU 正常")
+            return True
+        except Exception as e:
+            logger.warning(f"[GPU_HEALTH] 检查失败: {e}，假定 GPU 正常")
+            return True
+
+    async def _restart_device_container(self, device_id: str, android_manager) -> bool:
+        """
+        重启设备的 redroid 容器以恢复 GPU 状态
+
+        Args:
+            device_id: 设备 ID
+            android_manager: Android 管理器实例
+
+        Returns:
+            是否成功重启
+        """
+        try:
+            logger.warning(f"[CONTAINER_RESTART] 正在重启设备 {device_id} 的容器...")
+            container_info = await android_manager.get_device(device_id)
+            if not container_info:
+                logger.error(f"[CONTAINER_RESTART] 找不到设备 {device_id}")
+                return False
+
+            container_name = f"cloudphone-{device_id}"
+
+            process = await asyncio.create_subprocess_exec(
+                "docker", "restart", container_name,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=60.0)
+            if process.returncode == 0:
+                logger.info(f"[CONTAINER_RESTART] ✓ 容器 {container_name} 重启成功")
+                return True
+            else:
+                error_msg = stderr.decode().strip()
+                logger.error(f"[CONTAINER_RESTART] ✗ 容器重启失败: {error_msg}")
+                return False
+        except asyncio.TimeoutError:
+            logger.error(f"[CONTAINER_RESTART] ✗ 重启容器超时")
+            return False
+        except Exception as e:
+            logger.error(f"[CONTAINER_RESTART] ✗ 重启容器异常: {e}")
+            return False
 
     async def _monitor_connection(
         self,
@@ -457,14 +657,29 @@ class StreamServerClient:
             logger.info(f"[MONITOR] 设备 {device_id} 监控任务被取消")
             return
 
-        # 连接断开，触发重连
-        if self._reconnect_enabled and not conn._stop_event.is_set():
+        if conn._stop_event.is_set():
+            logger.info(f"[MONITOR] 设备 {device_id} 已停止（用户主动断开），不重连")
+            return
+
+        scrcpy_alive = conn._scrcpy_started and self._scrcpy_manager and self._scrcpy_manager.is_capturing(device_id)
+        if scrcpy_alive:
+            logger.info(f"[MONITOR] 设备 {device_id} scrcpy 仍在工作，等待外部重建 WebSocket (最多 10s)")
+            for _ in range(20):
+                if conn.connected or conn._stop_event.is_set():
+                    return
+                if not (conn._scrcpy_started and self._scrcpy_manager and self._scrcpy_manager.is_capturing(device_id)):
+                    logger.info(f"[MONITOR] 设备 {device_id} scrcpy 已停止，不再等待")
+                    break
+                await asyncio.sleep(0.5)
+            if conn.connected:
+                return
+            logger.warning(f"[MONITOR] 设备 {device_id} 等待 WebSocket 重建超时，触发重连")
+
+        if conn._reconnect_enabled and self._reconnect_enabled:
             logger.info(f"[MONITOR] 启动设备 {device_id} 的自动重连")
             await self._reconnect(conn, fps, bitrate)
-        elif conn._stop_event.is_set():
-            logger.info(f"[MONITOR] 设备 {device_id} 已停止（用户主动断开），不重连")
         else:
-            logger.info(f"[MONITOR] 设备 {device_id} 不重连（已禁用或已停止）")
+            logger.info(f"[MONITOR] 设备 {device_id} 不重连（conn._reconnect_enabled={conn._reconnect_enabled}, self._reconnect_enabled={self._reconnect_enabled}）")
 
     async def _request_new_session_key(self, device_id: str) -> Optional[dict]:
         """
@@ -557,25 +772,27 @@ class StreamServerClient:
                 else:
                     logger.info(f"[RECONNECT] 设备 {device_id} 仍是旧连接，继续重连流程")
 
-            # 先获取新的 session_key 和 stream_url
-            session_info = await self._request_new_session_key(device_id)
+            # 复用现有的 session_key 和 stream_url，不请求新的
+            # 请求新 session_key 会触发 GenerateSessionTokens → 发送 stream.start → 重复连接
+            session_key_to_use = conn.session_key
+            stream_url_to_use = conn.stream_url
             
-            if not session_info:
-                logger.warning(f"[RECONNECT] 无法获取新的 session_key，重连失败")
-                continue
+            if not session_key_to_use or not stream_url_to_use:
+                logger.warning(f"[RECONNECT] 设备 {device_id} 没有可用的 session_key/stream_url，尝试请求新的")
+                session_info = await self._request_new_session_key(device_id)
+                if not session_info:
+                    logger.warning(f"[RECONNECT] 无法获取新的 session_key，重连失败")
+                    continue
+                session_key_to_use = session_info["session_key"]
+                stream_url_to_use = session_info.get("stream_url")
+                if not stream_url_to_use:
+                    base_url = conn.stream_url.split("?")[0] if "?" in conn.stream_url else conn.stream_url
+                    if not base_url or "ws://" not in base_url:
+                        settings = get_settings()
+                        base_url = f"ws://{settings.stream_host}:8081/ws/agent"
+                    stream_url_to_use = f"{base_url}?session_key={session_key_to_use}"
             
-            logger.info(f"[RECONNECT] 使用新的 session_key 和 stream_url 进行重连")
-            session_key_to_use = session_info["session_key"]
-            stream_url_to_use = session_info.get("stream_url")
-            
-            if not stream_url_to_use:
-                # 如果没有返回 stream_url，使用基础 URL + session_key 构建
-                base_url = conn.stream_url.split("?")[0] if "?" in conn.stream_url else conn.stream_url
-                if not base_url or "ws://" not in base_url:
-                    settings = get_settings()
-                    base_url = f"ws://{settings.stream_host}:8081/ws/agent"
-                stream_url_to_use = f"{base_url}?session_key={session_key_to_use}"
-                logger.info(f"[RECONNECT] 构建 stream_url: {stream_url_to_use[:100]}...")
+            logger.info(f"[RECONNECT] 使用现有 session_key 进行重连")
 
             # 清理旧连接
             await self._cleanup_connection(device_id)
@@ -663,8 +880,15 @@ class StreamServerClient:
                 del scrcpy_manager._clients[device_id]
             conn._scrcpy_started = False
 
-        # 给 scrcpy 进程一点时间退出
-        await asyncio.sleep(0.3)
+        # 给 scrcpy 进程一点时间退出 - 轮询验证确保真正停止
+        for attempt in range(15):
+            await asyncio.sleep(0.2)
+            scrcpy_stopped = not scrcpy_manager.is_capturing(device_id)
+            if scrcpy_stopped:
+                logger.info(f"[CLEANUP] scrcpy 已停止 (等待 {attempt + 1} 次)")
+                break
+        else:
+            logger.warning(f"[CLEANUP] scrcpy 停止等待超时，强制继续")
 
         # Close WebSocket
         if conn.websocket and not conn.websocket.closed:
@@ -710,6 +934,13 @@ class StreamServerClient:
                             await conn.websocket.send_json({"type": "pong"})
                         elif msg_type == "connect":
                             logger.debug(f"[CONTROL] Connect acknowledged for {device_id}")
+                        elif msg_type == "request_key_frame":
+                            if conn._last_keyframe:
+                                try:
+                                    await conn.websocket.send_bytes(conn._last_keyframe)
+                                    logger.info(f"[CONTROL] Sent cached keyframe ({len(conn._last_keyframe)} bytes) on request")
+                                except Exception as e:
+                                    logger.warning(f"[CONTROL] Failed to send keyframe: {e}")
                         elif msg_type == "user_disconnected":
                             logger.info(f"[CONTROL] 用户主动断开设备 {device_id} 的连接")
                             # 用户主动断开，设置停止事件以防止自动重连
@@ -741,12 +972,13 @@ class StreamServerClient:
         except Exception as e:
             logger.error(f"[CONTROL] 接收控制消息异常, device_id: {device_id}, error: {e}")
         finally:
-            # 无论因何种原因退出，都设置 _stop_event 阻止 monitor 自动重连
-            # 场景：WebSocket 被 Stream Server 关闭（用户断开后服务端断开 Agent WebSocket），
-            # 但 user_disconnected 消息可能还没到达或根本没发。
-            # 不设置 _stop_event 的话，monitor 会认为是临时断网而触发重连 → 死循环。
-            conn._stop_event.set()
-            logger.info(f"[CONTROL] 控制消息接收器已停止, device_id: {device_id}")
+            if conn._stop_event.is_set():
+                # 主动断开：用户主动断开或外部调用 disconnect，不触发重连
+                logger.info(f"[CONTROL] 控制消息接收器已停止 (主动断开，不触发重连), device_id: {device_id}")
+            else:
+                # 意外断开：WebSocket 异常断开，需要触发重连
+                conn.connected = False
+                logger.info(f"[CONTROL] 控制消息接收器已停止 (意外断开，将触发重连), device_id: {device_id}")
 
     async def send_input(self, device_id: str, input_type: str, data: dict) -> bool:
         """
@@ -768,7 +1000,10 @@ class StreamServerClient:
                 x_raw = data.get("x", 0)
                 y_raw = data.get("y", 0)
 
-                # 前端发送归一化坐标 (0-10000)，用 scrcpy 真实分辨率转换为像素
+                if x_raw is None or y_raw is None:
+                    logger.warning(f"[INPUT] touch with None coords, skipping: x={x_raw}, y={y_raw}, device_id={device_id}")
+                    return False
+
                 client = scrcpy_manager.get_client(device_id)
                 x = int(x_raw)
                 y = int(y_raw)

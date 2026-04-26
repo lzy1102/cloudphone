@@ -164,7 +164,6 @@
           <el-select v-model="scriptForm.language" style="width: 100%">
             <el-option label="可视化脚本" value="visual" />
             <el-option label="Python" value="python" />
-            <el-option label="JavaScript" value="javascript" />
           </el-select>
         </el-form-item>
         <el-form-item label="描述">
@@ -179,7 +178,7 @@
               :auto-upload="false"
               :on-change="handleFileChange"
               :show-file-list="false"
-              accept=".py,.js,.json,.txt"
+              accept=".py,.json,.txt"
             >
               <el-button type="info" size="small">
                 <el-icon><Upload /></el-icon>
@@ -559,7 +558,6 @@ function getLanguageColor(lang: string): '' | 'success' | 'warning' | 'info' | '
   const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger' | 'primary'> = {
     visual: 'primary',
     python: 'danger',
-    javascript: 'warning',
   }
   return map[lang] || 'info'
 }
@@ -568,7 +566,6 @@ function getLanguageText(lang: string) {
   const map: Record<string, string> = {
     visual: '可视化',
     python: 'Python',
-    javascript: 'JavaScript',
   }
   return map[lang] || lang
 }
@@ -599,7 +596,6 @@ function getContentPlaceholder(): string {
   const placeholders: Record<string, string> = {
     visual: '[\n  {"type": "tap", "params": {"x": 540, "y": 960}},\n  {"type": "wait", "params": {"duration": 1000}}\n]',
     python: 'import asyncio\n\nasync def main():\n    await tap(540, 960)\n    await wait(1000)\n    await text("Hello")\n\nasyncio.run(main())',
-    javascript: 'async function main() {\n  await tap(540, 960);\n  await wait(1000);\n  await text("Hello");\n}\n\nmain();',
   }
   return placeholders[scriptForm.language] || '请输入脚本内容'
 }

@@ -3,18 +3,16 @@
  */
 
 export enum MessageType {
-  // 控制消息
   CONNECT = 'connect',
   DISCONNECT = 'disconnect',
   PING = 'ping',
   PONG = 'pong',
 
-  // 视频流
   VIDEO_FRAME = 'video_frame',
   STREAM_START = 'stream_start',
   STREAM_STOP = 'stream_stop',
+  REQUEST_KEY_FRAME = 'request_key_frame',
 
-  // 输入事件
   TOUCH = 'touch',
   KEY = 'key',
   TEXT = 'text',
@@ -246,6 +244,12 @@ export class DeviceWebSocketClient {
       ...event,
       duration: event.duration || 300,
     })
+  }
+
+  requestKeyFrame(): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.send(MessageType.REQUEST_KEY_FRAME, {})
+    }
   }
 
   /**

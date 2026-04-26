@@ -18,8 +18,6 @@ from automation.image_matcher import ImageMatcher
 
 class ScriptLanguage(str, Enum):
     PYTHON = "python"
-    JAVASCRIPT = "javascript"
-    LUA = "lua"
     VISUAL = "visual"
 
 
@@ -144,10 +142,6 @@ class ScriptEngine:
     async def _execute_code_script(self, task: Task) -> None:
         if task.script_language == ScriptLanguage.PYTHON:
             await self._execute_python_script(task)
-        elif task.script_language == ScriptLanguage.JAVASCRIPT:
-            await self._execute_javascript_script(task)
-        elif task.script_language == ScriptLanguage.LUA:
-            raise NotImplementedError("Lua script execution is not supported yet")
         else:
             raise ValueError(f"Unsupported script language: {task.script_language}")
 
@@ -158,12 +152,8 @@ class ScriptEngine:
             cmd = "python"
         await self._run_subprocess(cmd, wrapper, task, timeout)
 
-    async def _execute_javascript_script(self, task: Task, timeout: int = 300) -> None:
-        wrapper = _build_javascript_wrapper(task.device_id, task.script_content)
-        await self._run_subprocess("node", wrapper, task, timeout)
-
     async def _run_subprocess(self, cmd: str, code: str, task: Task, timeout: int) -> None:
-        suffix = ".py" if "python" in cmd else ".js"
+        suffix = ".py"
         with tempfile.NamedTemporaryFile(mode="w", suffix=suffix, delete=False, encoding="utf-8") as f:
             f.write(code)
             script_path = f.name
@@ -445,13 +435,6 @@ async def main():
 asyncio.run(main())
 '''
 
-JAVASCRIPT_WRAPPER = '''\
-(async () => {{
-{body}
-}})();
-'''
-
-
 def _build_python_wrapper(device_id: str, user_code: str, device_manager) -> str:
     import os
     agent_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -461,8 +444,3 @@ def _build_python_wrapper(device_id: str, user_code: str, device_manager) -> str
         agent_path=agent_path,
         body=indented,
     )
-
-
-def _build_javascript_wrapper(device_id: str, user_code: str) -> str:
-    indented = "\n".join("  " + line for line in user_code.strip().split("\n"))
-    return JAVASCRIPT_WRAPPER.format(body=indented)

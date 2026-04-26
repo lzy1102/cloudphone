@@ -934,6 +934,13 @@ class StreamServerClient:
                             await conn.websocket.send_json({"type": "pong"})
                         elif msg_type == "connect":
                             logger.debug(f"[CONTROL] Connect acknowledged for {device_id}")
+                        elif msg_type == "request_key_frame":
+                            if conn._last_keyframe:
+                                try:
+                                    await conn.websocket.send_bytes(conn._last_keyframe)
+                                    logger.info(f"[CONTROL] Sent cached keyframe ({len(conn._last_keyframe)} bytes) on request")
+                                except Exception as e:
+                                    logger.warning(f"[CONTROL] Failed to send keyframe: {e}")
                         elif msg_type == "user_disconnected":
                             logger.info(f"[CONTROL] 用户主动断开设备 {device_id} 的连接")
                             # 用户主动断开，设置停止事件以防止自动重连

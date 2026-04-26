@@ -61,7 +61,6 @@ class NatsClient:
         streams = {
             "AGENTS": ["agent.>"],      # Agent 注册、心跳
             "DEVICES": ["device.>"],    # 设备状态、指标
-            "COMMANDS": ["command.>"],  # 命令
             "EVENTS": ["event.>"],      # 事件
             "STORAGE": ["storage.>"],   # 存储请求
         }
@@ -73,6 +72,27 @@ class NatsClient:
             except Exception as e:
                 if "stream already exists" not in str(e).lower():
                     logger.warning(f"Stream {stream_name}: {e}")
+
+        for obsolete in ["COMMANDS"]:
+            try:
+                await self._js.delete_stream(name=obsolete)
+                logger.info(f"Deleted obsolete stream: {obsolete}")
+            except Exception:
+                pass
+
+    _STREAM_MAP = {
+        "agent.": "AGENTS",
+        "device.": "DEVICES",
+        "event.": "EVENTS",
+        "storage.": "STORAGE",
+    }
+
+    def _subject_to_stream(self, subject: str) -> str:
+        """根据 subject 前缀推断 JetStream stream 名称"""
+        for prefix, stream_name in self._STREAM_MAP.items():
+            if subject.startswith(prefix):
+                return stream_name
+        return subject.split(".")[0].upper()
 
     # ==================== 发布消息 ====================
 
@@ -143,39 +163,30 @@ class NatsClient:
             sub = await self._js.subscribe(subject, cb=handler, config=config, manual_ack=True)
             logger.info(f"[NATS_SUB] ✓ 成功订阅 JetStream: {subject}")
         except ServerError as e:
-            # NATS ServerError with err_code 10012 = "deliver policy can not be updated"
-            # This happens when consumer exists with different deliver policy
             logger.warning(f"[NATS_SUB] ServerError: {e}, err_code={getattr(e, 'err_code', None)}")
             err_code = getattr(e, 'err_code', None)
             if err_code == 10012 or "deliver policy" in str(e).lower():
-                # Consumer already exists with different config, delete and recreate
                 logger.warning(f"[NATS_SUB] Consumer {durable} 配置冲突，尝试删除并重建...")
                 try:
-                    # 获取 stream 名称
-                    stream_name = "COMMANDS"
-                    # 删除旧 consumer
+                    stream_name = self._subject_to_stream(subject)
                     await self._js.delete_consumer(stream_name, durable)
                     logger.info(f"[NATS_SUB] ✓ 已删除旧 consumer: {durable}")
-                    # 重新创建
                     sub = await self._js.subscribe(subject, cb=handler, config=config, manual_ack=True)
                     logger.info(f"[NATS_SUB] ✓ 重建 consumer 成功: {subject}")
                 except Exception as e2:
                     logger.warning(f"[NATS_SUB] 删除 consumer 失败，使用无 durable 配置: {e2}")
-                    # Fall back to non-durable subscription
                     sub = await self._js.subscribe(subject, cb=handler, manual_ack=True)
                     logger.info(f"[NATS_SUB] ✓ 使用非 durable 订阅: {subject}")
             else:
                 logger.error(f"[NATS_SUB] ✗ 订阅失败: {e}")
                 raise
         except Exception as e:
-            # Catch any other exceptions
             error_str = str(e).lower()
             logger.warning(f"[NATS_SUB] 其他异常: {e}")
             if "consumer name already in use" in error_str or "deliver policy" in error_str:
-                # Consumer already exists, try to delete and recreate
                 logger.warning(f"[NATS_SUB] Consumer {durable} 已存在，尝试删除并重建...")
                 try:
-                    stream_name = "COMMANDS"
+                    stream_name = self._subject_to_stream(subject)
                     await self._js.delete_consumer(stream_name, durable)
                     logger.info(f"[NATS_SUB] ✓ 已删除旧 consumer: {durable}")
                     sub = await self._js.subscribe(subject, cb=handler, config=config, manual_ack=True)
@@ -230,13 +241,9 @@ class NatsClient:
         agent_id: str,
         handler: Callable[[Msg], Any],
     ) -> Any:
-        """订阅 Agent 的命令"""
+        """订阅 Agent 的命令（使用核心 NATS 以支持 request-reply）"""
         subject = f"command.{agent_id}.>"
-        return await self.subscribe_jetstream(
-            subject,
-            handler,
-            durable=f"agent-{agent_id}-commands",
-        )
+        return await self._nc.subscribe(subject, cb=handler)
 
     async def publish_event(
         self,

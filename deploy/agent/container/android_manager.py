@@ -4,6 +4,7 @@ Android 容器管理器
 """
 import asyncio
 import os
+import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional
 from dataclasses import dataclass
@@ -140,27 +141,126 @@ class AndroidContainerManager:
     def _check_gpu_support() -> bool:
         """检查宿主机是否有 GPU 设备可供 redroid 使用
 
-        通过检查 /dev/dri/renderD128 是否存在来判断。
-        需要宿主机安装了 GPU 驱动 (Intel i915 / NVIDIA)。
+        优先检测 NVIDIA GPU (renderD129+)，其次检测 Intel GPU (renderD128)。
+        需要宿主机安装了 GPU 驱动。
 
         Returns:
-            True 如果 /dev/dri/renderD128 存在且可读
+            True 如果存在可用的 GPU 设备
         """
-        dri_path = "/dev/dri/renderD128"
-        if not os.path.exists(dri_path):
-            logger.info("GPU not available: /dev/dri/renderD128 does not exist")
-            return False
+        for dri_path in ["/dev/dri/renderD129", "/dev/dri/renderD128"]:
+            if os.path.exists(dri_path):
+                try:
+                    if os.access(dri_path, os.R_OK):
+                        logger.info(f"GPU available: {dri_path} is readable")
+                        return True
+                    else:
+                        logger.info(f"GPU not available: {dri_path} exists but not readable")
+                except Exception as e:
+                    logger.warning(f"GPU check failed for {dri_path}: {e}")
 
+        logger.info("GPU not available: no usable /dev/dri/renderD* device found")
+        return False
+
+    @staticmethod
+    def _detect_gpu_type() -> str:
+        """检测 GPU 类型
+
+        通过读取 /sys/class/drm/renderD{N}/device/vendor 来判断 GPU 厂商。
+        NVIDIA vendor ID = 0x10de, Intel vendor ID = 0x8086。
+
+        Returns:
+            "nvidia" | "intel" | "unknown" | "none"
+        """
+        NVIDIA_VENDOR_ID = "0x10de"
+        INTEL_VENDOR_ID = "0x8086"
+        for i in range(128, 256):
+            dev_path = f"/dev/dri/renderD{i}"
+            if not os.path.exists(dev_path):
+                continue
+            vendor_path = f"/sys/class/drm/renderD{i}/device/vendor"
+            try:
+                with open(vendor_path, "r") as f:
+                    vendor_id = f.read().strip().lower()
+                if vendor_id == NVIDIA_VENDOR_ID:
+                    logger.info(f"Detected NVIDIA GPU at {dev_path} (vendor={vendor_id})")
+                    return "nvidia"
+                elif vendor_id == INTEL_VENDOR_ID:
+                    logger.info(f"Detected Intel GPU at {dev_path} (vendor={vendor_id})")
+                    return "intel"
+                else:
+                    logger.debug(f"renderD{i} vendor={vendor_id} (unknown)")
+                    return "unknown"
+            except Exception:
+                pass
+        logger.info("No GPU detected via /sys/class/drm/")
+        return "none"
+
+    @staticmethod
+    def _is_nouveau_driver() -> bool:
+        """检测是否使用 nouveau 开源驱动
+
+        nouveau 驱动支持 GBM gralloc，可以让 redroid 使用 GPU host 模式。
+        nvidia 闭源驱动的 nvidia-drm 不支持 GBM，只能用 guest 模式。
+
+        优先使用 lsmod，不可用时回退到 /proc/modules。
+
+        Returns:
+            True 如果 NVIDIA GPU 使用 nouveau 驱动
+        """
+        modules_text = ""
         try:
-            if os.access(dri_path, os.R_OK):
-                logger.info("GPU available: /dev/dri/renderD128 is readable")
-                return True
+            result = subprocess.run(
+                ["lsmod"], capture_output=True, text=True, timeout=5
+            )
+            if result.returncode == 0:
+                modules_text = result.stdout
             else:
-                logger.info("GPU not available: /dev/dri/renderD128 exists but not readable")
+                with open("/proc/modules", "r") as f:
+                    modules_text = f.read()
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            try:
+                with open("/proc/modules", "r") as f:
+                    modules_text = f.read()
+            except Exception as e:
+                logger.warning(f"Failed to detect GPU driver: {e}")
                 return False
         except Exception as e:
-            logger.warning(f"GPU check failed: {e}")
+            logger.warning(f"Failed to detect GPU driver: {e}")
             return False
+
+        has_nouveau = "nouveau" in modules_text
+        has_nvidia_drm = "nvidia_drm" in modules_text
+        if has_nouveau and not has_nvidia_drm:
+            logger.info("Detected nouveau driver (no nvidia_drm), GPU host mode available")
+            return True
+        elif has_nvidia_drm:
+            logger.info("Detected nvidia proprietary driver (nvidia_drm), GPU host mode NOT available")
+            return False
+        else:
+            logger.info("No NVIDIA GPU driver loaded (neither nouveau nor nvidia_drm)")
+            return False
+
+    @staticmethod
+    def _find_nvidia_render_node() -> str:
+        """查找 NVIDIA GPU 的 renderD 节点路径
+
+        Returns:
+            renderD 节点路径，如 "/dev/dri/renderD129"，找不到返回空字符串
+        """
+        NVIDIA_VENDOR_ID = "0x10de"
+        for i in range(128, 256):
+            vendor_path = f"/sys/class/drm/renderD{i}/device/vendor"
+            try:
+                with open(vendor_path, "r") as f:
+                    vendor_id = f.read().strip().lower()
+                if vendor_id == NVIDIA_VENDOR_ID:
+                    node = f"/dev/dri/renderD{i}"
+                    logger.info(f"Found NVIDIA GPU render node: {node}")
+                    return node
+            except Exception:
+                pass
+        logger.warning("NVIDIA GPU render node not found")
+        return ""
 
     async def initialize(self):
         """初始化管理器"""
@@ -300,14 +400,10 @@ class AndroidContainerManager:
         if config.internal_network:
             config.internal_network = False
 
-        # 分配端口 - 为每个服务单独分配端口
+        # 分配端口 - 只需要 ADB 端口（视频走 scrcpy + WebSocket，不暴露 VNC）
         adb_port = await self.port_manager.allocate(device_id, PortType.ADB)
-        novnc_port = await self.port_manager.allocate(device_id, PortType.VNC)
-        vnc_port = await self.port_manager.allocate(device_id, PortType.STREAM)  # 使用 STREAM 范围作为 VNC 端口
         ports = {
             PortType.ADB: adb_port,
-            PortType.VNC: novnc_port,
-            PortType.STREAM: vnc_port,
         }
 
         proxy_container_id = None
@@ -341,7 +437,7 @@ class AndroidContainerManager:
                 f"androidboot.redroid_width={width}",
                 f"androidboot.redroid_height={height}",
                 f"androidboot.redroid_dpi={config.dpi or 320}",
-                "androidboot.redroid_fps=60",
+                "androidboot.redroid_fps=30",
                 "androidboot.redroid_net_dns1=8.8.8.8",
                 "androidboot.redroid_net_dns2=8.8.4.4",
                 "androidboot.redroid_gpu_mode=guest",
@@ -350,15 +446,42 @@ class AndroidContainerManager:
                 "persist.adb.tcp.port=5555",
             ]
 
-            # GPU 加速 - 检测到 /dev/dri 时使用 host 模式
-            if self._gpu_supported:
-                # 替换 gpu_mode 为 host
-                container_command = [
-                    cmd if "redroid_gpu_mode" not in cmd
-                    else "androidboot.redroid_gpu_mode=host"
-                    for cmd in container_command
-                ]
-                logger.info("Using GPU host mode for device %s", device_id)
+            # GPU 模式自动检测:
+            # NVIDIA GPU 与 redroid 不兼容（Linux 驱动不支持 Android GBM gralloc），
+            # Intel 集显在多容器下 GBM 也会失败。因此默认使用 guest 模式（软件渲染）。
+            # 可通过环境变量 ANDROID_GPU_MODE 强制覆盖为 host/auto
+            gpu_mode_env = os.environ.get("ANDROID_GPU_MODE", "")
+            gpu_node = ""
+            is_nouveau = self._is_nouveau_driver()
+            nvidia_node = self._find_nvidia_render_node() if is_nouveau else ""
+            gpu_type = self._detect_gpu_type()
+            if gpu_mode_env:
+                gpu_mode = gpu_mode_env
+                logger.info(f"GPU mode overridden by ANDROID_GPU_MODE={gpu_mode} for device {device_id}")
+                if gpu_mode in ("host", "auto") and nvidia_node:
+                    gpu_node = nvidia_node
+                    logger.info(f"NVIDIA GPU with nouveau detected, setting gpu_node={gpu_node}")
+            else:
+                if nvidia_node:
+                    gpu_mode = "host"
+                    gpu_node = nvidia_node
+                    logger.info(f"Using GPU host mode for device {device_id} (NVIDIA GPU with nouveau driver, gpu_node={gpu_node})")
+                elif gpu_type == "intel":
+                    gpu_mode = "host"
+                    logger.info(f"Using GPU host mode for device {device_id} (Intel GPU)")
+                elif gpu_type == "nvidia":
+                    gpu_mode = "guest"
+                    logger.info(f"Using GPU guest mode for device {device_id} (NVIDIA GPU with proprietary driver)")
+                else:
+                    gpu_mode = "guest"
+                    logger.info(f"Using GPU guest mode for device {device_id} (gpu_type={gpu_type})")
+            container_command = [
+                cmd if "redroid_gpu_mode" not in cmd
+                else f"androidboot.redroid_gpu_mode={gpu_mode}"
+                for cmd in container_command
+            ]
+            if gpu_node:
+                container_command.append(f"androidboot.redroid_gpu_node={gpu_node}")
 
             # 构建环境变量
             environment = {
@@ -373,11 +496,9 @@ class AndroidContainerManager:
                 # ADB 连接将使用容器名:端口
                 logger.info(f"Using internal network mode for device {device_id}")
             else:
-                # 传统模式 - 映射端口到宿主机
+                # 传统模式 - 只映射 ADB 端口到宿主机
                 port_mappings = {
-                    "5555/tcp": ports[PortType.ADB],       # ADB
-                    "6080/tcp": ports[PortType.VNC],       # noVNC/Web
-                    "5900/tcp": ports[PortType.STREAM],    # VNC (使用 STREAM 范围)
+                    "5555/tcp": ports[PortType.ADB],
                 }
 
             # 标签
@@ -408,22 +529,23 @@ class AndroidContainerManager:
                 logger.info(f"Using cloudphone network with port mapping for device {device_id}")
 
                 # 数据卷 - 与 vm 项目保持一致，持久化 Android 数据
-                import os
                 data_dir = os.path.join("/data", f"android-{device_id}")
                 container_volumes = {data_dir: "/data"}
 
-                # 准备设备列表 - KVM 支持时添加 /dev/kvm，GPU 支持时添加 /dev/dri
+                # 准备设备列表 - KVM 支持时添加 /dev/kvm
+                # GPU guest 模式不挂载 GPU 设备（软件渲染）
+                # GPU host/auto 模式仅在 ANDROID_GPU_MODE 强制覆盖时使用
                 container_devices = []
                 if self._kvm_supported:
                     container_devices.append("/dev/kvm")
                     logger.info(f"Adding KVM device for device {device_id}")
-                if self._gpu_supported:
+                if self._gpu_supported and gpu_mode in ("host", "auto"):
                     container_devices.append("/dev/dri:/dev/dri")
-                    logger.info(f"Adding GPU device /dev/dri for device {device_id}")
+                    logger.info(f"Adding GPU device /dev/dri for device {device_id} (gpu_mode={gpu_mode})")
+                elif self._gpu_supported:
+                    logger.info(f"GPU guest mode: no GPU device mount needed for device {device_id}")
 
-                # 统一使用 --privileged
-                # KVM 支持时额外挂载 /dev/kvm 设备
-                # KVM 禁用时，依赖宿主机 chmod 000 /dev/kvm 阻止访问，QEMU 自动回退到 TCG 软件模拟
+                cpu_cores = config.cpu_cores if config.cpu_cores > 0 else 2
                 container_id = await self.runtime.create_container(
                     name=f"cloudphone-{device_id}",
                     image=config.image,
@@ -431,7 +553,7 @@ class AndroidContainerManager:
                     environment=environment,
                     ports=container_ports,
                     volumes=container_volumes,
-                    cpu_quota=config.cpu_cores * 100000,
+                    cpu_quota=cpu_cores * 100000,
                     memory_limit=config.memory_mb,
                     labels=labels,
                     network=container_network,
@@ -440,6 +562,40 @@ class AndroidContainerManager:
                     stdin_open=True,
                     tty=True,
                 )
+
+            # 修复 GPU 设备权限 — host/auto 模式下需要
+            if self._gpu_supported and gpu_mode in ("host", "auto"):
+                try:
+                    import subprocess
+                    result = subprocess.run(
+                        ["docker", "exec", container_id, "chmod", "-R", "666", "/dev/dri"],
+                        capture_output=True, text=True, timeout=10
+                    )
+                    if result.returncode == 0:
+                        logger.info(f"Fixed GPU device permissions in container {container_id}")
+                    else:
+                        logger.warning(f"Failed to fix GPU permissions: {result.stderr}")
+                except Exception as e:
+                    logger.warning(f"GPU permission fix failed: {e}")
+
+            # 推送 scrcpy-server.jar 到设备 (guest 和 host 模式都需要)
+            try:
+                import subprocess
+                scrcpy_server_path = "/usr/local/share/scrcpy/scrcpy-server.jar"
+                _adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
+                _adb_port = ports[PortType.ADB]
+                if os.path.exists(scrcpy_server_path):
+                    result = subprocess.run(
+                        ["docker", "exec", "agent-001", "adb", "-s", f"{_adb_host}:{_adb_port}",
+                         "push", scrcpy_server_path, "/data/local/tmp/scrcpy-server.jar"],
+                        capture_output=True, text=True, timeout=30
+                    )
+                    if result.returncode == 0:
+                        logger.info(f"Pushed scrcpy-server.jar to device {device_id}")
+                    else:
+                        logger.warning(f"Failed to push scrcpy-server.jar: {result.stderr}")
+            except Exception as e:
+                logger.warning(f"scrcpy-server.jar push failed: {e}")
 
             # 确定 ADB 连接地址
             # redroid adbd 只绑定 IPv6 :::5555，Docker bridge 网络无法直接转发 IPv4→IPv6
@@ -585,11 +741,16 @@ class AndroidContainerManager:
         else:
             logger.info(f"Using QEMU TCG mode for device {device_id} (no KVM, proxy mode)")
         if self._gpu_supported:
-            cmd.extend(["--device", "/dev/dri:/dev/dri"])
-            logger.info(f"Adding GPU device for device {device_id} (proxy mode)")
+            gpu_mode_env = os.environ.get("ANDROID_GPU_MODE", "")
+            use_host_gpu = gpu_mode_env in ("host", "auto")
+            if use_host_gpu:
+                cmd.extend(["--device", "/dev/dri:/dev/dri"])
+                logger.info(f"Adding GPU device /dev/dri for device {device_id} (proxy mode, gpu_mode={gpu_mode_env})")
+            else:
+                logger.info(f"GPU guest mode: no GPU device mount for device {device_id} (proxy mode)")
 
-        # CPU 限制
-        cmd.extend(["--cpu-quota", str(config.cpu_cores * 100000)])
+        cpu_cores = config.cpu_cores if config.cpu_cores > 0 else 2
+        cmd.extend(["--cpu-quota", str(cpu_cores * 100000)])
         cmd.extend(["--cpu-period", "100000"])
 
         # 内存限制
@@ -606,10 +767,10 @@ class AndroidContainerManager:
             f"androidboot.redroid_width={width}",
             f"androidboot.redroid_height={height}",
             f"androidboot.redroid_dpi={config.dpi or 320}",
-            "androidboot.redroid_fps=60",
+            "androidboot.redroid_fps=30",
             "androidboot.redroid_net_dns1=8.8.8.8",
             "androidboot.redroid_net_dns2=8.8.4.4",
-            f"androidboot.redroid_gpu_mode={'host' if self._gpu_supported else 'guest'}",
+            f"androidboot.redroid_gpu_mode={gpu_mode_env if use_host_gpu else 'guest'}",
             "ro.adb.secure=0",
             "service.adb.tcp.port=5555",
             "persist.adb.tcp.port=5555",
@@ -630,6 +791,21 @@ class AndroidContainerManager:
 
         container_id = stdout.decode().strip()
         logger.info(f"Android container created with proxy: {container_id[:12]}")
+
+        # 修复 GPU 设备权限（代理模式）— host/auto 模式下需要
+        if self._gpu_supported and use_host_gpu:
+            try:
+                result = await asyncio.create_subprocess_exec(
+                    "docker", "exec", container_id, "chmod", "-R", "666", "/dev/dri",
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                )
+                await result.communicate()
+                if result.returncode == 0:
+                    logger.info(f"Fixed GPU device permissions in container {container_id[:12]}")
+                else:
+                    logger.warning(f"Failed to fix GPU permissions (proxy mode)")
+            except Exception as e:
+                logger.warning(f"GPU permission fix failed: {e}")
 
         return container_id
 

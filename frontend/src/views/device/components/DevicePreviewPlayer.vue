@@ -16,25 +16,32 @@
     <video
       ref="videoRef"
       class="preview-video"
-      v-show="connected"
+      v-show="false"
       autoplay
       playsinline
       muted
     />
 
     <canvas
-      v-show="false"
       ref="canvasRef"
       class="preview-canvas"
+      :class="{ 'video-fade-in': firstFrameRendered }"
+      v-show="connected"
     />
 
-    <div v-if="loading" class="loading-overlay">
-      <el-icon class="is-loading" :size="32">
-        <Loading />
-      </el-icon>
+    <transition name="preview-loading-fade">
+    <div v-if="loading || !firstFrameRendered" class="loading-overlay">
+      <div class="mini-phone">
+        <div class="mini-phone-frame">
+          <div class="mini-phone-screen">
+            <div class="mini-screen-glow"></div>
+          </div>
+        </div>
+      </div>
     </div>
+    </transition>
 
-    <div v-if="!loading && !connected" class="disconnect-overlay">
+    <div v-if="!loading && !connected && !firstFrameRendered" class="disconnect-overlay">
       <el-icon :size="32" color="#f56c6c">
         <VideoPause />
       </el-icon>
@@ -53,9 +60,9 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, getCurrentInstance } from 'vue'
-import { Loading, VideoPause } from '@element-plus/icons-vue'
-import JMuxer from 'jmuxer'
+import { VideoPause } from '@element-plus/icons-vue'
 import { StreamSession } from '@/api/device'
+import { FrameDecoder, type FrameDecoderConfig } from '@/utils/frameDecoder'
 
 // 组件实例引用，用于检查组件是否已卸载
 const instance = getCurrentInstance()
@@ -97,13 +104,14 @@ const canvasRef = ref<HTMLCanvasElement>()
 const videoRef = ref<HTMLVideoElement>()
 const loading = ref(true)
 const connected = ref(false)
+const firstFrameRendered = ref(false)
 
 const fps = ref(0)
 const latency = ref(0)
 const frameCount = ref(0)
 
 let ws: WebSocket | null = null
-let jmuxerInstance: JMuxer | null = null
+let frameDecoder: FrameDecoder | null = null
 let pingTimer: ReturnType<typeof setInterval> | null = null
 let fpsTimer: ReturnType<typeof setInterval> | null = null
 let fpsCounter = 0
@@ -125,9 +133,9 @@ onUnmounted(() => {
     ws.close(1000, 'Component unmounted')
     ws = null
   }
-  if (jmuxerInstance) {
-    jmuxerInstance.destroy()
-    jmuxerInstance = null
+  if (frameDecoder) {
+    frameDecoder.destroy()
+    frameDecoder = null
   }
 })
 
@@ -165,46 +173,28 @@ const statusText = computed(() => {
   return 'WS'
 })
 
-function initJmuxer() {
-  if (jmuxerInstance) {
-    jmuxerInstance.destroy()
-    jmuxerInstance = null
+function initFrameDecoder() {
+  if (frameDecoder) {
+    frameDecoder.destroy()
+    frameDecoder = null
   }
 
-  if (!videoRef.value) return
+  if (!canvasRef.value) return
 
-  // 完全重置 video 元素状态
-  const video = videoRef.value
-  video.pause()
-  video.srcObject = null
-  video.removeAttribute('src')
-  video.load()
-
-  // 强制重新创建 video 元素以清理内部 MSE 状态
-  const parent = video.parentNode
-  if (parent) {
-    const newVideo = document.createElement('video')
-    newVideo.className = video.className
-    newVideo.autoplay = true
-    newVideo.playsInline = true
-    newVideo.muted = true
-    newVideo.style.width = '100%'
-    newVideo.style.height = '100%'
-    parent.replaceChild(newVideo, video)
-    videoRef.value = newVideo
+  const config: FrameDecoderConfig = {
+    targetLatency: 30,
+    maxLatency: 50,
+    enableDropping: true,
+    monitorStats: false,
+    maxBufferSize: 4,
+    usePerformanceNow: true,
+    enableFrameBuffer: false,
   }
 
-  jmuxerInstance = new JMuxer({
-    node: videoRef.value,
-    mode: 'video',
-    flushingTime: 0,
-    clearBuffer: true,
-    fps: 30,
-    debug: false,
-    onError: (e: any) => {
-      console.error('[PreviewPlayer] jmuxer error:', e)
-    },
-  })
+  frameDecoder = new FrameDecoder(canvasRef.value, config)
+  frameDecoder.onFirstRender = () => {
+    firstFrameRendered.value = true
+  }
 }
 
 function connect() {
@@ -213,9 +203,10 @@ function connect() {
 
   loading.value = true
   connected.value = false
+  firstFrameRendered.value = false
   intentionallyClosed = false
 
-  initJmuxer()
+  initFrameDecoder()
 
   const url = `${props.session.user_ws_url}?session_key=${props.session.user_token}`
   console.log('[PreviewPlayer] Connecting to:', url.split('?')[0])
@@ -278,14 +269,15 @@ function handleBinaryFrame(data: ArrayBuffer) {
 
     const frameData = new Uint8Array(data, 4 + headerLen)
 
-    if (jmuxerInstance) {
-      try {
-        jmuxerInstance.feed({ video: frameData })
-      } catch (e) {
-        if (frameCount.value < 10) {
-          console.error('[PreviewPlayer] jmuxer feed error:', e)
-        }
+    if (frameDecoder) {
+      const videoFrame = {
+        data: frameData.buffer.slice(frameData.byteOffset, frameData.byteOffset + frameData.byteLength),
+        frame_type: header.frame_type || header.type || '',
+        timestamp: header.timestamp || Date.now(),
+        width: header.width || 0,
+        height: header.height || 0,
       }
+      frameDecoder.decode(videoFrame)
     }
 
     fpsCounter++
@@ -371,12 +363,19 @@ function disconnect() {
     ws = null
   }
 
-  if (jmuxerInstance) {
-    jmuxerInstance.destroy()
-    jmuxerInstance = null
+  if (frameDecoder) {
+    frameDecoder.destroy()
+    frameDecoder = null
   }
 
   connected.value = false
+  firstFrameRendered.value = false
+}
+
+function handleVisibilityChange() {
+  if (!document.hidden && ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'request_key_frame' }))
+  }
 }
 
 function sendInputMessage(type: string, data: Record<string, any>) {
@@ -396,49 +395,14 @@ function sendInputMessage(type: string, data: Record<string, any>) {
  * 计算视频元素在 object-fit: contain 模式下的实际内容区域
  * 考虑 aspect ratio 差异导致的黑边
  */
-function getVideoContentRect(videoEl: HTMLVideoElement) {
-  const rect = videoEl.getBoundingClientRect()
-  const elWidth = rect.width
-  const elHeight = rect.height
-
-  // 获取视频实际分辨率
-  const videoWidth = videoEl.videoWidth || props.deviceWidth
-  const videoHeight = videoEl.videoHeight || props.deviceHeight
-
-  if (videoWidth <= 0 || videoHeight <= 0 || elWidth <= 0 || elHeight <= 0) {
-    return { left: 0, top: 0, width: elWidth, height: elHeight }
-  }
-
-  const elRatio = elWidth / elHeight
-  const videoRatio = videoWidth / videoHeight
-
-  let contentWidth: number, contentHeight: number
-  if (videoRatio > elRatio) {
-    // 视频更宽，左右填满，上下有黑边
-    contentWidth = elWidth
-    contentHeight = elWidth / videoRatio
-  } else {
-    // 视频更高，上下填满，左右有黑边
-    contentHeight = elHeight
-    contentWidth = elHeight * videoRatio
-  }
-
-  return {
-    left: (elWidth - contentWidth) / 2,
-    top: (elHeight - contentHeight) / 2,
-    width: contentWidth,
-    height: contentHeight,
-  }
-}
-
 function screenToDeviceCoords(screenX: number, screenY: number) {
-  const videoEl = videoRef.value
+  const targetEl = canvasRef.value || videoRef.value
   if (!containerRef.value) return { x: 0, y: 0 }
 
   const containerRect = containerRef.value.getBoundingClientRect()
   if (containerRect.width <= 0 || containerRect.height <= 0) return { x: 0, y: 0 }
 
-  if (!videoEl) {
+  if (!targetEl) {
     const relX = screenX - containerRect.left
     const relY = screenY - containerRect.top
     return {
@@ -447,8 +411,8 @@ function screenToDeviceCoords(screenX: number, screenY: number) {
     }
   }
 
-  const contentRect = getVideoContentRect(videoEl)
-  if (contentRect.width <= 0 || contentRect.height <= 0) {
+  const rect = targetEl.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) {
     const relX = screenX - containerRect.left
     const relY = screenY - containerRect.top
     return {
@@ -457,14 +421,14 @@ function screenToDeviceCoords(screenX: number, screenY: number) {
     }
   }
 
-  const relX = screenX - containerRect.left - contentRect.left
-  const relY = screenY - containerRect.top - contentRect.top
+  const relX = screenX - rect.left
+  const relY = screenY - rect.top
 
-  const clampedX = Math.max(0, Math.min(contentRect.width, relX))
-  const clampedY = Math.max(0, Math.min(contentRect.height, relY))
+  const clampedX = Math.max(0, Math.min(rect.width, relX))
+  const clampedY = Math.max(0, Math.min(rect.height, relY))
   return {
-    x: Math.round((clampedX / contentRect.width) * 10000),
-    y: Math.round((clampedY / contentRect.height) * 10000),
+    x: Math.round((clampedX / rect.width) * 10000),
+    y: Math.round((clampedY / rect.height) * 10000),
   }
 }
 
@@ -650,6 +614,8 @@ onMounted(() => {
     fps.value = fpsCounter
     fpsCounter = 0
   }, 1000)
+
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onUnmounted(() => {
@@ -658,6 +624,7 @@ onUnmounted(() => {
     clearInterval(fpsTimer)
     fpsTimer = null
   }
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 
 watch(() => props.session, (newSession, oldSession) => {
@@ -711,6 +678,16 @@ defineExpose({
   height: 100%;
   object-fit: contain;
 }
+.preview-canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.preview-canvas.video-fade-in {
+  opacity: 1;
+}
 
 .preview-canvas {
   width: 100%;
@@ -726,9 +703,52 @@ defineExpose({
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(0, 0, 0, 0.8);
   color: #fff;
   gap: 8px;
+  z-index: 5;
+}
+.preview-loading-fade-leave-active {
+  transition: opacity 0.5s ease;
+}
+.preview-loading-fade-leave-to {
+  opacity: 0;
+}
+.mini-phone {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.mini-phone-frame {
+  position: relative;
+  width: 36px;
+  height: 60px;
+  border: 1.5px solid rgba(64, 158, 255, 0.5);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+.mini-phone-screen {
+  position: absolute;
+  top: 4px;
+  left: 3px;
+  right: 3px;
+  bottom: 4px;
+  border-radius: 3px;
+  background: rgba(64, 158, 255, 0.05);
+  overflow: hidden;
+}
+.mini-screen-glow {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(64, 158, 255, 0.2), rgba(103, 194, 58, 0.12), rgba(64, 158, 255, 0.2));
+  background-size: 200% 200%;
+  animation: mini-glow 2s ease-in-out infinite;
+  border-radius: 3px;
+}
+@keyframes mini-glow {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
 }
 
 .disconnect-overlay {

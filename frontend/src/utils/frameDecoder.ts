@@ -70,6 +70,8 @@ export class FrameDecoder {
   private useNativeDecoder: boolean = false
   private config: FrameDecoderConfig
   private codecInfo: CodecInfo | null = null
+  public onFirstRender: (() => void) | null = null
+  private _hasRenderedFirstFrame = false
 
   // 性能监控
   private latencySamples: number[] = []
@@ -441,18 +443,24 @@ export class FrameDecoder {
    * 调度渲染（使用 RAF 同步）
    */
   private scheduleRender(frame: globalThis.VideoFrame): void {
-    // 如果有待渲染的帧，先关闭它
     if (this.pendingFrame) {
       this.pendingFrame.close()
     }
 
     this.pendingFrame = frame
 
-    // 如果没有调度渲染，请求动画帧
     if (this.rafId === null) {
-      this.rafId = requestAnimationFrame(() => {
-        this.renderPending()
-      })
+      if (document.hidden) {
+        this.rafId = window.setTimeout(() => {
+          this.rafId = null
+          this.renderPending()
+        }, 33) as unknown as number
+      } else {
+        this.rafId = requestAnimationFrame(() => {
+          this.rafId = null
+          this.renderPending()
+        })
+      }
     }
   }
 
@@ -476,7 +484,6 @@ export class FrameDecoder {
    */
   private renderFrame(frame: globalThis.VideoFrame): void {
     try {
-      // 直接绘制到 canvas
       this.ctx.drawImage(
         frame as any,
         0,
@@ -484,6 +491,12 @@ export class FrameDecoder {
         this.canvas.width,
         this.canvas.height
       )
+      if (!this._hasRenderedFirstFrame) {
+        this._hasRenderedFirstFrame = true
+        if (this.onFirstRender) {
+          this.onFirstRender()
+        }
+      }
     } catch (e) {
       console.error('[FrameDecoder] Render error:', e)
     }
@@ -604,9 +617,20 @@ export class FrameDecoder {
     if (this.pendingFrame) {
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId)
+        clearTimeout(this.rafId)
         this.rafId = null
       }
       this.renderPending()
+    }
+  }
+
+  requestKeyFrame(): void {
+    if (this.decoder && this.decoder.state === 'configured') {
+      this.decoder.decode(new EncodedVideoChunk({
+        type: 'key',
+        timestamp: 0,
+        data: new Uint8Array(0),
+      }))
     }
   }
 
@@ -617,6 +641,7 @@ export class FrameDecoder {
     // 取消待处理的渲染
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId)
+      clearTimeout(this.rafId)
       this.rafId = null
     }
 

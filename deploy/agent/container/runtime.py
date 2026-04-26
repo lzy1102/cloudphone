@@ -79,6 +79,7 @@ class ContainerRuntime(ABC):
         entrypoint: Optional[str] = None,
         stdin_open: bool = False,
         tty: bool = False,
+        gpus: Optional[str] = None,
     ) -> str:
         """创建容器，返回容器ID"""
         pass
@@ -393,6 +394,7 @@ class DockerRuntime(ContainerRuntime):
         entrypoint: Optional[str] = None,
         stdin_open: bool = False,
         tty: bool = False,
+        gpus: Optional[str] = None,
     ) -> str:
         """创建容器"""
         args = ["create"]
@@ -457,6 +459,10 @@ class DockerRuntime(ContainerRuntime):
         if devices:
             for device in devices:
                 args.extend(["--device", device])
+
+        # GPU 支持 (nvidia-container-toolkit)
+        if gpus:
+            args.extend(["--gpus", gpus])
 
         # 添加 Linux capabilities
         if cap_add:
@@ -632,13 +638,26 @@ class DockerRuntime(ContainerRuntime):
         try:
             data = json.loads(stdout)
 
-            # 解析内存
+            # 解析内存 — 支持 Docker 二进制单位 (B, KiB, MiB, GiB, TiB) 和十进制单位 (KB, MB, GB)
             def parse_size(size_str: str) -> int:
-                size_str = size_str.strip().upper()
-                multipliers = {"B": 1, "K": 1024, "M": 1024**2, "G": 1024**3}
+                size_str = size_str.strip()
+                # 移除可能的空格和尾部字符
+                upper = size_str.upper()
+                # Docker 使用二进制后缀：Ki, Mi, Gi, Ti
+                if upper.endswith("KIB"):
+                    return int(float(size_str[:-3]) * 1024)
+                elif upper.endswith("MIB"):
+                    return int(float(size_str[:-3]) * 1024**2)
+                elif upper.endswith("GIB"):
+                    return int(float(size_str[:-3]) * 1024**3)
+                elif upper.endswith("TIB"):
+                    return int(float(size_str[:-3]) * 1024**4)
+                # 兼容旧格式：K, M, G, T
+                multipliers = {"B": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
                 for suffix, mult in multipliers.items():
-                    if size_str.endswith(suffix):
+                    if size_str.upper().endswith(suffix):
                         return int(float(size_str[:-1]) * mult)
+                # 纯数字（字节）
                 return int(float(size_str))
 
             memory_usage = parse_size(data.get("MemUsage", "0B").split("/")[0].strip())
@@ -750,6 +769,24 @@ class DockerRuntime(ContainerRuntime):
                 else:
                     labels = {}
 
+                # 解析端口映射
+                # 格式: "0.0.0.0:5556->5555/tcp, [::]:5556->5555/tcp"
+                ports = {}
+                raw_ports = data.get("Ports", "")
+                if raw_ports:
+                    for mapping in raw_ports.split(", "):
+                        if "->" in mapping:
+                            # 只取 IPv4 映射，跳过 [::] IPv6 重复项
+                            if mapping.startswith("["):
+                                continue
+                            try:
+                                host_part, container_part = mapping.split("->")
+                                host_port = int(host_part.split(":")[-1])
+                                # container_part 格式: "5555/tcp"
+                                ports[container_part] = host_port
+                            except (ValueError, IndexError):
+                                pass
+
                 containers.append(ContainerInfo(
                     id=data["ID"],
                     name=data["Names"],
@@ -757,6 +794,7 @@ class DockerRuntime(ContainerRuntime):
                     image=data.get("Image", ""),
                     created=datetime.now(),  # 简化处理
                     labels=labels,
+                    ports=ports,
                 ))
         except Exception as e:
             logger.error(f"Failed to parse container list: {e}")
