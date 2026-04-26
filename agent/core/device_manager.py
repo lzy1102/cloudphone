@@ -298,6 +298,7 @@ class DeviceManager:
             return False
 
     async def create_device(self, data: Dict[str, Any]) -> Device:
+        await self.initialize()
         async with self._lock:
             device_id = data.get("device_id")
             if not device_id:

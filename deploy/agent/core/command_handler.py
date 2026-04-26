@@ -100,6 +100,7 @@ class CommandHandler:
                 "status": device.status.value,
             }
         except Exception as e:
+            logger.error(f"[CMD] device.create failed: {e}", exc_info=True)
             return {"success": False, "error": str(e)}
 
     async def _handle_device_start(self, data: Dict[str, Any]) -> Dict[str, Any]:
