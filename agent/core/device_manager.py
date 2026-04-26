@@ -145,8 +145,11 @@ class DeviceManager:
         self._streams: Dict[str, dict] = {}
         self._status_reporter: Optional[StatusReporter] = None
         self._bus = message_bus
+        self._initialized = False
 
     async def initialize(self) -> None:
+        if self._initialized:
+            return
         self._android_manager = get_android_manager()
         await self._android_manager.initialize()
 
@@ -158,6 +161,7 @@ class DeviceManager:
 
         await self._restore_port_allocations()
         await self._load_devices()
+        self._initialized = True
         logger.info("Device manager initialized")
 
     async def _restore_port_allocations(self) -> None:

@@ -154,7 +154,7 @@ class AgentService:
 
 async def main():
     message_bus = NatsClient()
-    device_mgr = DeviceManager()
+    device_mgr = DeviceManager(message_bus=message_bus)
 
     agent = AgentService(
         message_bus=message_bus,
