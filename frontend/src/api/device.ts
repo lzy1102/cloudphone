@@ -302,6 +302,26 @@ export const deviceApi = {
   }): Promise<ApiResponse<FindMultiColorResult>> {
     return request.post(`/devices/${deviceId}/find-multi-color`, data)
   },
+
+  // 设置剪贴板
+  setClipboard(deviceId: string, text: string, paste?: boolean): Promise<ApiResponse<null>> {
+    return request.post(`/devices/${deviceId}/clipboard`, { text, paste: paste ?? false })
+  },
+
+  // 获取剪贴板
+  getClipboard(deviceId: string): Promise<ApiResponse<null>> {
+    return request.get(`/devices/${deviceId}/clipboard`)
+  },
+
+  // 旋转设备
+  rotateDevice(deviceId: string): Promise<ApiResponse<null>> {
+    return request.post(`/devices/${deviceId}/rotate`)
+  },
+
+  // 模拟定位
+  mockLocation(deviceId: string, latitude: number, longitude: number): Promise<ApiResponse<null>> {
+    return request.post(`/devices/${deviceId}/location`, { latitude, longitude })
+  },
 }
 
 // 设备分组 API

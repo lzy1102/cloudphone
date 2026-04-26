@@ -1939,3 +1939,85 @@ func (h *DeviceHandler) BatchControl(c *gin.Context) {
 
 	response.Success(c, result)
 }
+
+func (h *DeviceHandler) SetClipboard(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	var req struct {
+		Text  string `json:"text" binding:"required"`
+		Paste bool   `json:"paste"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	if err := h.deviceService.SetClipboard(c.Request.Context(), id, userID, req.Text, req.Paste); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{"message": "剪贴板已设置"})
+}
+
+func (h *DeviceHandler) GetClipboard(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	if err := h.deviceService.GetClipboard(c.Request.Context(), id, userID); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{"message": "剪贴板获取请求已发送"})
+}
+
+func (h *DeviceHandler) RotateDevice(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	if err := h.deviceService.RotateDevice(c.Request.Context(), id, userID); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{"message": "设备已旋转"})
+}
+
+func (h *DeviceHandler) MockLocation(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	var req struct {
+		Latitude  float64 `json:"latitude" binding:"required"`
+		Longitude float64 `json:"longitude" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	if err := h.deviceService.MockLocation(c.Request.Context(), id, userID, req.Latitude, req.Longitude); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{"message": "定位已设置"})
+}

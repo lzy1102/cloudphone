@@ -561,7 +561,32 @@ command.{ios_agent_id}.device.screenshot
 
 ### 设备暂停/启动状态同步修复 (2026-04-26)
 
-#### 问题
+#### 新增功能
+
+**1. 剪贴板同步** — 电脑↔设备双向剪贴板
+- Agent: `GetClipboardMessage`/`SetClipboardMessage` scrcpy 控制消息序列化
+- NATS 命令: `clipboard.get`/`clipboard.set`（paste=true 时自动触发粘贴）
+- 前端: 控制栏"粘贴到设备"按钮 + `Ctrl+V` 快捷键直接读取电脑剪贴板
+- API: `POST /api/v1/devices/:id/clipboard`、`GET /api/v1/devices/:id/clipboard`
+
+**2. 旋转屏幕** — 一键旋转设备方向
+- Agent: `RotateDeviceMessage` scrcpy 控制消息
+- NATS 命令: `device.rotate`
+- 前端: 控制栏旋转按钮
+- API: `POST /api/v1/devices/:id/rotate`
+
+**3. 远程文件浏览器** — 浏览设备文件系统
+- 前端: `FileBrowser.vue` 组件（面包屑导航 + 目录浏览 + 删除 + 下载）
+- 集成到设备详情页右侧面板（设备运行时显示）
+- 后端已有 `ListFiles`/`DeleteFile` API，前端新增文件浏览器 UI
+
+**4. 设备定位模拟** — 模拟 GPS 位置
+- Agent: `mock_location()` 通过 ADB 命令设置（`emu geo fix` + `settings put`）
+- NATS 命令: `location.mock`
+- 前端: 控制栏定位按钮 + 8个城市快捷预设
+- API: `POST /api/v1/devices/:id/location`
+
+#### 修复
 用户点击暂停按钮后再点击启动，设备一直停留在暂停状态。根因是数据库状态与Docker容器状态不同步：`stop_device()` 执行后容器实际未停，数据库却标记为 stopped；`start_device()` 尝试启动已在运行的容器导致失败。
 
 #### 修复

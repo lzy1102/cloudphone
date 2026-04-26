@@ -670,6 +670,30 @@ class DeviceManager:
         px, py = self._normalize_coords(device_id, x, y)
         return await scrcpy_manager.send_scroll(device_id, px, py, dx, dy)
 
+    async def set_clipboard(self, device_id: str, text: str, paste: bool = False) -> bool:
+        from stream.scrcpy import get_scrcpy_manager
+        scrcpy_manager = get_scrcpy_manager()
+        if not scrcpy_manager.has_control(device_id):
+            logger.warning(f"No scrcpy control channel for device {device_id}")
+            return False
+        return await scrcpy_manager.send_set_clipboard(device_id, text, paste)
+
+    async def get_clipboard(self, device_id: str) -> bool:
+        from stream.scrcpy import get_scrcpy_manager
+        scrcpy_manager = get_scrcpy_manager()
+        if not scrcpy_manager.has_control(device_id):
+            logger.warning(f"No scrcpy control channel for device {device_id}")
+            return False
+        return await scrcpy_manager.send_get_clipboard(device_id)
+
+    async def rotate_device(self, device_id: str) -> bool:
+        from stream.scrcpy import get_scrcpy_manager
+        scrcpy_manager = get_scrcpy_manager()
+        if not scrcpy_manager.has_control(device_id):
+            logger.warning(f"No scrcpy control channel for device {device_id}")
+            return False
+        return await scrcpy_manager.send_rotate(device_id)
+
     async def pinch(
         self,
         device_id: str,
@@ -832,6 +856,56 @@ class DeviceManager:
             return exit_code == 0
         except Exception as e:
             logger.warning(f"scan_media error (non-fatal): {e}")
+            return False
+
+    async def mock_location(self, device_id: str, latitude: float, longitude: float) -> bool:
+        """模拟设备 GPS 定位"""
+        from container.adb_client import get_adb_client
+        adb_client = get_adb_client()
+
+        device = self.devices.get(device_id)
+        if not device:
+            return False
+
+        host = "host.docker.internal"
+        port = device.get("adb_port", 5555)
+        serial = f"{host}:{port}"
+
+        try:
+            exit_code, _ = await adb_client.shell(
+                serial,
+                "settings put secure mock_location 1",
+            )
+            if exit_code != 0:
+                logger.warning(f"Failed to enable mock_location on {device_id}")
+
+            exit_code, output = await adb_client.shell(
+                serial,
+                f"emu geo fix {longitude} {latitude}",
+            )
+            if exit_code == 0:
+                logger.info(f"Mock location set for {device_id}: {latitude},{longitude}")
+                return True
+
+            exit_code, _ = await adb_client.shell(
+                serial,
+                f"am broadcast -a com.android.intent.action.SET_LOCATION "
+                f"--es latitude '{latitude}' --es longitude '{longitude}'",
+            )
+
+            exit_code, _ = await adb_client.shell(
+                serial,
+                f"settings put global location_previous_latitude {latitude}",
+            )
+            await adb_client.shell(
+                serial,
+                f"settings put global location_previous_longitude {longitude}",
+            )
+
+            logger.info(f"Mock location applied for {device_id}: {latitude},{longitude}")
+            return True
+        except Exception as e:
+            logger.error(f"mock_location error: {e}")
             return False
 
     async def list_files(self, device_id: str, remote_path: str) -> Dict[str, Any]:

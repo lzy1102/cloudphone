@@ -109,6 +109,21 @@
           <el-icon><Camera /></el-icon>
         </el-button>
       </el-tooltip>
+      <el-tooltip content="旋转屏幕" placement="top">
+        <el-button circle size="small" @click="rotateScreen">
+          <el-icon><RefreshRight /></el-icon>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="粘贴到设备" placement="top">
+        <el-button circle size="small" @click="pasteToClipboard">
+          <el-icon><CopyDocument /></el-icon>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="模拟定位" placement="top">
+        <el-button circle size="small" @click="showLocationDialog">
+          <el-icon><Location /></el-icon>
+        </el-button>
+      </el-tooltip>
       <el-tooltip content="音量+" placement="top">
         <el-button circle size="small" @click="sendVolumeUp">
           <el-icon><Microphone /></el-icon>
@@ -120,12 +135,53 @@
         </el-button>
       </el-tooltip>
     </div>
+
+    <!-- 剪贴板输入对话框 -->
+    <el-dialog v-model="clipboardDialogVisible" title="粘贴到设备" width="400px" :append-to-body="true">
+      <el-input
+        v-model="clipboardText"
+        type="textarea"
+        :rows="4"
+        placeholder="输入要粘贴到设备的文本"
+        @keydown.enter.ctrl="confirmPaste"
+      />
+      <div style="margin-top: 8px; color: #909399; font-size: 12px;">
+        提示：也可以在电脑上复制文本后，直接按 Ctrl+V 粘贴
+      </div>
+      <template #footer>
+        <el-button @click="clipboardDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmPaste" :loading="clipboardLoading">粘贴</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 定位模拟对话框 -->
+    <el-dialog v-model="locationDialogVisible" title="模拟定位" width="450px" :append-to-body="true">
+      <el-form label-width="80px">
+        <el-form-item label="纬度">
+          <el-input-number v-model="locationLat" :precision="6" :step="0.001" :controls="false" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="经度">
+          <el-input-number v-model="locationLng" :precision="6" :step="0.001" :controls="false" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="快捷选择">
+          <div class="location-presets">
+            <el-tag v-for="preset in locationPresets" :key="preset.name" @click="selectLocationPreset(preset)" class="location-tag">
+              {{ preset.name }}
+            </el-tag>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="locationDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmMockLocation" :loading="locationLoading">设置定位</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { VideoPause, ArrowLeft, HomeFilled, Menu, Camera, Microphone, Mute } from '@element-plus/icons-vue'
+import { VideoPause, ArrowLeft, HomeFilled, Menu, Camera, Microphone, Mute, RefreshRight, CopyDocument, Location } from '@element-plus/icons-vue'
 import {
   UnifiedDeviceClient,
   createUnifiedDeviceClient,
@@ -979,12 +1035,96 @@ function sendVolumeDown() {
   sendKeyEvent({ keycode: 25, action: 'press' })
 }
 
+const clipboardDialogVisible = ref(false)
+const clipboardText = ref('')
+const clipboardLoading = ref(false)
+
+async function rotateScreen() {
+  try {
+    await deviceApi.rotateDevice(props.deviceId)
+  } catch (e) {
+    console.error('旋转设备失败:', e)
+  }
+}
+
+function pasteToClipboard() {
+  clipboardText.value = ''
+  clipboardDialogVisible.value = true
+}
+
+async function confirmPaste() {
+  if (!clipboardText.value.trim()) return
+  clipboardLoading.value = true
+  try {
+    await deviceApi.setClipboard(props.deviceId, clipboardText.value, true)
+    clipboardDialogVisible.value = false
+    clipboardText.value = ''
+  } catch (e) {
+    console.error('粘贴失败:', e)
+  } finally {
+    clipboardLoading.value = false
+  }
+}
+
+async function handleCtrlV() {
+  try {
+    const text = await navigator.clipboard.readText()
+    if (text) {
+      await deviceApi.setClipboard(props.deviceId, text, true)
+    }
+  } catch (e) {
+    console.error('读取剪贴板失败:', e)
+  }
+}
+
+const locationDialogVisible = ref(false)
+const locationLat = ref(39.9042)
+const locationLng = ref(116.4074)
+const locationLoading = ref(false)
+
+const locationPresets = [
+  { name: '北京', lat: 39.9042, lng: 116.4074 },
+  { name: '上海', lat: 31.2304, lng: 121.4737 },
+  { name: '广州', lat: 23.1291, lng: 113.2644 },
+  { name: '深圳', lat: 22.5431, lng: 114.0579 },
+  { name: '杭州', lat: 30.2741, lng: 120.1551 },
+  { name: '成都', lat: 30.5728, lng: 104.0668 },
+  { name: '东京', lat: 35.6762, lng: 139.6503 },
+  { name: '纽约', lat: 40.7128, lng: -74.006 },
+]
+
+function showLocationDialog() {
+  locationDialogVisible.value = true
+}
+
+function selectLocationPreset(preset: { lat: number; lng: number }) {
+  locationLat.value = preset.lat
+  locationLng.value = preset.lng
+}
+
+async function confirmMockLocation() {
+  locationLoading.value = true
+  try {
+    await deviceApi.mockLocation(props.deviceId, locationLat.value, locationLng.value)
+    locationDialogVisible.value = false
+  } catch (e) {
+    console.error('设置定位失败:', e)
+  } finally {
+    locationLoading.value = false
+  }
+}
+
 function focusPlayer() {
   containerRef.value?.focus()
 }
 
 function handleKeyDown(e: KeyboardEvent) {
   if (!client || !connected.value) return
+  if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
+    e.preventDefault()
+    handleCtrlV()
+    return
+  }
   if (e.ctrlKey || e.metaKey) {
     e.preventDefault()
     return
@@ -1360,5 +1500,16 @@ defineExpose({
 }
 .stats-overlay {
   display: none;
+}
+.location-presets {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.location-tag {
+  cursor: pointer;
+}
+.location-tag:hover {
+  opacity: 0.8;
 }
 </style>

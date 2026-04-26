@@ -390,6 +390,49 @@ class CollapseNotificationPanelMessage(ControlMessage):
 
 
 @dataclass
+class GetClipboardMessage(ControlMessage):
+    """
+    获取剪贴板内容
+    格式: [type:1][sequence:8]
+    """
+    sequence: int = 0
+
+    def __init__(self, sequence: int = 0):
+        super().__init__(ControlMessageType.GET_CLIPBOARD)
+        self.sequence = sequence
+
+    def serialize(self) -> bytes:
+        return struct.pack(">BQ", self.msg_type, self.sequence)
+
+
+@dataclass
+class SetClipboardMessage(ControlMessage):
+    """
+    设置剪贴板内容
+    格式: [type:1][sequence:8][paste:1][length:4][text:length]
+    """
+    sequence: int = 0
+    paste: bool = False
+    text: str = ""
+
+    def __init__(self, text: str, sequence: int = 0, paste: bool = False):
+        super().__init__(ControlMessageType.SET_CLIPBOARD)
+        self.text = text
+        self.sequence = sequence
+        self.paste = paste
+
+    def serialize(self) -> bytes:
+        text_bytes = self.text.encode("utf-8")
+        return struct.pack(
+            ">BQ?I",
+            self.msg_type,
+            self.sequence,
+            self.paste,
+            len(text_bytes),
+        ) + text_bytes
+
+
+@dataclass
 class RotateDeviceMessage(ControlMessage):
     """
     旋转设备

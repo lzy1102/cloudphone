@@ -173,6 +173,14 @@
           <el-divider />
           <el-statistic title="本月费用" :value="stats.cost" prefix="¥" :precision="2" />
         </el-card>
+
+        <!-- 文件浏览器 -->
+        <el-card class="file-browser-card" v-if="device?.status === 'running'">
+          <template #header>
+            <span>文件管理</span>
+          </template>
+          <FileBrowser :device-id="deviceId" :table-height="300" />
+        </el-card>
       </el-col>
     </el-row>
 
@@ -259,6 +267,7 @@ import { fileLibraryApi } from '@/api/fileLibrary'
 import { backupApi, type Backup } from '@/api/backup'
 import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
 import ColorPickerOverlay from '@/components/ColorPickerOverlay.vue'
+import FileBrowser from '@/components/FileBrowser.vue'
 import { useOperationFeedback } from '@/composables/useOperationFeedback'
 
 defineOptions({ name: 'DeviceDetail' })

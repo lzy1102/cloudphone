@@ -137,6 +137,16 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				devices.GET("/:id/files/download", handlers.Device.DownloadFile)
 				devices.GET("/:id/files", handlers.Device.ListFiles)
 				devices.DELETE("/:id/files", handlers.Device.DeleteFile)
+
+				// 剪贴板
+				devices.POST("/:id/clipboard", handlers.Device.SetClipboard)
+				devices.GET("/:id/clipboard", handlers.Device.GetClipboard)
+
+				// 旋转
+				devices.POST("/:id/rotate", handlers.Device.RotateDevice)
+
+				// 定位模拟
+				devices.POST("/:id/location", handlers.Device.MockLocation)
 			}
 
 			// ==================== 文件库接口 ====================

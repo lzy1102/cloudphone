@@ -240,6 +240,52 @@ class CommandHandler:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
+    # ==================== 剪贴板命令 ====================
+
+    async def _handle_clipboard_get(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """获取设备剪贴板"""
+        try:
+            device_id = data.get("device_id")
+            success = await self.device_manager.get_clipboard(device_id)
+            return {"success": success}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def _handle_clipboard_set(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """设置设备剪贴板"""
+        try:
+            device_id = data.get("device_id")
+            text = data.get("text", "")
+            paste = data.get("paste", False)
+            success = await self.device_manager.set_clipboard(device_id, text, paste)
+            return {"success": success}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    # ==================== 设备旋转命令 ====================
+
+    async def _handle_device_rotate(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """旋转设备"""
+        try:
+            device_id = data.get("device_id")
+            success = await self.device_manager.rotate_device(device_id)
+            return {"success": success}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    # ==================== 定位模拟命令 ====================
+
+    async def _handle_location_mock(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """模拟设备定位"""
+        try:
+            device_id = data.get("device_id")
+            latitude = float(data.get("latitude", 0))
+            longitude = float(data.get("longitude", 0))
+            success = await self.device_manager.mock_location(device_id, latitude, longitude)
+            return {"success": success}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
     # ==================== 文件推送命令 ====================
 
     async def _handle_file_push(self, data: Dict[str, Any]) -> Dict[str, Any]:

@@ -1558,6 +1558,50 @@ func (s *DeviceService) BatchControl(ctx context.Context, userID primitive.Objec
 	}, nil
 }
 
+func (s *DeviceService) SetClipboard(ctx context.Context, id, userID primitive.ObjectID, text string, paste bool) error {
+	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
+	if err != nil {
+		return apperrors.ErrDeviceNotFound
+	}
+	if device.Status != model.DeviceStatusRunning {
+		return apperrors.ErrDeviceNotRunning
+	}
+	return s.agentMgr.Client().SetClipboard(ctx, device.AgentID, device.DeviceID, text, paste)
+}
+
+func (s *DeviceService) GetClipboard(ctx context.Context, id, userID primitive.ObjectID) error {
+	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
+	if err != nil {
+		return apperrors.ErrDeviceNotFound
+	}
+	if device.Status != model.DeviceStatusRunning {
+		return apperrors.ErrDeviceNotRunning
+	}
+	return s.agentMgr.Client().GetClipboard(ctx, device.AgentID, device.DeviceID)
+}
+
+func (s *DeviceService) RotateDevice(ctx context.Context, id, userID primitive.ObjectID) error {
+	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
+	if err != nil {
+		return apperrors.ErrDeviceNotFound
+	}
+	if device.Status != model.DeviceStatusRunning {
+		return apperrors.ErrDeviceNotRunning
+	}
+	return s.agentMgr.Client().RotateDevice(ctx, device.AgentID, device.DeviceID)
+}
+
+func (s *DeviceService) MockLocation(ctx context.Context, id, userID primitive.ObjectID, latitude, longitude float64) error {
+	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
+	if err != nil {
+		return apperrors.ErrDeviceNotFound
+	}
+	if device.Status != model.DeviceStatusRunning {
+		return apperrors.ErrDeviceNotRunning
+	}
+	return s.agentMgr.Client().MockLocation(ctx, device.AgentID, device.DeviceID, latitude, longitude)
+}
+
 // ConnectDeviceResponse 连接设备响应
 type ConnectDeviceResponse struct {
 	StreamURL  string `json:"stream_url"`  // WebSocket 连接地址

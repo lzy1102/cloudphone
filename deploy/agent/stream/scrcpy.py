@@ -1120,6 +1120,24 @@ class ScrcpyClient:
         """发送删除键"""
         return await self.send_key_press(AndroidKeyCode.DEL)
 
+    async def send_set_clipboard(self, text: str, paste: bool = False) -> bool:
+        """设置设备剪贴板"""
+        from stream.scrcpy_control import SetClipboardMessage
+        msg = SetClipboardMessage(text=text, sequence=0, paste=paste)
+        return await self.send_control_message(msg)
+
+    async def send_get_clipboard(self, sequence: int = 0) -> bool:
+        """获取设备剪贴板"""
+        from stream.scrcpy_control import GetClipboardMessage
+        msg = GetClipboardMessage(sequence=sequence)
+        return await self.send_control_message(msg)
+
+    async def send_rotate(self) -> bool:
+        """旋转设备屏幕"""
+        from stream.scrcpy_control import RotateDeviceMessage
+        msg = RotateDeviceMessage()
+        return await self.send_control_message(msg)
+
     # ========== 多点触控 API ==========
 
     async def send_multi_touch(
@@ -1521,6 +1539,27 @@ class ScrcpyManager:
             return await client.send_pinch(
                 center_x, center_y, start_distance, end_distance, duration_ms
             )
+        return False
+
+    async def send_set_clipboard(self, device_id: str, text: str, paste: bool = False) -> bool:
+        """设置设备剪贴板"""
+        client = self._clients.get(device_id)
+        if client:
+            return await client.send_set_clipboard(text, paste)
+        return False
+
+    async def send_get_clipboard(self, device_id: str, sequence: int = 0) -> bool:
+        """获取设备剪贴板"""
+        client = self._clients.get(device_id)
+        if client:
+            return await client.send_get_clipboard(sequence)
+        return False
+
+    async def send_rotate(self, device_id: str) -> bool:
+        """旋转设备屏幕"""
+        client = self._clients.get(device_id)
+        if client:
+            return await client.send_rotate()
         return False
 
 

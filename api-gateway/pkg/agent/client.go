@@ -516,6 +516,34 @@ func (c *Client) DeleteFile(ctx context.Context, agentID string, req *FileDelete
 	return resp, nil
 }
 
+func (c *Client) SetClipboard(ctx context.Context, agentID, deviceID, text string, paste bool) error {
+	return c.SendCommand(ctx, agentID, "clipboard.set", map[string]interface{}{
+		"device_id": deviceID,
+		"text":      text,
+		"paste":     paste,
+	}, nil)
+}
+
+func (c *Client) GetClipboard(ctx context.Context, agentID, deviceID string) error {
+	return c.SendCommand(ctx, agentID, "clipboard.get", map[string]string{
+		"device_id": deviceID,
+	}, nil)
+}
+
+func (c *Client) RotateDevice(ctx context.Context, agentID, deviceID string) error {
+	return c.SendCommand(ctx, agentID, "device.rotate", map[string]string{
+		"device_id": deviceID,
+	}, nil)
+}
+
+func (c *Client) MockLocation(ctx context.Context, agentID, deviceID string, latitude, longitude float64) error {
+	return c.SendCommand(ctx, agentID, "location.mock", map[string]interface{}{
+		"device_id": deviceID,
+		"latitude":  latitude,
+		"longitude": longitude,
+	}, nil)
+}
+
 // Manager Agent 管理器
 type Manager struct {
 	client *Client
