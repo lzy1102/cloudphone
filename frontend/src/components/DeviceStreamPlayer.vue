@@ -791,30 +791,35 @@ function handleError(error: Error) {
 function handleFrame(frame: VideoFrame) {
   if (activeProtocol.value !== 'websocket') return
 
-  // 记录视频实际分辨率
+  if (frameCount.value < 5) {
+    console.log(`[Player] handleFrame #${frameCount.value}: type=${frame.frame_type} size=${frame.data.byteLength} ${frame.width}x${frame.height} codec=${frame.codec} decoder=${!!frameDecoder}`)
+  }
+
   if (frame.width && frame.height && !videoWidth.value) {
     videoWidth.value = frame.width
     videoHeight.value = frame.height
     if (canvasRef.value) {
       canvasRef.value.width = frame.width
       canvasRef.value.height = frame.height
+      console.log(`[Player] Canvas resized to ${frame.width}x${frame.height}`)
     }
   }
 
   if (frameDecoder) {
     frameDecoder.decode(frame)
+    if (frameCount.value < 5) {
+      console.log(`[Player] FrameDecoder debug:`, JSON.stringify(frameDecoder.debugInfo))
+    }
   } else {
     if (frameCount.value === 0) {
       console.warn('[Player] Frame received but no decoder available')
     }
   }
 
-  // 统计
   fpsCounter++
   frameCount.value++
   bytesReceived.value += frame.data.byteLength
 
-  // 更新延迟（粗略估计）
   const frameLatency = Date.now() - frame.timestamp
   latency.value = Math.round(frameLatency)
 }

@@ -47,6 +47,9 @@ export interface VideoFrame {
   frame_type: 'keyframe' | 'delta'
   timestamp: number
   data: ArrayBuffer
+  width?: number
+  height?: number
+  codec?: string
 }
 
 export type MessageHandler = (type: string, data: any) => void
@@ -311,6 +314,9 @@ export class DeviceWebSocketClient {
         frame_type: header.frame_type,
         timestamp: header.timestamp,
         data: payload.buffer,
+        width: header.width,
+        height: header.height,
+        codec: header.codec,
       }
 
       this.stats.framesReceived++
