@@ -1,7 +1,7 @@
 .PHONY: help build clean deploy api stream frontend agent prepare-dirs services
 .PHONY: deploy-api deploy-agent deploy-infra deploy-stream deploy-services
 .PHONY: auth-service device-service session-service event-processor scheduler
-.PHONY: tidy tidy-services tidy-all check-deps
+.PHONY: tidy tidy-services tidy-all check-deps generate-certs
 .PHONY: ios-agent ios-vm-manager
 
 # 默认目标
@@ -85,6 +85,9 @@ help:
 	@echo "  make dev          - 启动本地基础设施"
 	@echo "  make dev-down     - 停止本地基础设施"
 	@echo ""
+	@echo "$(BLUE)证书管理:$(NC)"
+	@echo "  make generate-certs - 生成HTTPS自签名证书 (可指定 SERVER_IP)"
+	@echo ""
 
 # ==================== 构建所有组件 ====================
 build: prepare-dirs tidy-all build-core build-services
@@ -122,6 +125,7 @@ prepare-dirs:
 	@mkdir -p $(DEPLOY_DIR)/configs/storage
 	@mkdir -p $(DEPLOY_DIR)/configs/prometheus
 	@mkdir -p $(DEPLOY_DIR)/configs/grafana/provisioning/datasources
+	@mkdir -p $(DEPLOY_DIR)/nginx
 
 # ==================== 依赖管理 ====================
 tidy-all: tidy tidy-services
@@ -278,9 +282,14 @@ deploy-api: api
 		--include='api-gateway/***' \
 		--include='frontend/***' \
 		--include='nginx/***' \
+		--include='scripts/***' \
 		--include='configs/***' \
 		--exclude='*' \
 		$(DEPLOY_DIR)/ $(DEPLOY_HOST):/opt/cloudphone/
+	@echo "$(GREEN)[INFO]$(NC) 在服务器上生成 HTTPS 证书..."
+	@ssh $(DEPLOY_HOST) "bash /opt/cloudphone/scripts/generate-certs.sh $$(echo $(DEPLOY_HOST) | sed 's/.*@//')" 2>/dev/null || \
+		ssh $(DEPLOY_HOST) "bash /opt/cloudphone/scripts/generate-certs.sh" 2>/dev/null || \
+		echo "$(YELLOW)[WARN]$(NC) 证书生成失败，请手动执行: bash /opt/cloudphone/scripts/generate-certs.sh"
 	@echo "$(GREEN)[SUCCESS]$(NC) API Gateway 部署完成！"
 
 deploy-stream: stream
@@ -412,3 +421,12 @@ ios-agent:
 	@cp -r $(AGENT_DIR)/ios $(DEPLOY_DIR)/ios-agent/
 	@rm -rf $(DEPLOY_DIR)/ios-agent/__pycache__ $(DEPLOY_DIR)/ios-agent/*/__pycache__ 2>/dev/null || true
 	@echo "$(GREEN)[SUCCESS]$(NC) iOS Agent 构建完成"
+
+# ==================== 证书管理 ====================
+generate-certs:
+	@echo "$(GREEN)[INFO]$(NC) 生成 HTTPS 自签名证书..."
+	@if [ -n "$(SERVER_IP)" ]; then \
+		bash $(DEPLOY_DIR)/scripts/generate-certs.sh $(SERVER_IP); \
+	else \
+		bash $(DEPLOY_DIR)/scripts/generate-certs.sh; \
+	fi

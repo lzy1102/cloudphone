@@ -34,7 +34,10 @@ services:
       - "80:80"
       - "443:443"
     depends_on:
-      - api-gateway
+      cert-generator:
+        condition: service_completed_successfully
+      api-gateway:
+        condition: service_started
     healthcheck:
       test: ["CMD", "nginx", "-t"]
       interval: 30s
@@ -42,6 +45,17 @@ services:
       retries: 3
     networks:
       - cloudphone-net
+
+  cert-generator:
+    image: alpine:latest
+    container_name: cert-generator
+    working_dir: /certs
+    volumes:
+      - ./nginx:/certs
+      - ./scripts/generate-certs.sh:/generate-certs.sh:ro
+    entrypoint: ["/bin/sh", "/generate-certs.sh"]
+    environment:
+      - SERVER_IP=${SERVER_IP:-}
 
   # ==================== 基础设施 ====================
 

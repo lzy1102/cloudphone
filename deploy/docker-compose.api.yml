@@ -113,12 +113,27 @@ services:
     networks:
       - cloudphone-network
     depends_on:
-      - api-gateway
+      cert-generator:
+        condition: service_completed_successfully
+      api-gateway:
+        condition: service_started
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1/health"]
       interval: 30s
       timeout: 10s
       retries: 3
+
+  # HTTPS 证书自动生成 (启动前运行一次)
+  cert-generator:
+    image: alpine:latest
+    container_name: cert-generator
+    working_dir: /certs
+    volumes:
+      - ./nginx:/certs
+      - ./scripts/generate-certs.sh:/generate-certs.sh:ro
+    entrypoint: ["/bin/sh", "/generate-certs.sh"]
+    environment:
+      - SERVER_IP=${SERVER_IP:-}
 
 networks:
   cloudphone-network:
