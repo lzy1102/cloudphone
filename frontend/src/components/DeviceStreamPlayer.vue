@@ -644,7 +644,37 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
     console.log('[Player] WebSocket mode, WebCodecs available:', webCodecsAvailable,
       'canvasRef:', !!canvasRef.value, 'videoRef:', !!videoRef.value)
 
-    if (webCodecsAvailable && canvasRef.value) {
+    if (!webCodecsAvailable) {
+      console.error('[Player] WebCodecs API not available in this browser')
+      emit('error', new Error('浏览器不支持 WebCodecs，请使用 Chrome 94+ 或 Edge 94+'))
+    } else if (!canvasRef.value) {
+      console.warn('[Player] canvasRef not ready, retrying...')
+      let retries = 0
+      const maxRetries = 10
+      const initDecoder = () => {
+        if (canvasRef.value) {
+          frameDecoder = new FrameDecoder(canvasRef.value, decoderConfig)
+          frameDecoder.onFirstRender = () => {
+            firstFrameRendered.value = true
+            loadingStep.value = 4
+            console.log('[Player] First frame rendered to canvas')
+          }
+          frameBuffer = new SmartFrameBuffer(
+            decoderConfig.targetLatency,
+            decoderConfig.maxLatency,
+            3
+          )
+          console.log('[Player] WebCodecs decoder initialized (retry)')
+        } else if (retries < maxRetries) {
+          retries++
+          setTimeout(initDecoder, 100)
+        } else {
+          console.error('[Player] canvasRef still not available after retries')
+          emit('error', new Error('视频画布初始化失败，请刷新页面重试'))
+        }
+      }
+      setTimeout(initDecoder, 100)
+    } else {
       frameDecoder = new FrameDecoder(canvasRef.value, decoderConfig)
       frameDecoder.onFirstRender = () => {
         firstFrameRendered.value = true
@@ -659,9 +689,6 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
       )
 
       console.log('[Player] WebCodecs decoder initialized')
-    } else {
-      console.error('[Player] WebCodecs not available, cannot decode video stream')
-      emit('error', new Error('浏览器不支持 WebCodecs，请使用 Chrome 94+ 或 Edge 94+'))
     }
 
     // 启动设备锁续期

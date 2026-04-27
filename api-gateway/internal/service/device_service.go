@@ -906,7 +906,10 @@ func (s *DeviceService) ListFiles(ctx context.Context, deviceID, userID primitiv
 	if err != nil {
 		return nil, apperrors.ErrDeviceNotFound
 	}
-	if device.Status != "running" {
+	if device.UserID != userID {
+		return nil, apperrors.ErrDeviceNotFound
+	}
+	if device.Status != model.DeviceStatusRunning {
 		return nil, apperrors.ErrDeviceNotRunning
 	}
 	agentID := device.AgentID

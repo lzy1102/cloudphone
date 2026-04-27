@@ -804,8 +804,7 @@ class DeviceManager:
     # ========== 文件推送 ==========
 
     async def push_file(self, device_id: str, local_path: str, remote_path: str) -> bool:
-        """推送文件到 Android 设备"""
-        device = self.devices.get(device_id)
+        device = self._devices.get(device_id)
         if not device:
             logger.error(f"Device {device_id} not found")
             return False
@@ -815,15 +814,18 @@ class DeviceManager:
 
         try:
             host = "host.docker.internal"
-            port = device.get("adb_port", 5555)
-            serial = f"{host}:{port}"
-            connected = await adb_client.connect(serial)
+            port = device.adb_port
+            if not port:
+                logger.error(f"Device {device_id} has no ADB port")
+                return False
+            connected = await adb_client.connect(host, port)
             if not connected:
-                serial = f"localhost:{port}"
-                connected = await adb_client.connect(serial)
+                host = "localhost"
+                connected = await adb_client.connect(host, port)
                 if not connected:
                     logger.error(f"Cannot connect to ADB for device {device_id}")
                     return False
+            serial = f"{host}:{port}"
 
             result = await adb_client.push(serial, local_path, remote_path)
             if result:
@@ -836,19 +838,28 @@ class DeviceManager:
             return False
 
     async def scan_media(self, device_id: str, file_path: str) -> bool:
-        """通知 Android MediaScanner 扫描新文件，使文件在文件管理器中可见"""
         from container.adb_client import get_adb_client
         adb_client = get_adb_client()
 
-        device = self.devices.get(device_id)
+        device = self._devices.get(device_id)
         if not device:
             return False
 
         host = "host.docker.internal"
-        port = device.get("adb_port", 5555)
+        port = device.adb_port
+        if not port:
+            return False
         serial = f"{host}:{port}"
 
         try:
+            connected = await adb_client.connect(host, port)
+            if not connected:
+                host = "localhost"
+                connected = await adb_client.connect(host, port)
+                if not connected:
+                    return False
+            serial = f"{host}:{port}"
+
             exit_code, _ = await adb_client.shell(
                 serial,
                 f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{file_path}",
@@ -864,19 +875,28 @@ class DeviceManager:
             return False
 
     async def mock_location(self, device_id: str, latitude: float, longitude: float) -> bool:
-        """模拟设备 GPS 定位"""
         from container.adb_client import get_adb_client
         adb_client = get_adb_client()
 
-        device = self.devices.get(device_id)
+        device = self._devices.get(device_id)
         if not device:
             return False
 
         host = "host.docker.internal"
-        port = device.get("adb_port", 5555)
+        port = device.adb_port
+        if not port:
+            return False
         serial = f"{host}:{port}"
 
         try:
+            connected = await adb_client.connect(host, port)
+            if not connected:
+                host = "localhost"
+                connected = await adb_client.connect(host, port)
+                if not connected:
+                    return False
+            serial = f"{host}:{port}"
+
             exit_code, _ = await adb_client.shell(
                 serial,
                 "settings put secure mock_location 1",
@@ -917,28 +937,31 @@ class DeviceManager:
         from container.adb_client import get_adb_client
         adb_client = get_adb_client()
 
-        device = self.devices.get(device_id)
+        device = self._devices.get(device_id)
         if not device:
             return {"success": False, "error": f"Device {device_id} not found"}
 
         host = "host.docker.internal"
-        port = device.get("adb_port", 5555)
+        port = device.adb_port
+        if not port:
+            return {"success": False, "error": f"Device {device_id} has no ADB port"}
         serial = f"{host}:{port}"
 
         try:
-            connected = await adb_client.connect(serial)
+            connected = await adb_client.connect(host, port)
             if not connected:
-                serial = f"localhost:{port}"
-                connected = await adb_client.connect(serial)
+                host = "localhost"
+                connected = await adb_client.connect(host, port)
                 if not connected:
                     return {"success": False, "error": f"Cannot connect to ADB for device {device_id}"}
+            serial = f"{host}:{port}"
 
             if not remote_path.endswith("/"):
                 remote_path += "/"
 
             exit_code, output = await adb_client.shell(
                 serial,
-                f"ls -la {remote_path}",
+                f"ls -l {remote_path}",
                 timeout=30,
             )
             if exit_code != 0:
@@ -954,7 +977,10 @@ class DeviceManager:
                     continue
                 perms = parts[0]
                 is_dir = perms.startswith("d")
-                name = parts[6] if len(parts) == 7 else " ".join(parts[6:])
+                if len(parts) >= 8:
+                    name = parts[7]
+                else:
+                    name = parts[6]
                 if name in (".", ".."):
                     continue
                 try:
@@ -968,7 +994,7 @@ class DeviceManager:
                     "is_dir": is_dir,
                     "size": size,
                     "permissions": perms,
-                    "mod_time": f"{parts[5]} {parts[5 + 0] if len(parts) > 6 else ''}",
+                    "mod_time": f"{parts[5]} {parts[6] if len(parts) > 6 else ''}",
                 })
 
             return {"success": True, "files": files, "path": remote_path}
@@ -980,21 +1006,24 @@ class DeviceManager:
         from container.adb_client import get_adb_client
         adb_client = get_adb_client()
 
-        device = self.devices.get(device_id)
+        device = self._devices.get(device_id)
         if not device:
             return {"success": False, "error": f"Device {device_id} not found"}
 
         host = "host.docker.internal"
-        port = device.get("adb_port", 5555)
+        port = device.adb_port
+        if not port:
+            return {"success": False, "error": f"Device {device_id} has no ADB port"}
         serial = f"{host}:{port}"
 
         try:
-            connected = await adb_client.connect(serial)
+            connected = await adb_client.connect(host, port)
             if not connected:
-                serial = f"localhost:{port}"
-                connected = await adb_client.connect(serial)
+                host = "localhost"
+                connected = await adb_client.connect(host, port)
                 if not connected:
                     return {"success": False, "error": f"Cannot connect to ADB for device {device_id}"}
+            serial = f"{host}:{port}"
 
             exit_code, output = await adb_client.shell(
                 serial,
