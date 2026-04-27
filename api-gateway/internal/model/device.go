@@ -30,9 +30,10 @@ type Device struct {
 	StartedAt   *time.Time         `bson:"started_at,omitempty" json:"started_at,omitempty"`
 	StoppedAt   *time.Time         `bson:"stopped_at,omitempty" json:"stopped_at,omitempty"`
 	Metrics     *DeviceMetrics     `bson:"metrics,omitempty" json:"metrics,omitempty"`
-	LastActive  time.Time          `bson:"last_active_at" json:"last_active_at"`
-	CreatedAt   time.Time          `bson:"created_at" json:"created_at"`
-	UpdatedAt   time.Time          `bson:"updated_at" json:"updated_at"`
+	LastActive      time.Time          `bson:"last_active_at" json:"last_active_at"`
+	CreatedAt       time.Time          `bson:"created_at" json:"created_at"`
+	UpdatedAt       time.Time          `bson:"updated_at" json:"updated_at"`
+	AutoStartError  string             `bson:"-" json:"auto_start_error,omitempty"`
 }
 
 // DeviceMetrics 设备指标

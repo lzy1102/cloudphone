@@ -15,6 +15,7 @@ export interface Device {
   agent_id: string
   last_active_at?: string
   created_at: string
+  auto_start_error?: string
 }
 
 export type DeviceStatus = 'creating' | 'pending' | 'starting' | 'running' | 'stopping' | 'stopped' | 'error'

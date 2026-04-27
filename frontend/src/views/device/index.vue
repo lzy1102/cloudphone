@@ -568,6 +568,9 @@ async function createDevice() {
     })
 
     if (result) {
+      if (result.auto_start_error) {
+        ElMessage.warning(`设备已创建，但自动启动失败：${result.auto_start_error}`)
+      }
       createDialogVisible.value = false
       fetchDevices()
     }

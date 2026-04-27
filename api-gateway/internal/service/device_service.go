@@ -97,6 +97,18 @@ func (s *DeviceService) CreateDevice(ctx context.Context, userID primitive.Objec
 		return nil, apperrors.ErrQuotaExceeded
 	}
 
+	if req.AutoStart {
+		runningCount, err := s.deviceRepo.CountRunningByUserID(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if runningCount >= int64(user.Quota.MaxRunningDevices) {
+			return nil, apperrors.ErrRunningLimitExceeded.WithMessage(
+				fmt.Sprintf("同时运行设备数已达上限（当前 %d/%d），无法创建并启动新设备", runningCount, user.Quota.MaxRunningDevices),
+			)
+		}
+	}
+
 	// 确定平台类型 (默认为 android)
 	platform := req.Platform
 	if platform == "" {
@@ -242,10 +254,9 @@ func (s *DeviceService) CreateDevice(ctx context.Context, userID primitive.Objec
 	// 自动启动设备
 	if req.AutoStart {
 		if err := s.startDeviceInternal(ctx, device, user); err != nil {
-			// 自动启动失败不回滚创建，但记录日志
-			fmt.Printf("auto start device failed: %v\n", err)
+			appErr := apperrors.GetAppError(err)
+			device.AutoStartError = appErr.Message
 		} else {
-			// 更新返回的设备状态
 			device.Status = model.DeviceStatusRunning
 			now := time.Now()
 			device.StartedAt = &now
@@ -357,7 +368,9 @@ func (s *DeviceService) StartDevice(ctx context.Context, id, userID primitive.Ob
 	}
 
 	if runningCount >= int64(user.Quota.MaxRunningDevices) {
-		return apperrors.ErrRunningLimitExceeded
+		return apperrors.ErrRunningLimitExceeded.WithMessage(
+			fmt.Sprintf("同时运行设备数已达上限（当前 %d/%d）", runningCount, user.Quota.MaxRunningDevices),
+		)
 	}
 
 	// 发送启动命令到 Agent
@@ -393,7 +406,9 @@ func (s *DeviceService) startDeviceInternal(ctx context.Context, device *model.D
 	}
 
 	if runningCount >= int64(user.Quota.MaxRunningDevices) {
-		return apperrors.ErrRunningLimitExceeded
+		return apperrors.ErrRunningLimitExceeded.WithMessage(
+			fmt.Sprintf("同时运行设备数已达上限（当前 %d/%d）", runningCount, user.Quota.MaxRunningDevices),
+		)
 	}
 
 	// 发送启动命令到 Agent
@@ -622,7 +637,9 @@ func (s *DeviceService) BatchStart(ctx context.Context, userID primitive.ObjectI
 
 	runningCount, _ := s.deviceRepo.CountRunningByUserID(ctx, userID)
 	if runningCount+int64(len(ids)) > int64(user.Quota.MaxRunningDevices) {
-		return apperrors.ErrRunningLimitExceeded
+		return apperrors.ErrRunningLimitExceeded.WithMessage(
+			fmt.Sprintf("同时运行设备数已达上限（当前 %d + 新增 %d > 上限 %d）", runningCount, len(ids), user.Quota.MaxRunningDevices),
+		)
 	}
 
 	// 启动每个设备
