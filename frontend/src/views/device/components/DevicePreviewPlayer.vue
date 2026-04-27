@@ -208,7 +208,19 @@ function connect() {
 
   initFrameDecoder()
 
-  const url = `${props.session.user_ws_url}?session_key=${props.session.user_token}`
+  let url = `${props.session.user_ws_url}?session_key=${props.session.user_token}`
+  const isSecure = window.location.protocol === 'https:'
+  if (isSecure) {
+    if (url.startsWith('ws://')) {
+      url = 'wss://' + url.substring(5)
+    }
+    try {
+      const urlObj = new URL(url)
+      if (urlObj.port && urlObj.port !== '443' && urlObj.port !== window.location.port) {
+        url = `${urlObj.protocol}//${window.location.host}${urlObj.pathname}${urlObj.search}`
+      }
+    } catch {}
+  }
   console.log('[PreviewPlayer] Connecting to:', url.split('?')[0])
 
   try {

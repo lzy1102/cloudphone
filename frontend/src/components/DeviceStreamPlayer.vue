@@ -488,7 +488,19 @@ async function connect() {
   loadingText.value = '尝试 WebRTC 连接...'
   loadingStep.value = 2
 
-  const wsUrl = `${session.user_ws_url}?session_key=${session.user_token}`
+  let wsUrl = `${session.user_ws_url}?session_key=${session.user_token}`
+  const isSecure = window.location.protocol === 'https:'
+  if (isSecure) {
+    if (wsUrl.startsWith('ws://')) {
+      wsUrl = 'wss://' + wsUrl.substring(5)
+    }
+    try {
+      const wsUrlObj = new URL(wsUrl)
+      if (wsUrlObj.port && wsUrlObj.port !== '443' && wsUrlObj.port !== window.location.port) {
+        wsUrl = `${wsUrlObj.protocol}//${window.location.host}${wsUrlObj.pathname}${wsUrlObj.search}`
+      }
+    } catch {}
+  }
   console.log('[Player] Creating unified client, wsUrl =', wsUrl.split('?')[0])
 
   // 创建统一客户端，使用会话 token
