@@ -821,9 +821,6 @@ function handleFrame(frame: VideoFrame) {
   fpsCounter++
   frameCount.value++
   bytesReceived.value += frame.data.byteLength
-
-  const frameLatency = Date.now() - frame.timestamp
-  latency.value = Math.round(frameLatency)
 }
 
 /**

@@ -101,6 +101,9 @@ export class FrameDecoder {
   // 帧缓冲集成
   private frameBuffer: SmartFrameBuffer | null = null
 
+  private _firstFrameLocalTime: number = 0
+  private _firstFrameServerTime: number = 0
+
   constructor(canvas: HTMLCanvasElement, config?: Partial<FrameDecoderConfig>) {
     this.canvas = canvas
     this.config = { ...DEFAULT_CONFIG, ...config }
@@ -243,6 +246,7 @@ export class FrameDecoder {
     let spsFound = false
     let ppsFound = false
     let profileIdc = 0
+    let constraintIdc = 0
     let levelIdc = 0
 
     let i = 0
@@ -268,12 +272,13 @@ export class FrameDecoder {
         console.log(`[FrameDecoder] Found NAL unit #${nalUnitsFound} at position ${nalStartPos}, type: ${nalType} (${this.getNalTypeName(nalType)})`)
 
         if (nalType === 7 && !spsFound) {
-          // SPS: [nal_header:1][profile_idc:1][constraint:1][level_idc:1]
+          // SPS: [nal_header:1][profile_idc:1][constraint_set_flags:1][level_idc:1]
           if (nalStartPos + 7 < data.length) {
             spsFound = true
             profileIdc = data[nalStartPos + 1]
+            constraintIdc = data[nalStartPos + 2]
             levelIdc = data[nalStartPos + 3]
-            console.log(`[FrameDecoder] Found SPS: profileIdc=0x${profileIdc.toString(16)}, levelIdc=0x${levelIdc.toString(16)}`)
+            console.log(`[FrameDecoder] Found SPS: profileIdc=0x${profileIdc.toString(16)}, constraint=0x${constraintIdc.toString(16)}, levelIdc=0x${levelIdc.toString(16)}`)
           } else {
             console.warn(`[FrameDecoder] SPS found but not enough data: ${data.length} bytes, need at least ${nalStartPos + 8} bytes`)
           }
@@ -309,10 +314,12 @@ export class FrameDecoder {
       return null
     }
 
-    // Build codec string: avc1.{profileHex}{levelHex}
+    // Build codec string: avc1.PPCCLL (WebCodecs requires 6 hex digits)
+    // PP = profile_idc, CC = constraint_set_flags, LL = level_idc
     const profileHex = profileIdc.toString(16).padStart(2, '0').toUpperCase()
+    const constraintHex = constraintIdc.toString(16).padStart(2, '0').toUpperCase()
     const levelHex = levelIdc.toString(16).padStart(2, '0').toUpperCase()
-    const codec = `avc1.${profileHex}${levelHex}`
+    const codec = `avc1.${profileHex}${constraintHex}${levelHex}`
 
     this.debugInfo.codecString = codec
     console.log(`[FrameDecoder] Codec: ${codec} (profile=0x${profileHex}, level=0x${levelHex})`)
@@ -354,22 +361,33 @@ export class FrameDecoder {
   private shouldDropFrame(frame: VideoFrame): boolean {
     if (!this.config.enableDropping) return false
 
-    const now = this.now()
-    const frameAge = now - frame.timestamp
+    const frameAge = this.getFrameAge(frame)
+    if (frameAge === null) return false
 
-    // 丢弃超过最大延迟的帧
     if (frameAge > this.config.maxLatency) {
       this.stats.totalLate++
       return true
     }
 
-    // 解码队列管理：如果队列太满，丢弃非关键帧
     if (this.decodeQueueSize > this.maxDecodeQueueSize && frame.frame_type !== 'keyframe') {
       this.stats.totalDropped++
       return true
     }
 
     return false
+  }
+
+  private getFrameAge(frame: VideoFrame): number | null {
+    if (!frame.timestamp) return null
+
+    if (this._firstFrameServerTime === 0) {
+      this._firstFrameServerTime = frame.timestamp
+      this._firstFrameLocalTime = this.now()
+    }
+
+    const serverElapsed = frame.timestamp - this._firstFrameServerTime
+    const localElapsed = this.now() - this._firstFrameLocalTime
+    return localElapsed - serverElapsed * 1000
   }
 
   /**
@@ -424,10 +442,11 @@ export class FrameDecoder {
       this.stats.totalDecoded++
       this.decodeQueueSize = this.decoder.decodeQueueSize
 
-      // 记录延迟样本（使用高精度时间戳）
       if (this.config.monitorStats) {
-        const latency = this.now() - frame.timestamp
-        this.addLatencySample(latency)
+        const frameAge = this.getFrameAge(frame)
+        if (frameAge !== null) {
+          this.addLatencySample(frameAge)
+        }
       }
     } catch (e) {
       console.warn('[FrameDecoder] Decode error:', e)
@@ -625,13 +644,8 @@ export class FrameDecoder {
   }
 
   requestKeyFrame(): void {
-    if (this.decoder && this.decoder.state === 'configured') {
-      this.decoder.decode(new EncodedVideoChunk({
-        type: 'key',
-        timestamp: 0,
-        data: new Uint8Array(0),
-      }))
-    }
+    // Do NOT send empty EncodedVideoChunk to decoder — it causes decode errors.
+    // Key frame requests are handled at the WebSocket level (send request_key_frame message to Agent)
   }
 
   /**

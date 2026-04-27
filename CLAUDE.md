@@ -559,6 +559,73 @@ command.{ios_agent_id}.device.screenshot
 
 ## 架构改进记录
 
+### 视频黑屏修复 — WebCodecs codec string 格式 (2026-04-27)
+
+#### 问题
+远程设备画面黑屏，WebSocket 有数据但画面不显示。多个修复（HTTPS 安全上下文、WebSocket 混合内容、requestKeyFrame 未定义）后仍黑屏。
+
+#### 根因
+`frameDecoder.ts` 中 `detectCodecInfo()` 生成的 H.264 codec string 格式错误：
+
+```typescript
+// 错误: avc1.641F (4位hex) — 缺少 constraint_set 标志字节
+const codec = `avc1.${profileHex}${levelHex}`
+
+// 正确: avc1.64001F (6位hex) — PP CC LL
+const codec = `avc1.${profileHex}${constraintHex}${levelHex}`
+```
+
+WebCodecs 规范要求 `avc1.PPCCLL`（6位hex），其中 PP=profile_idc, CC=constraint_set_flags, LL=level_idc。缺少 CC 字节导致 `VideoDecoder.isConfigSupported()` 返回 `{supported: false}`，解码器永远无法初始化，所有帧走了 `decodeAsJPEG()` 降级路径（H.264 不是 JPEG → 失败 → 黑屏）。
+
+#### 修复
+
+**1. codec string 格式** — `frontend/src/utils/frameDecoder.ts`
+- 从 SPS NAL 中提取 `constraint_set_flags`（SPS 第3字节）
+- codec string 从 `avc1.PPLL` 改为 `avc1.PPCCLL`
+
+**2. 帧延迟计算** — `frontend/src/utils/frameDecoder.ts`
+- Agent 发送 `time.time()`（Unix 秒级时间戳），前端用 `performance.now()`（毫秒）计算帧年龄
+- 结果完全错误（巨大负数），导致帧被误判为延迟帧丢弃
+- 修复：使用相对时间差计算（首帧对齐 + 服务器时间增量 vs 本地时间增量）
+
+**3. requestKeyFrame 空 chunk** — `frontend/src/utils/frameDecoder.ts`
+- `requestKeyFrame()` 发送空的 `EncodedVideoChunk({type:'key', data:new Uint8Array(0)})` 导致解码错误
+- 改为空操作（关键帧请求通过 WebSocket `request_key_frame` 消息发给 Agent）
+
+**4. DeviceStreamPlayer 延迟计算** — `frontend/src/components/DeviceStreamPlayer.vue`
+- `handleFrame` 中 `Date.now() - frame.timestamp` 计算延迟完全错误
+- 移除错误计算，延迟由 FrameDecoder 统计信息提供
+
+### HTTPS 安全上下文支持 (2026-04-27)
+
+#### 问题
+WebCodecs API 需要 Secure Context（HTTPS 或 localhost）。通过 `http://192.168.3.60` 访问时 `'VideoDecoder' in window` 返回 false。
+
+#### 修复
+
+**1. nginx HTTPS** — `deploy/nginx/conf.d/default.conf`
+- 添加 443 监听 + SSL 配置（TLSv1.2/1.3）
+- 自签名证书挂载到容器
+
+**2. 证书自动生成** — `deploy/scripts/generate-certs.sh`
+- 支持 alpine/apt/yum 自动安装 openssl
+- 通过 `SERVER_IP` 环境变量指定 IP（Docker 内 `hostname -I` 返回内部 IP）
+- SAN 包含指定 IP + 127.0.0.1 + localhost
+- 证书已存在且 IP 匹配时跳过
+
+**3. cert-generator init 容器** — `deploy/docker-compose.api.yml`
+- `alpine:latest` 运行证书生成脚本
+- `frontend` 容器 `depends_on: cert-generator: condition: service_completed_successfully`
+
+**4. WebSocket 混合内容** — `DeviceStreamPlayer.vue` + `DevicePreviewPlayer.vue`
+- HTTPS 页面不能连接 `ws://`（Mixed Content Policy）
+- 前端自动将 `ws://` 转为 `wss://`
+- 直接连接 Stream Server 端口时重写为 nginx 代理路径
+
+**5. nginx 缓存策略** — `deploy/nginx/conf.d/default.conf`
+- JS/CSS 缓存从 `immutable`（1年）改为 `must-revalidate`（7天）
+- `index.html` 设置 `Cache-Control: no-cache`
+
 ### 设备暂停/启动状态同步修复 (2026-04-26)
 
 #### 新增功能
