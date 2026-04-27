@@ -182,18 +182,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { VideoPause, ArrowLeft, HomeFilled, Menu, Camera, Microphone, Mute, RefreshRight, CopyDocument, Location } from '@element-plus/icons-vue'
-import {
-  UnifiedDeviceClient,
-  createUnifiedDeviceClient,
-  ConnectionState,
-  UnifiedStats,
-  TouchEvent,
-} from '@/utils/deviceConnection'
-import { FrameDecoder, SmartFrameBuffer, type FrameStats, type FrameDecoderConfig } from '@/utils/frameDecoder'
-import { VideoFrame } from '@/utils/websocket'
+import { VideoStreamPlayer } from '@/modules/video-stream'
+import type { StreamSession as StreamSessionType, ConnectionState, StreamStats, DebugInfo } from '@/modules/video-stream'
 import { useUserStore } from '@/stores/user'
 import { deviceApi, StreamSession } from '@/api/device'
-import { getLatencyTracker, type LatencyBreakdown } from '@/utils/latencyTracker'
 import { codeToAndroid } from '@/utils/keyCodeMap'
 
 // Props
@@ -260,15 +252,8 @@ const frameCount = ref(0)
 const videoWidth = ref(0)
 const videoHeight = ref(0)
 const bytesReceived = ref(0)
-const droppedFrames = ref(0)  // 丢帧数
-const decoderStats = ref<FrameStats | null>(null)  // 解码器统计
-
-// 缩放控制
-const zoomScale = ref(1)
-let resizeObserver: ResizeObserver | null = null
-
-// 调试信息 (诊断黑屏)
-const debugInfo = ref({
+const droppedFrames = ref(0)
+const debugInfo = ref<DebugInfo>({
   webCodecsAvailable: false,
   decoderInitAttempted: false,
   decoderInitSuccess: false,
@@ -279,43 +264,29 @@ const debugInfo = ref({
   framesDecoded: 0,
 })
 
-// 统一客户端
-let client: UnifiedDeviceClient | null = null
+// 缩放控制
+const zoomScale = ref(1)
+let resizeObserver: ResizeObserver | null = null
+
+// VideoStreamPlayer 实例
+let player: VideoStreamPlayer | null = null
 
 // 当前会话 ID (用于释放锁)
 let currentSessionId: string | null = null
 
-// 帧解码器 (用于 WebSocket) - 优化版本
-let frameDecoder: FrameDecoder | null = null
-let frameBuffer: SmartFrameBuffer | null = null
-
-// 延迟跟踪器
-const latencyTracker = getLatencyTracker({ enableLogging: false, maxSamples: 300 })
-
-// 帧率计算
-let fpsCounter = 0
-let fpsTimer: ReturnType<typeof setInterval> | null = null
-
 // 断开类型标记
-let isUnmounted = false   // 组件已卸载（主动离开页面）
-let isReconnecting = false // 正在重连中（防止重复触发）
+let isUnmounted = false
+let isReconnecting = false
 
-// 设备锁续期定时器 (每 10 秒续期一次，TTL 30 秒)
+// 设备锁续期定时器
 let lockRefreshTimer: ReturnType<typeof setInterval> | null = null
 
-// 保存当前连接的设备 ID（避免 disconnect 时 props.deviceId 已经被更新）
+// 保存当前连接的设备 ID
 let currentDeviceId: string | null = null
 
-// 页面可见性处理
-let pageVisibilityHandler: (() => void) | null = null
-
-// 解码器配置
-const decoderConfig: FrameDecoderConfig = {
-  targetLatency: 30,
-  maxLatency: 50,
-  enableDropping: true,
-  monitorStats: true,
-}
+// 重连
+let reconnectAttempts = 0
+const MAX_RECONNECT_ATTEMPTS = 10
 
 // 渲染表面样式
 const surfaceStyle = computed(() => {
@@ -370,7 +341,6 @@ onMounted(() => {
     canvasRef.value.height = props.height
   }
 
-  // 自动适应容器大小
   if (videoWrapperRef.value) {
     calculateFitScale()
     resizeObserver = new ResizeObserver(() => {
@@ -382,65 +352,24 @@ onMounted(() => {
   if (props.autoConnect) {
     connect()
   }
-
-  // 启动 FPS 计时器
-  fpsTimer = setInterval(() => {
-    fps.value = fpsCounter
-    fpsCounter = 0
-
-    // 更新解码器统计
-    if (frameDecoder) {
-      const stats = frameDecoder.getStats()
-      decoderStats.value = stats
-      droppedFrames.value = stats.totalDropped
-
-      // 更新延迟
-      if (stats.latency) {
-        latency.value = Math.round(stats.latency.p95)
-      }
-
-      // 更新调试信息
-      debugInfo.value = { ...frameDecoder.debugInfo }
-
-      if (frameDecoder.debugInfo.decoderInitAttempted && !frameDecoder.debugInfo.decoderInitSuccess) {
-        console.error('[Player] VideoDecoder init failed!', JSON.stringify(frameDecoder.debugInfo))
-      }
-    }
-
-    // 更新帧缓冲统计
-    if (frameBuffer && props.showStats) {
-      const bufferStats = frameBuffer.getStats()
-      // console.log('[FrameBuffer]', bufferStats)
-    }
-  }, 1000)
-
-  // 绑定页面可见性变化
-  bindPageVisibility()
 })
 
 // 清理
 onUnmounted(() => {
   isUnmounted = true
   disconnect()
-  unbindPageVisibility()
-
-  if (fpsTimer) {
-    clearInterval(fpsTimer)
-  }
 
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null
   }
-
-  latencyTracker.stopLogging()
 })
 
 // 监听设备变化
 watch(() => props.deviceId, async (newId, oldId) => {
   if (!newId || newId === oldId) return
   console.log('[Player] deviceId changed:', oldId, '->', newId)
-  if (connected.value || client) {
+  if (connected.value || player) {
     await disconnect()
   }
   if (props.autoConnect) {
@@ -448,9 +377,6 @@ watch(() => props.deviceId, async (newId, oldId) => {
   }
 })
 
-/**
- * 连接设备
- */
 async function connect() {
   console.log('[Player] connect() called, deviceId =', props.deviceId)
   loading.value = true
@@ -461,91 +387,113 @@ async function connect() {
 
   const token = userStore.token
   if (!token) {
-    console.error('[Player] No token, user not logged in')
     emit('error', new Error('未登录'))
     return
   }
 
   if (!props.deviceId) {
-    console.error('[Player] deviceId is empty')
     emit('error', new Error('设备 ID 未定义'))
     return
   }
 
-  // 先获取流会话 token
   let session: StreamSession
   try {
-    console.log('[Player] Fetching stream session for device', props.deviceId)
     const res = await deviceApi.getStreamSession(props.deviceId)
     session = res.data
     currentSessionId = session.session_id
-    currentDeviceId = props.deviceId  // 保存当前连接的设备ID
-    console.log('[Player] Got session:', { sessionId: session.session_id, wsUrl: session.user_ws_url, deviceId: currentDeviceId })
+    currentDeviceId = props.deviceId
   } catch (error: any) {
     loading.value = false
     const msg = error?.response?.data?.message || error?.message || '获取会话失败'
-    console.error('[Player] getStreamSession failed:', msg, error?.response?.data)
     emit('error', new Error(msg))
     return
   }
 
-  loadingText.value = '尝试 WebRTC 连接...'
+  loadingText.value = '尝试连接...'
   loadingStep.value = 2
 
-  let wsUrl = `${session.user_ws_url}?session_key=${session.user_token}`
-  const isSecure = window.location.protocol === 'https:'
-  if (isSecure) {
-    if (wsUrl.startsWith('ws://')) {
-      wsUrl = 'wss://' + wsUrl.substring(5)
-    }
-    try {
-      const wsUrlObj = new URL(wsUrl)
-      if (wsUrlObj.port && wsUrlObj.port !== '443' && wsUrlObj.port !== window.location.port) {
-        wsUrl = `${wsUrlObj.protocol}//${window.location.host}${wsUrlObj.pathname}${wsUrlObj.search}`
-      }
-    } catch {}
+  if (!canvasRef.value) {
+    loading.value = false
+    emit('error', new Error('视频画布未就绪'))
+    return
   }
-  console.log('[Player] Creating unified client, wsUrl =', wsUrl.split('?')[0])
 
-  // 创建统一客户端，使用会话 token
-  client = createUnifiedDeviceClient({
-    deviceId: props.deviceId,
-    token: session.user_token,
-    websocketUrl: wsUrl,
-    protocol: props.protocol,
-    webrtcTimeout: props.webrtcTimeout,
-    preferWebRTC: props.protocol === 'auto' || props.protocol === 'webrtc',
-    onConnect: handleConnect,
-    onDisconnect: handleDisconnect,
-    onError: handleError,
-    onFrame: handleFrame,
-    onTrack: handleTrack,
-    onStats: handleStats,
-    onFallback: handleFallback,
-    onStateChange: handleStateChange,
+  player = new VideoStreamPlayer(props.deviceId, canvasRef.value, props.protocol)
+
+  player.on('connect', (protocol: 'webrtc' | 'websocket') => {
+    loading.value = false
+    connected.value = true
+    activeProtocol.value = protocol
+    loadingStep.value = 3
+    loadingText.value = '等待视频流...'
+    reconnectAttempts = 0
+    isReconnecting = false
+    emit('connect', protocol)
+    emit('protocolChange', protocol)
+
+    if (currentSessionId) {
+      lockRefreshTimer = setInterval(() => {
+        if (currentSessionId && props.deviceId) {
+          deviceApi.refreshSession(props.deviceId, currentSessionId).catch(() => {})
+        }
+      }, 10000)
+    }
+  })
+
+  player.on('disconnect', () => {
+    connected.value = false
+    activeProtocol.value = null
+    emit('disconnect')
+
+    if (!isUnmounted && !isReconnecting) {
+      reconnect()
+    }
+  })
+
+  player.on('error', (error: Error) => {
+    loading.value = false
+    emit('error', error)
+  })
+
+  player.on('firstFrame', () => {
+    firstFrameRendered.value = true
+    loadingStep.value = 4
+    videoWidth.value = player?.videoWidth ?? 0
+    videoHeight.value = player?.videoHeight ?? 0
+  })
+
+  player.on('stats', (stats: StreamStats) => {
+    fps.value = stats.fps
+    latency.value = Math.round(stats.latency)
+    bytesReceived.value = stats.bytesReceived
+    droppedFrames.value = stats.framesDropped
+    frameCount.value = stats.framesDecoded
+    videoWidth.value = stats.videoWidth
+    videoHeight.value = stats.videoHeight
+    debugInfo.value = player?.debugInfo ?? debugInfo.value
   })
 
   try {
-    await client.connect()
+    await player.connect({
+      session_id: session.session_id,
+      user_ws_url: session.user_ws_url,
+      user_token: session.user_token,
+    })
   } catch (error) {
-    console.error('[Player] client.connect() failed:', error)
     loading.value = false
     emit('error', error as Error)
   }
 }
 
-/**
- * 断开连接
- */
 async function disconnect() {
-  // 先保存 session 信息，因为后续会清空
   const sessionIdToRelease = currentSessionId
   const deviceIdToRelease = currentDeviceId
 
-  if (client) {
-    client.disconnect()
-    client = null
+  if (player) {
+    player.disconnect()
+    player = null
   }
+
   connected.value = false
   activeProtocol.value = null
   firstFrameRendered.value = false
@@ -556,21 +504,11 @@ async function disconnect() {
     lockRefreshTimer = null
   }
 
-  if (frameDecoder) {
-    frameDecoder.destroy()
-    frameDecoder = null
-  }
-
   if (videoRef.value) {
     videoRef.value.pause()
     videoRef.value.srcObject = null
     videoRef.value.removeAttribute('src')
     videoRef.value.load()
-  }
-
-  if (frameBuffer) {
-    frameBuffer.clear()
-    frameBuffer = null
   }
 
   currentSessionId = null
@@ -579,33 +517,21 @@ async function disconnect() {
   if (sessionIdToRelease && deviceIdToRelease) {
     try {
       await deviceApi.releaseSession(deviceIdToRelease, sessionIdToRelease)
-      console.log('[DeviceStreamPlayer] Session released for device', deviceIdToRelease, ', session:', sessionIdToRelease)
     } catch (error) {
-      console.warn('[DeviceStreamPlayer] Failed to release session:', error)
+      console.warn('[Player] Failed to release session:', error)
     }
   }
 
   droppedFrames.value = 0
-  decoderStats.value = null
   videoWidth.value = 0
   videoHeight.value = 0
   frameCount.value = 0
   bytesReceived.value = 0
 }
 
-/**
- * 重新连接（获取新session_key后重连）
- */
-let reconnectAttempts = 0
-const MAX_RECONNECT_ATTEMPTS = 10
-
 function reconnect() {
-  if (isUnmounted) {
-    console.log('[Player] Component unmounted, skip reconnect')
-    return
-  }
+  if (isUnmounted) return
   if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-    console.warn('[Player] Max reconnect attempts reached, stopping')
     loading.value = false
     emit('error', new Error('重连次数已达上限'))
     return
@@ -613,281 +539,18 @@ function reconnect() {
   isReconnecting = true
   reconnectAttempts++
   const delay = Math.min(1000 * Math.pow(1.5, reconnectAttempts - 1), 15000)
-  console.log(`[Player] Reconnecting in ${delay}ms (attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`)
   loading.value = true
   loadingText.value = `重新连接中 (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...`
 
-  // 先完全断开（释放旧session）
   disconnect()
 
   setTimeout(async () => {
     isReconnecting = false
-    if (isUnmounted) {
-      console.log('[Player] Component unmounted during reconnect delay, abort')
-      return
-    }
-    // 重新连接时会自动获取新session_key
+    if (isUnmounted) return
     await connect()
   }, delay)
 }
 
-// 连接成功时重置重连计数器
-function wrapHandleConnect(fn: (protocol: 'webrtc' | 'websocket') => void) {
-  return function(protocol: 'webrtc' | 'websocket') {
-    reconnectAttempts = 0
-    isReconnecting = false
-    fn(protocol)
-  }
-}
-handleConnect = wrapHandleConnect(handleConnect)
-
-/**
- * 处理连接成功
- */
-function handleConnect(protocol: 'webrtc' | 'websocket') {
-  console.log('[Player] handleConnect:', protocol)
-  loading.value = false
-  connected.value = true
-  activeProtocol.value = protocol
-  loadingStep.value = 3
-  loadingText.value = '等待视频流...'
-  emit('connect', protocol)
-  emit('protocolChange', protocol)
-
-  // WebSocket 模式需要初始化帧解码器和智能缓冲
-  if (protocol === 'websocket') {
-    const webCodecsAvailable = 'VideoDecoder' in window
-    const isSecure = window.isSecureContext
-    console.log('[Player] WebSocket mode, WebCodecs available:', webCodecsAvailable,
-      'isSecureContext:', isSecure, 'canvasRef:', !!canvasRef.value)
-
-    if (!webCodecsAvailable) {
-      console.error('[Player] WebCodecs API not available, isSecureContext:', isSecure)
-      if (!isSecure) {
-        emit('error', new Error('WebCodecs 需要 HTTPS 安全连接才能使用。请通过 https:// 访问，或使用 localhost 访问'))
-      } else {
-        emit('error', new Error('浏览器不支持 WebCodecs，请使用 Chrome 94+ 或 Edge 94+'))
-      }
-    } else if (!canvasRef.value) {
-      console.warn('[Player] canvasRef not ready, retrying...')
-      let retries = 0
-      const maxRetries = 10
-      const initDecoder = () => {
-        if (canvasRef.value) {
-          frameDecoder = new FrameDecoder(canvasRef.value, decoderConfig)
-          frameDecoder.onFirstRender = () => {
-            firstFrameRendered.value = true
-            loadingStep.value = 4
-            console.log('[Player] First frame rendered to canvas')
-          }
-          frameBuffer = new SmartFrameBuffer(
-            decoderConfig.targetLatency,
-            decoderConfig.maxLatency,
-            3
-          )
-          console.log('[Player] WebCodecs decoder initialized (retry)')
-        } else if (retries < maxRetries) {
-          retries++
-          setTimeout(initDecoder, 100)
-        } else {
-          console.error('[Player] canvasRef still not available after retries')
-          emit('error', new Error('视频画布初始化失败，请刷新页面重试'))
-        }
-      }
-      setTimeout(initDecoder, 100)
-    } else {
-      frameDecoder = new FrameDecoder(canvasRef.value, decoderConfig)
-      frameDecoder.onFirstRender = () => {
-        firstFrameRendered.value = true
-        loadingStep.value = 4
-        console.log('[Player] First frame rendered to canvas')
-      }
-
-      frameBuffer = new SmartFrameBuffer(
-        decoderConfig.targetLatency,
-        decoderConfig.maxLatency,
-        3
-      )
-
-      console.log('[Player] WebCodecs decoder initialized')
-    }
-
-    // 启动设备锁续期
-    if (currentSessionId) {
-      lockRefreshTimer = setInterval(() => {
-        if (currentSessionId && props.deviceId) {
-          deviceApi.refreshSession(props.deviceId, currentSessionId).catch(() => {})
-        }
-      }, 10000)
-    }
-  }
-
-  console.log(`[Player] Connected via ${protocol.toUpperCase()}`)
-}
-
-/**
- * 页面可见性变化处理
- * 浏览器在页面失焦时会节流 setInterval 和停止 requestAnimationFrame
- * 页面重新可见时需要：1) 检查连接是否存活 2) 强制渲染最新帧
- */
-function bindPageVisibility() {
-  if (typeof document === 'undefined') return
-  pageVisibilityHandler = () => {
-    if (document.hidden) {
-      console.log('[Player] Page hidden, connection may be throttled by browser')
-    } else {
-      console.log('[Player] Page visible again, checking connection...')
-      if (isUnmounted) return
-
-      if (client && client.isConnected()) {
-        if (frameDecoder) {
-          frameDecoder.flushPendingFrame()
-        }
-        try {
-          client.requestKeyFrame()
-        } catch (e) {
-          console.warn('[Player] requestKeyFrame failed:', e)
-        }
-      } else if (connected.value && !isReconnecting) {
-        console.log('[Player] Connection lost while page was hidden, reconnecting...')
-        connected.value = false
-        activeProtocol.value = null
-        reconnect()
-      }
-    }
-  }
-  document.addEventListener('visibilitychange', pageVisibilityHandler)
-}
-
-function unbindPageVisibility() {
-  if (pageVisibilityHandler && typeof document !== 'undefined') {
-    document.removeEventListener('visibilitychange', pageVisibilityHandler)
-    pageVisibilityHandler = null
-  }
-}
-
-/**
- * 处理断开连接
- * 被动断开（网络问题）时自动重连，主动断开（离开页面）时不重连
- */
-function handleDisconnect() {
-  console.log('[Player] handleDisconnect, isUnmounted:', isUnmounted, ', isReconnecting:', isReconnecting)
-  connected.value = false
-  activeProtocol.value = null
-  emit('disconnect')
-
-  // 自动重连条件：组件未卸载 且 非正在重连中的断开
-  if (!isUnmounted && !isReconnecting) {
-    console.log('[Player] Passive disconnect detected, auto-reconnecting...')
-    reconnect()
-  }
-}
-
-/**
- * 处理错误
- */
-function handleError(error: Error) {
-  loading.value = false
-  emit('error', error)
-}
-
-/**
- * 处理帧数据 (WebSocket 模式)
- */
-function handleFrame(frame: VideoFrame) {
-  if (activeProtocol.value !== 'websocket') return
-
-  if (frameCount.value < 5) {
-    console.log(`[Player] handleFrame #${frameCount.value}: type=${frame.frame_type} size=${frame.data.byteLength} ${frame.width}x${frame.height} codec=${frame.codec} decoder=${!!frameDecoder}`)
-  }
-
-  if (frame.width && frame.height && !videoWidth.value) {
-    videoWidth.value = frame.width
-    videoHeight.value = frame.height
-    if (canvasRef.value) {
-      canvasRef.value.width = frame.width
-      canvasRef.value.height = frame.height
-      console.log(`[Player] Canvas resized to ${frame.width}x${frame.height}`)
-    }
-  }
-
-  if (frameDecoder) {
-    frameDecoder.decode(frame)
-    if (frameCount.value < 5) {
-      console.log(`[Player] FrameDecoder debug:`, JSON.stringify(frameDecoder.debugInfo))
-    }
-  } else {
-    if (frameCount.value === 0) {
-      console.warn('[Player] Frame received but no decoder available')
-    }
-  }
-
-  fpsCounter++
-  frameCount.value++
-  bytesReceived.value += frame.data.byteLength
-}
-
-/**
- * 处理视频轨道 (WebRTC 模式)
- */
-function handleTrack(track: MediaStreamTrack, stream: MediaStream) {
-  if (track.kind === 'video' && videoRef.value) {
-    videoRef.value.srcObject = stream
-    const markFirstFrame = () => {
-      firstFrameRendered.value = true
-      loadingStep.value = 4
-      console.log('[DevicePlayer] WebRTC first frame rendered')
-    }
-    videoRef.value.onloadeddata = markFirstFrame
-    videoRef.value.onplaying = markFirstFrame
-    console.log('[DevicePlayer] WebRTC video track attached')
-  }
-}
-
-/**
- * 处理统计信息
- */
-function handleStats(stats: UnifiedStats) {
-  if (stats.latency !== undefined) {
-    latency.value = Math.round(stats.latency)
-  }
-  if (stats.fps !== undefined) {
-    fps.value = Math.round(stats.fps)
-  }
-  if (stats.jitter !== undefined) {
-    jitter.value = stats.jitter * 1000 // 转换为毫秒
-  }
-  bytesReceived.value = stats.bytesReceived
-}
-
-/**
- * 处理回退
- */
-function handleFallback(reason: string) {
-  loadingText.value = `WebRTC 失败，切换 WebSocket...`
-  console.log('[Player] WebRTC fallback, reason:', reason)
-  emit('fallback', reason)
-}
-
-/**
- * 处理状态变化
- */
-function handleStateChange(state: ConnectionState) {
-  connectionState.value = state
-
-  if (state === 'connecting') {
-    loadingText.value = '连接中...'
-    if (loadingStep.value < 2) loadingStep.value = 2
-  } else if (state === 'connected') {
-    loadingText.value = '等待视频流...'
-    if (loadingStep.value < 3) loadingStep.value = 3
-  }
-}
-
-/**
- * 坐标转换：屏幕坐标 -> 设备相对坐标 (0.0-1.0)
- * 返回相对坐标，Agent 会根据实际设备尺寸进行转换
- */
 function getObjectFitContentRect(el: HTMLElement, naturalWidth: number, naturalHeight: number) {
   const rect = el.getBoundingClientRect()
   const elWidth = rect.width
@@ -974,14 +637,14 @@ function hideTouchIndicator() {
 /**
  * 发送触摸事件
  */
-function sendTouchEvent(event: Partial<TouchEvent>) {
-  if (!client || !connected.value) return
-
-  client.sendTouchEvent({
-    action: 'tap',
-    x: 0,
-    y: 0,
-    ...event,
+function sendTouchEvent(event: { action: string; x: number; y: number; pointer?: number; duration?: number }) {
+  if (!player || !connected.value) return
+  player.sendTouch({
+    action: event.action as any,
+    x: event.x,
+    y: event.y,
+    pointer: event.pointer,
+    duration: event.duration,
   })
 }
 
@@ -1063,8 +726,8 @@ function handleWheel(e: WheelEvent) {
 }
 
 function sendKeyEvent(event: { keycode: number; action: 'down' | 'up' | 'press' }) {
-  if (!client || !connected.value) return
-  client.sendKeyEvent(event)
+  if (!player || !connected.value) return
+  player.sendKey(event)
 }
 
 function sendBackKey() {
@@ -1171,7 +834,7 @@ function focusPlayer() {
 }
 
 function handleKeyDown(e: KeyboardEvent) {
-  if (!client || !connected.value) return
+  if (!player || !connected.value) return
   if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
     e.preventDefault()
     handleCtrlV()
@@ -1185,7 +848,7 @@ function handleKeyDown(e: KeyboardEvent) {
   if (e.key.length === 1 && !e.altKey && !e.ctrlKey && !e.metaKey) {
     e.preventDefault()
     if (!e.repeat) {
-      client.sendText({ text: e.key })
+      player.sendText({ text: e.key })
     }
     return
   }
@@ -1198,7 +861,7 @@ function handleKeyDown(e: KeyboardEvent) {
 }
 
 function handleKeyUp(e: KeyboardEvent) {
-  if (!client || !connected.value) return
+  if (!player || !connected.value) return
   if (e.ctrlKey || e.metaKey) return
   // 可打印字符：忽略（已由 keydown 的 sendText 处理）
   if (e.key.length === 1) return
