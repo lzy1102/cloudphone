@@ -324,6 +324,12 @@ export class UnifiedDeviceClient {
     return false
   }
 
+  requestKeyFrame(): void {
+    if (this.activeProtocol === 'websocket' && this.wsClient) {
+      this.wsClient.requestKeyFrame()
+    }
+  }
+
   /**
    * 获取当前协议
    */

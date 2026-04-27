@@ -739,8 +739,10 @@ function bindPageVisibility() {
         if (frameDecoder) {
           frameDecoder.flushPendingFrame()
         }
-        if (client) {
+        try {
           client.requestKeyFrame()
+        } catch (e) {
+          console.warn('[Player] requestKeyFrame failed:', e)
         }
       } else if (connected.value && !isReconnecting) {
         console.log('[Player] Connection lost while page was hidden, reconnecting...')
