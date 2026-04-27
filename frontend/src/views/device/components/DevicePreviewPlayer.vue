@@ -13,15 +13,6 @@
     @keydown="onKeyDown"
     @keyup="onKeyUp"
   >
-    <video
-      ref="videoRef"
-      class="preview-video"
-      v-show="false"
-      autoplay
-      playsinline
-      muted
-    />
-
     <canvas
       ref="canvasRef"
       class="preview-canvas"
@@ -59,14 +50,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, getCurrentInstance } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { VideoPause } from '@element-plus/icons-vue'
-import { StreamSession } from '@/api/device'
-import { FrameDecoder, type FrameDecoderConfig } from '@/utils/frameDecoder'
-
-// 组件实例引用，用于检查组件是否已卸载
-const instance = getCurrentInstance()
-let isComponentUnmounted = false
+import { VideoStreamPlayer } from '@/modules/video-stream'
+import type { StreamSession, StreamStats } from '@/modules/video-stream'
+import { screenToDeviceCoords } from '@/utils/coords'
 
 interface Props {
   deviceId: string
@@ -101,43 +89,15 @@ const emit = defineEmits<{
 
 const containerRef = ref<HTMLDivElement>()
 const canvasRef = ref<HTMLCanvasElement>()
-const videoRef = ref<HTMLVideoElement>()
 const loading = ref(true)
 const connected = ref(false)
 const firstFrameRendered = ref(false)
 
 const fps = ref(0)
 const latency = ref(0)
-const frameCount = ref(0)
 
-let ws: WebSocket | null = null
-let frameDecoder: FrameDecoder | null = null
-let pingTimer: ReturnType<typeof setInterval> | null = null
-let fpsTimer: ReturnType<typeof setInterval> | null = null
-let fpsCounter = 0
-let intentionallyClosed = false
-let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-let reconnectAttempts = 0
-const MAX_RECONNECT_ATTEMPTS = 3
-
-// 组件挂载/卸载生命周期
-onMounted(() => {
-  isComponentUnmounted = false
-})
-
-onUnmounted(() => {
-  isComponentUnmounted = true
-  clearReconnectTimer()
-  stopPing()
-  if (ws) {
-    ws.close(1000, 'Component unmounted')
-    ws = null
-  }
-  if (frameDecoder) {
-    frameDecoder.destroy()
-    frameDecoder = null
-  }
-})
+let player: VideoStreamPlayer | null = null
+let isUnmounted = false
 
 interface InputState {
   isDown: boolean
@@ -173,182 +133,70 @@ const statusText = computed(() => {
   return 'WS'
 })
 
-function initFrameDecoder() {
-  if (frameDecoder) {
-    frameDecoder.destroy()
-    frameDecoder = null
-  }
-
-  if (!canvasRef.value) return
-
-  const config: FrameDecoderConfig = {
-    targetLatency: 30,
-    maxLatency: 50,
-    enableDropping: true,
-    monitorStats: false,
-    maxBufferSize: 4,
-    usePerformanceNow: true,
-    enableFrameBuffer: false,
-  }
-
-  frameDecoder = new FrameDecoder(canvasRef.value, config)
-  frameDecoder.onFirstRender = () => {
-    firstFrameRendered.value = true
-  }
-}
-
 function connect() {
-  if (ws && ws.readyState === WebSocket.OPEN) return
-  if (ws && ws.readyState === WebSocket.CONNECTING) return
+  if (player) return
+  if (!canvasRef.value) return
 
   loading.value = true
   connected.value = false
   firstFrameRendered.value = false
-  intentionallyClosed = false
 
-  initFrameDecoder()
+  player = new VideoStreamPlayer(props.deviceId, canvasRef.value, 'websocket')
 
-  let url = `${props.session.user_ws_url}?session_key=${props.session.user_token}`
-  const isSecure = window.location.protocol === 'https:'
-  if (isSecure) {
-    if (url.startsWith('ws://')) {
-      url = 'wss://' + url.substring(5)
-    }
-    try {
-      const urlObj = new URL(url)
-      if (urlObj.port && urlObj.port !== '443' && urlObj.port !== window.location.port) {
-        url = `${urlObj.protocol}//${window.location.host}${urlObj.pathname}${urlObj.search}`
-      }
-    } catch {}
-  }
-  console.log('[PreviewPlayer] Connecting to:', url.split('?')[0])
-
-  try {
-    ws = new WebSocket(url)
-    ws.binaryType = 'arraybuffer'
-
-    ws.onopen = () => {
-      console.log('[PreviewPlayer] WebSocket connected for device:', props.deviceId)
-      loading.value = false
-      connected.value = true
-      reconnectAttempts = 0
-
-      startPing()
-
-      emit('connect', props.deviceId, 'websocket')
-    }
-
-    ws.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) {
-        handleBinaryFrame(event.data)
-      } else {
-        handleTextMessage(event.data)
-      }
-    }
-
-    ws.onerror = (error) => {
-      console.error('[PreviewPlayer] WebSocket error:', error)
-      loading.value = false
-      emit('error', props.deviceId, new Error('WebSocket connection error'))
-    }
-
-    ws.onclose = (event) => {
-      console.log('[PreviewPlayer] WebSocket closed:', event.code, event.reason)
-      stopPing()
-      connected.value = false
-
-      if (!intentionallyClosed) {
-        emit('disconnect', props.deviceId)
-        attemptReconnect()
-      }
-    }
-  } catch (error) {
+  player.on('connect', (protocol) => {
     loading.value = false
-    emit('error', props.deviceId, error as Error)
-  }
+    connected.value = true
+    emit('connect', props.deviceId, protocol)
+  })
+
+  player.on('disconnect', () => {
+    connected.value = false
+    emit('disconnect', props.deviceId)
+
+    if (!isUnmounted) {
+      attemptReconnect()
+    }
+  })
+
+  player.on('error', (error) => {
+    loading.value = false
+    emit('error', props.deviceId, error)
+  })
+
+  player.on('firstFrame', () => {
+    firstFrameRendered.value = true
+  })
+
+  player.on('stats', (stats: StreamStats) => {
+    fps.value = stats.fps
+    latency.value = Math.round(stats.latency)
+  })
+
+  player.connect({
+    session_id: props.session.session_id,
+    user_ws_url: props.session.user_ws_url,
+    user_token: props.session.user_token,
+  }).catch((error) => {
+    loading.value = false
+    emit('error', props.deviceId, error)
+  })
 }
 
-function handleBinaryFrame(data: ArrayBuffer) {
-  try {
-    const view = new DataView(data)
-    if (data.byteLength < 4) return
-
-    const headerLen = view.getUint32(0, false)
-    if (data.byteLength < 4 + headerLen) return
-
-    const headerBytes = new Uint8Array(data, 4, headerLen)
-    const header = JSON.parse(new TextDecoder().decode(headerBytes))
-
-    const frameData = new Uint8Array(data, 4 + headerLen)
-
-    if (frameDecoder) {
-      const videoFrame = {
-        data: frameData.buffer.slice(frameData.byteOffset, frameData.byteOffset + frameData.byteLength),
-        frame_type: header.frame_type || header.type || '',
-        timestamp: header.timestamp || Date.now(),
-        width: header.width || 0,
-        height: header.height || 0,
-      }
-      frameDecoder.decode(videoFrame)
-    }
-
-    fpsCounter++
-    frameCount.value++
-    if (header.timestamp) {
-      latency.value = Math.round(Date.now() - header.timestamp)
-    }
-  } catch (error) {
-    if (frameCount.value < 5) {
-      console.error('[PreviewPlayer] Failed to parse binary frame:', error)
-    }
-  }
-}
-
-function handleTextMessage(data: string) {
-  try {
-    const msg = JSON.parse(data)
-    if (msg.type === 'pong') {
-      return
-    }
-  } catch {
-    // ignore
-  }
-}
-
-function startPing() {
-  stopPing()
-  pingTimer = setInterval(() => {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }))
-    }
-  }, 10000)
-}
-
-function stopPing() {
-  if (pingTimer) {
-    clearInterval(pingTimer)
-    pingTimer = null
-  }
-}
+let reconnectAttempts = 0
+const MAX_RECONNECT_ATTEMPTS = 3
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
 function attemptReconnect() {
-  if (intentionallyClosed || isComponentUnmounted) return
-  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-    console.error('[PreviewPlayer] Max reconnect attempts reached')
-    return
-  }
+  if (isUnmounted) return
+  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) return
 
   reconnectAttempts++
   const delay = Math.min(1000 * Math.pow(2, reconnectAttempts - 1), 10000)
 
-  console.log(`[PreviewPlayer] Reconnecting in ${delay}ms (attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`)
-
   clearReconnectTimer()
   reconnectTimer = setTimeout(() => {
-    if (isComponentUnmounted) {
-      console.log('[PreviewPlayer] Component unmounted, skip reconnect')
-      return
-    }
+    if (isUnmounted) return
+    disconnect()
     connect()
   }, delay)
 }
@@ -361,93 +209,25 @@ function clearReconnectTimer() {
 }
 
 function disconnect() {
-  intentionallyClosed = true
   clearReconnectTimer()
-  stopPing()
-
-  if (ws) {
-    try {
-      ws.send(JSON.stringify({ type: 'disconnect' }))
-    } catch {
-      // ignore
-    }
-    ws.close(1000, 'User disconnect')
-    ws = null
+  if (player) {
+    player.disconnect()
+    player = null
   }
-
-  if (frameDecoder) {
-    frameDecoder.destroy()
-    frameDecoder = null
-  }
-
   connected.value = false
   firstFrameRendered.value = false
 }
 
-function handleVisibilityChange() {
-  if (!document.hidden && ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'request_key_frame' }))
-  }
-}
-
-function sendInputMessage(type: string, data: Record<string, any>) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return
-  try {
-    ws.send(JSON.stringify({
-      type,
-      ...data,
-      timestamp: Date.now(),
-    }))
-  } catch {
-    // ignore
-  }
-}
-
-/**
- * 计算视频元素在 object-fit: contain 模式下的实际内容区域
- * 考虑 aspect ratio 差异导致的黑边
- */
-function screenToDeviceCoords(screenX: number, screenY: number) {
-  const targetEl = canvasRef.value || videoRef.value
-  if (!containerRef.value) return { x: 0, y: 0 }
-
-  const containerRect = containerRef.value.getBoundingClientRect()
-  if (containerRect.width <= 0 || containerRect.height <= 0) return { x: 0, y: 0 }
-
-  if (!targetEl) {
-    const relX = screenX - containerRect.left
-    const relY = screenY - containerRect.top
-    return {
-      x: Math.round((relX / containerRect.width) * 10000),
-      y: Math.round((relY / containerRect.height) * 10000),
-    }
-  }
-
-  const rect = targetEl.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) {
-    const relX = screenX - containerRect.left
-    const relY = screenY - containerRect.top
-    return {
-      x: Math.round((relX / containerRect.width) * 10000),
-      y: Math.round((relY / containerRect.height) * 10000),
-    }
-  }
-
-  const relX = screenX - rect.left
-  const relY = screenY - rect.top
-
-  const clampedX = Math.max(0, Math.min(rect.width, relX))
-  const clampedY = Math.max(0, Math.min(rect.height, relY))
-  return {
-    x: Math.round((clampedX / rect.width) * 10000),
-    y: Math.round((clampedY / rect.height) * 10000),
-  }
+function getCoords(screenX: number, screenY: number): { x: number; y: number } {
+  const targetEl = canvasRef.value
+  if (!targetEl) return { x: 0, y: 0 }
+  return screenToDeviceCoords(screenX, screenY, targetEl) ?? { x: 0, y: 0 }
 }
 
 function onMouseDown(e: MouseEvent) {
-  if (!connected.value) return
+  if (!connected.value || !player) return
 
-  const coords = screenToDeviceCoords(e.clientX, e.clientY)
+  const coords = getCoords(e.clientX, e.clientY)
   inputState.isDown = true
   inputState.startX = coords.x
   inputState.startY = coords.y
@@ -456,58 +236,40 @@ function onMouseDown(e: MouseEvent) {
   inputState.lastY = coords.y
 
   emit('touch', props.deviceId, { action: 'down', x: coords.x, y: coords.y })
-  sendInputMessage('touch', {
-    action: 'down',
-    x: coords.x,
-    y: coords.y,
-  })
+  player.sendTouch({ action: 'down', x: coords.x, y: coords.y })
 }
 
 function onMouseMove(e: MouseEvent) {
-  if (!inputState.isDown || !connected.value) return
+  if (!inputState.isDown || !connected.value || !player) return
 
-  const coords = screenToDeviceCoords(e.clientX, e.clientY)
+  const coords = getCoords(e.clientX, e.clientY)
   inputState.lastX = coords.x
   inputState.lastY = coords.y
 
   emit('touch', props.deviceId, { action: 'move', x: coords.x, y: coords.y })
-  sendInputMessage('touch', {
-    action: 'move',
-    x: coords.x,
-    y: coords.y,
-  })
+  player.sendTouch({ action: 'move', x: coords.x, y: coords.y })
 }
 
 function onMouseUp(e: MouseEvent) {
-  if (!inputState.isDown || !connected.value) return
+  if (!inputState.isDown || !connected.value || !player) return
 
-  const coords = screenToDeviceCoords(e.clientX, e.clientY)
+  const coords = getCoords(e.clientX, e.clientY)
   const duration = Date.now() - inputState.startTime
   const deltaX = coords.x - inputState.startX
   const deltaY = coords.y - inputState.startY
   const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY)
 
   emit('touch', props.deviceId, { action: 'up', x: coords.x, y: coords.y })
-  sendInputMessage('touch', {
-    action: 'up',
-    x: coords.x,
-    y: coords.y,
-  })
+  player.sendTouch({ action: 'up', x: coords.x, y: coords.y })
 
   if (distance >= SWIPE_THRESHOLD && duration >= SWIPE_MIN_DURATION && duration <= SWIPE_MAX_DURATION) {
     emit('swipe', props.deviceId, {
-      x1: inputState.startX,
-      y1: inputState.startY,
-      x2: coords.x,
-      y2: coords.y,
-      duration,
+      x1: inputState.startX, y1: inputState.startY,
+      x2: coords.x, y2: coords.y, duration,
     })
-    sendInputMessage('scroll', {
-      start_x: inputState.startX,
-      start_y: inputState.startY,
-      end_x: coords.x,
-      end_y: coords.y,
-      duration,
+    player.sendScroll({
+      start_x: inputState.startX, start_y: inputState.startY,
+      end_x: coords.x, end_y: coords.y, duration,
     })
   }
 
@@ -515,10 +277,10 @@ function onMouseUp(e: MouseEvent) {
 }
 
 function onTouchStart(e: TouchEvent) {
-  if (!connected.value || e.touches.length === 0) return
+  if (!connected.value || !player || e.touches.length === 0) return
 
   const touch = e.touches[0]
-  const coords = screenToDeviceCoords(touch.clientX, touch.clientY)
+  const coords = getCoords(touch.clientX, touch.clientY)
 
   inputState.isDown = true
   inputState.startX = coords.x
@@ -528,32 +290,24 @@ function onTouchStart(e: TouchEvent) {
   inputState.lastY = coords.y
 
   emit('touch', props.deviceId, { action: 'down', x: coords.x, y: coords.y })
-  sendInputMessage('touch', {
-    action: 'down',
-    x: coords.x,
-    y: coords.y,
-  })
+  player.sendTouch({ action: 'down', x: coords.x, y: coords.y })
 }
 
 function onTouchMove(e: TouchEvent) {
-  if (!inputState.isDown || !connected.value || e.touches.length === 0) return
+  if (!inputState.isDown || !connected.value || !player || e.touches.length === 0) return
 
   const touch = e.touches[0]
-  const coords = screenToDeviceCoords(touch.clientX, touch.clientY)
+  const coords = getCoords(touch.clientX, touch.clientY)
 
   inputState.lastX = coords.x
   inputState.lastY = coords.y
 
   emit('touch', props.deviceId, { action: 'move', x: coords.x, y: coords.y })
-  sendInputMessage('touch', {
-    action: 'move',
-    x: coords.x,
-    y: coords.y,
-  })
+  player.sendTouch({ action: 'move', x: coords.x, y: coords.y })
 }
 
 function onTouchEnd(e: TouchEvent) {
-  if (!inputState.isDown || !connected.value) return
+  if (!inputState.isDown || !connected.value || !player) return
 
   const duration = Date.now() - inputState.startTime
   const deltaX = inputState.lastX - inputState.startX
@@ -561,26 +315,16 @@ function onTouchEnd(e: TouchEvent) {
   const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY)
 
   emit('touch', props.deviceId, { action: 'up', x: inputState.lastX, y: inputState.lastY })
-  sendInputMessage('touch', {
-    action: 'up',
-    x: inputState.lastX,
-    y: inputState.lastY,
-  })
+  player.sendTouch({ action: 'up', x: inputState.lastX, y: inputState.lastY })
 
   if (distance >= SWIPE_THRESHOLD && duration >= SWIPE_MIN_DURATION && duration <= SWIPE_MAX_DURATION) {
     emit('swipe', props.deviceId, {
-      x1: inputState.startX,
-      y1: inputState.startY,
-      x2: inputState.lastX,
-      y2: inputState.lastY,
-      duration,
+      x1: inputState.startX, y1: inputState.startY,
+      x2: inputState.lastX, y2: inputState.lastY, duration,
     })
-    sendInputMessage('scroll', {
-      start_x: inputState.startX,
-      start_y: inputState.startY,
-      end_x: inputState.lastX,
-      end_y: inputState.lastY,
-      duration,
+    player.sendScroll({
+      start_x: inputState.startX, start_y: inputState.startY,
+      end_x: inputState.lastX, end_y: inputState.lastY, duration,
     })
   }
 
@@ -588,29 +332,22 @@ function onTouchEnd(e: TouchEvent) {
 }
 
 function onKeyDown(e: KeyboardEvent) {
-  if (!connected.value) return
+  if (!connected.value || !player) return
 
   if (['Backspace', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
     e.preventDefault()
   }
 
   emit('key', props.deviceId, { keyCode: e.keyCode, key: e.key, action: 'down' })
-  sendInputMessage('key', {
-    keycode: e.keyCode,
-    action: 'down',
-  })
+  player.sendKey({ keycode: e.keyCode, action: 'down' })
 }
 
 function onKeyUp(e: KeyboardEvent) {
-  if (!connected.value) return
+  if (!connected.value || !player) return
 
   emit('key', props.deviceId, { keyCode: e.keyCode, key: e.key, action: 'up' })
-  sendInputMessage('key', {
-    keycode: e.keyCode,
-    action: 'up',
-  })
+  player.sendKey({ keycode: e.keyCode, action: 'up' })
 }
-
 
 onMounted(() => {
   if (canvasRef.value) {
@@ -621,22 +358,11 @@ onMounted(() => {
   if (props.autoConnect) {
     connect()
   }
-
-  fpsTimer = setInterval(() => {
-    fps.value = fpsCounter
-    fpsCounter = 0
-  }, 1000)
-
-  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onUnmounted(() => {
+  isUnmounted = true
   disconnect()
-  if (fpsTimer) {
-    clearInterval(fpsTimer)
-    fpsTimer = null
-  }
-  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 
 watch(() => props.session, (newSession, oldSession) => {
@@ -652,19 +378,13 @@ defineExpose({
   getActiveProtocol: () => 'websocket' as const,
   isConnected: () => connected.value,
   sendTouchEvent: (event: any) => {
-    if (connected.value) {
-      sendInputMessage('touch', event)
-    }
+    if (connected.value && player) player.sendTouch(event)
   },
   sendSwipeEvent: (event: any) => {
-    if (connected.value) {
-      sendInputMessage('scroll', { ...event, duration: event.duration || 300 })
-    }
+    if (connected.value && player) player.sendScroll({ ...event, duration: event.duration || 300 })
   },
   sendKeyEvent: (event: any) => {
-    if (connected.value) {
-      sendInputMessage('key', event)
-    }
+    if (connected.value && player) player.sendKey(event)
   },
 })
 </script>
@@ -685,11 +405,6 @@ defineExpose({
   transform: scale(1.02);
 }
 
-.preview-video {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
 .preview-canvas {
   width: 100%;
   height: 100%;
@@ -699,12 +414,6 @@ defineExpose({
 }
 .preview-canvas.video-fade-in {
   opacity: 1;
-}
-
-.preview-canvas {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
 }
 
 .loading-overlay,

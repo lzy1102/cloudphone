@@ -1,6 +1,7 @@
 import type { Protocol, ConnectionState, StreamSession, StreamStats, TouchInput, KeyInput, TextInput, ScrollInput, DebugInfo } from './types'
 import { FrameDecoder } from '@/utils/frameDecoder'
 import { UnifiedDeviceClient, createUnifiedDeviceClient } from '@/utils/deviceConnection'
+import { buildSecureWsUrl } from '@/utils/wsSecurity'
 import type { VideoFrame } from '@/utils/websocket'
 
 type EventCallback = (...args: any[]) => void
@@ -97,18 +98,7 @@ export class VideoStreamPlayer {
     this._initDecoder()
 
     let wsUrl = `${session.user_ws_url}?session_key=${session.user_token}`
-    const isSecure = window.location.protocol === 'https:'
-    if (isSecure) {
-      if (wsUrl.startsWith('ws://')) {
-        wsUrl = 'wss://' + wsUrl.substring(5)
-      }
-      try {
-        const wsUrlObj = new URL(wsUrl)
-        if (wsUrlObj.port && wsUrlObj.port !== '443' && wsUrlObj.port !== window.location.port) {
-          wsUrl = `${wsUrlObj.protocol}//${window.location.host}${wsUrlObj.pathname}${wsUrlObj.search}`
-        }
-      } catch {}
-    }
+    wsUrl = buildSecureWsUrl(wsUrl)
 
     this._client = createUnifiedDeviceClient({
       deviceId: this._deviceId,

@@ -187,6 +187,7 @@ import type { StreamSession as StreamSessionType, ConnectionState, StreamStats, 
 import { useUserStore } from '@/stores/user'
 import { deviceApi, StreamSession } from '@/api/device'
 import { codeToAndroid } from '@/utils/keyCodeMap'
+import { screenToDeviceWithObjectFit, getObjectFitContentRect } from '@/utils/coords'
 
 // Props
 interface Props {
@@ -551,55 +552,10 @@ function reconnect() {
   }, delay)
 }
 
-function getObjectFitContentRect(el: HTMLElement, naturalWidth: number, naturalHeight: number) {
-  const rect = el.getBoundingClientRect()
-  const elWidth = rect.width
-  const elHeight = rect.height
-  if (naturalWidth <= 0 || naturalHeight <= 0 || elWidth <= 0 || elHeight <= 0) {
-    return { left: 0, top: 0, width: elWidth, height: elHeight }
-  }
-  const elRatio = elWidth / elHeight
-  const contentRatio = naturalWidth / naturalHeight
-  let contentWidth: number, contentHeight: number
-  if (contentRatio > elRatio) {
-    contentWidth = elWidth
-    contentHeight = elWidth / contentRatio
-  } else {
-    contentHeight = elHeight
-    contentWidth = elHeight * contentRatio
-  }
-  return { left: (elWidth - contentWidth) / 2, top: (elHeight - contentHeight) / 2, width: contentWidth, height: contentHeight }
-}
-
 function screenToDevice(screenX: number, screenY: number): { x: number; y: number } {
   const targetEl = activeProtocol.value === 'webrtc' ? videoRef.value : canvasRef.value
   if (!targetEl) return { x: 0, y: 0 }
-  const rect = targetEl.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 }
-  const relX = screenX - rect.left
-  const relY = screenY - rect.top
-  let contentX: number, contentY: number, contentW: number, contentH: number
-  if (targetEl instanceof HTMLVideoElement) {
-    const naturalW = targetEl.videoWidth || videoWidth.value || props.width
-    const naturalH = targetEl.videoHeight || videoHeight.value || props.height
-    const contentRect = getObjectFitContentRect(targetEl, naturalW, naturalH)
-    contentX = relX - contentRect.left
-    contentY = relY - contentRect.top
-    contentW = contentRect.width
-    contentH = contentRect.height
-  } else {
-    contentX = relX
-    contentY = relY
-    contentW = rect.width
-    contentH = rect.height
-  }
-  if (contentW <= 0 || contentH <= 0) return { x: 0, y: 0 }
-  if (contentX < 0 || contentY < 0 || contentX > contentW || contentY > contentH) return { x: 0, y: 0 }
-  // 返回归一化坐标 (0-10000)，Agent 用 scrcpy 真实分辨率转换为像素
-  return {
-    x: Math.round((contentX / contentW) * 10000),
-    y: Math.round((contentY / contentH) * 10000),
-  }
+  return screenToDeviceWithObjectFit(screenX, screenY, targetEl, videoWidth.value || props.width, videoHeight.value || props.height)
 }
 
 /**
