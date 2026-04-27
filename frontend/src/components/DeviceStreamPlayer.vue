@@ -401,6 +401,10 @@ onMounted(() => {
 
       // 更新调试信息
       debugInfo.value = { ...frameDecoder.debugInfo }
+
+      if (frameDecoder.debugInfo.decoderInitAttempted && !frameDecoder.debugInfo.decoderInitSuccess) {
+        console.error('[Player] VideoDecoder init failed!', JSON.stringify(frameDecoder.debugInfo))
+      }
     }
 
     // 更新帧缓冲统计

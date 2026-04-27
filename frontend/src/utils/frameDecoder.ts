@@ -104,6 +104,9 @@ export class FrameDecoder {
   private _firstFrameLocalTime: number = 0
   private _firstFrameServerTime: number = 0
 
+  private _decoderInitFailed: boolean = false
+  private _decoderInitFailReason: string = ''
+
   constructor(canvas: HTMLCanvasElement, config?: Partial<FrameDecoderConfig>) {
     this.canvas = canvas
     this.config = { ...DEFAULT_CONFIG, ...config }
@@ -405,13 +408,36 @@ export class FrameDecoder {
     if (frame.frame_type === 'keyframe' && !this.useNativeDecoder) {
       const codecInfo = this.detectCodecInfo(frame)
       if (codecInfo) {
-        await this.initNativeDecoder(codecInfo)
+        const success = await this.initNativeDecoder(codecInfo)
+        if (!success && !this._decoderInitFailed) {
+          this._decoderInitFailed = true
+          this._decoderInitFailReason = this.debugInfo.lastError || 'unknown'
+          console.error(
+            `[FrameDecoder] FATAL: VideoDecoder init failed! codec=${codecInfo.codec}, ` +
+            `reason=${this._decoderInitFailReason}, ` +
+            `debugInfo=${JSON.stringify(this.debugInfo)}`
+          )
+        }
+      } else if (!this._decoderInitFailed && frame.frame_type === 'keyframe') {
+        console.warn(
+          `[FrameDecoder] Keyframe received but codec detection failed (SPS/PPS not found), ` +
+          `data=${frame.data.byteLength} bytes, debugInfo=${JSON.stringify(this.debugInfo)}`
+        )
       }
     }
 
     if (this.useNativeDecoder && this.decoder) {
       await this.decodeWithWebCodecs(frame)
     } else {
+      if (this._decoderInitFailed) {
+        if (this.stats.totalReceived <= 3 || this.stats.totalReceived % 300 === 0) {
+          console.error(
+            `[FrameDecoder] Dropping frame: decoder init failed (${this._decoderInitFailReason}), ` +
+            `cannot decode H.264 as JPEG. Fix decoder init first!`
+          )
+        }
+        return
+      }
       this.decodeAsJPEG(frame)
     }
   }
