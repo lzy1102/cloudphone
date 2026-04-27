@@ -641,12 +641,17 @@ function handleConnect(protocol: 'webrtc' | 'websocket') {
   // WebSocket 模式需要初始化帧解码器和智能缓冲
   if (protocol === 'websocket') {
     const webCodecsAvailable = 'VideoDecoder' in window
+    const isSecure = window.isSecureContext
     console.log('[Player] WebSocket mode, WebCodecs available:', webCodecsAvailable,
-      'canvasRef:', !!canvasRef.value, 'videoRef:', !!videoRef.value)
+      'isSecureContext:', isSecure, 'canvasRef:', !!canvasRef.value)
 
     if (!webCodecsAvailable) {
-      console.error('[Player] WebCodecs API not available in this browser')
-      emit('error', new Error('浏览器不支持 WebCodecs，请使用 Chrome 94+ 或 Edge 94+'))
+      console.error('[Player] WebCodecs API not available, isSecureContext:', isSecure)
+      if (!isSecure) {
+        emit('error', new Error('WebCodecs 需要 HTTPS 安全连接才能使用。请通过 https:// 访问，或使用 localhost 访问'))
+      } else {
+        emit('error', new Error('浏览器不支持 WebCodecs，请使用 Chrome 94+ 或 Edge 94+'))
+      }
     } else if (!canvasRef.value) {
       console.warn('[Player] canvasRef not ready, retrying...')
       let retries = 0
