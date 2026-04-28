@@ -353,13 +353,13 @@ class WebRTCStreamManager:
             y = float(data.get("y", 0))
             pointer = int(data.get("pointer", 0))
 
-            # 获取设备
-            from core.device_manager import device_manager
+            from core.context import get_context
+            device_manager = get_context().device_manager
             device = await device_manager.get_device(device_id)
             if not device:
                 return
 
-            from control.input import input_manager
+            input_manager = get_context().input_manager
 
             if action == "down":
                 await input_manager.touch_down(device, x, y, pointer)
@@ -379,7 +379,6 @@ class WebRTCStreamManager:
             logger.error(f"Failed to handle touch event: {e}")
 
     async def _handle_key(self, device_id: str, data: dict):
-        """处理按键事件"""
         if not self._input_handler:
             return
 
@@ -387,12 +386,13 @@ class WebRTCStreamManager:
             keycode = int(data.get("keycode", 0))
             action = data.get("action", "press")
 
-            from core.device_manager import device_manager
+            from core.context import get_context
+            device_manager = get_context().device_manager
             device = await device_manager.get_device(device_id)
             if not device:
                 return
 
-            from control.input import input_manager
+            input_manager = get_context().input_manager
 
             if action == "down":
                 await input_manager.key_down(device, keycode)
@@ -405,23 +405,22 @@ class WebRTCStreamManager:
             logger.error(f"Failed to handle key event: {e}")
 
     async def _handle_text(self, device_id: str, data: dict):
-        """处理文本输入"""
         try:
             text = data.get("text", "")
 
-            from core.device_manager import device_manager
+            from core.context import get_context
+            device_manager = get_context().device_manager
             device = await device_manager.get_device(device_id)
             if not device:
                 return
 
-            from control.input import input_manager
+            input_manager = get_context().input_manager
             await input_manager.type_text(device, text)
 
         except Exception as e:
             logger.error(f"Failed to handle text event: {e}")
 
     async def _handle_scroll(self, device_id: str, data: dict):
-        """处理滚动事件"""
         try:
             start_x = float(data.get("start_x", 0))
             start_y = float(data.get("start_y", 0))
@@ -429,19 +428,19 @@ class WebRTCStreamManager:
             end_y = float(data.get("end_y", 0))
             duration = int(data.get("duration", 300))
 
-            from core.device_manager import device_manager
+            from core.context import get_context
+            device_manager = get_context().device_manager
             device = await device_manager.get_device(device_id)
             if not device:
                 return
 
-            from control.input import input_manager
+            input_manager = get_context().input_manager
             await input_manager.swipe(device, start_x, start_y, end_x, end_y, duration)
 
         except Exception as e:
             logger.error(f"Failed to handle scroll event: {e}")
 
     async def _handle_pinch(self, device_id: str, data: dict):
-        """处理缩放手势"""
         try:
             center_x = float(data.get("center_x", 0))
             center_y = float(data.get("center_y", 0))
@@ -449,12 +448,13 @@ class WebRTCStreamManager:
             end_distance = float(data.get("end_distance", 50))
             duration = int(data.get("duration", 300))
 
-            from core.device_manager import device_manager
+            from core.context import get_context
+            device_manager = get_context().device_manager
             device = await device_manager.get_device(device_id)
             if not device:
                 return
 
-            from control.input import input_manager
+            input_manager = get_context().input_manager
             await input_manager.pinch(device, center_x, center_y, start_distance, end_distance, duration)
 
         except Exception as e:
@@ -618,9 +618,9 @@ class WebRTCStreamManager:
             logger.info(f"WebRTC streaming loop ended for device {device_id}")
 
     async def _capture_frame(self, device_id: str) -> Optional[bytes]:
-        """捕获屏幕帧"""
         try:
-            from core.device_manager import device_manager
+            from core.context import get_context
+            device_manager = get_context().device_manager
 
             # 检查设备是否存在
             device = await device_manager.get_device(device_id)

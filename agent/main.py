@@ -13,6 +13,7 @@ from core.config import Settings, get_settings
 from core.nats_client import NatsClient
 from core.device_manager import DeviceManager
 from core.command_handler import CommandHandler
+from core.context import init_context
 from stream import stream_manager
 from automation.script import create_script_engine
 
@@ -88,7 +89,9 @@ class AgentService:
         logger.info("Device manager initialized")
 
         script_engine = create_script_engine(self._device_manager)
-        command_handler = CommandHandler(self._device_manager, script_engine)
+        command_handler = CommandHandler(
+            self._device_manager, script_engine, message_bus=self._message_bus
+        )
         await self._message_bus.subscribe_commands(settings.agent_id, command_handler.handle)
         logger.info("Command handler started (with automation support)")
 
@@ -153,8 +156,16 @@ class AgentService:
 
 
 async def main():
+    from control.input import InputManager, input_manager
+
     message_bus = NatsClient()
     device_mgr = DeviceManager(message_bus=message_bus)
+
+    init_context(
+        message_bus=message_bus,
+        device_manager=device_mgr,
+        input_manager=input_manager,
+    )
 
     agent = AgentService(
         message_bus=message_bus,

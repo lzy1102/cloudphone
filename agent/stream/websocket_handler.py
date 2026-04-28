@@ -177,9 +177,9 @@ class VideoStreamManager:
             logger.info(f"Streaming loop ended for device {device_id}")
 
     async def _capture_frame(self, device_id: str) -> Optional[bytes]:
-        """捕获屏幕帧"""
         try:
-            from core.device_manager import device_manager
+            from core.context import get_context
+            device_manager = get_context().device_manager
 
             # 检查设备是否存在
             device = await device_manager.get_device(device_id)
@@ -258,16 +258,18 @@ class VideoStreamManager:
 
 
 class InputEventHandler:
-    """输入事件处理器"""
 
     def __init__(self):
         self.device_controllers: Dict[str, object] = {}
 
+    def _get_managers(self):
+        from core.context import get_context
+        ctx = get_context()
+        return ctx.device_manager, ctx.input_manager
+
     async def handle_touch_event(self, device_id: str, event: dict):
-        """处理触摸事件"""
         try:
-            from core.device_manager import device_manager
-            from control.input import input_manager
+            device_manager, input_manager = self._get_managers()
 
             device = await device_manager.get_device(device_id)
             if not device:
@@ -296,10 +298,8 @@ class InputEventHandler:
             logger.error(f"Failed to handle touch event: {e}")
 
     async def handle_key_event(self, device_id: str, event: dict):
-        """处理按键事件"""
         try:
-            from core.device_manager import device_manager
-            from control.input import input_manager
+            device_manager, input_manager = self._get_managers()
 
             device = await device_manager.get_device(device_id)
             if not device:
@@ -319,10 +319,8 @@ class InputEventHandler:
             logger.error(f"Failed to handle key event: {e}")
 
     async def handle_text_event(self, device_id: str, event: dict):
-        """处理文本输入事件"""
         try:
-            from core.device_manager import device_manager
-            from control.input import input_manager
+            device_manager, input_manager = self._get_managers()
 
             device = await device_manager.get_device(device_id)
             if not device:
@@ -335,10 +333,8 @@ class InputEventHandler:
             logger.error(f"Failed to handle text event: {e}")
 
     async def handle_scroll_event(self, device_id: str, event: dict):
-        """处理滚动事件"""
         try:
-            from core.device_manager import device_manager
-            from control.input import input_manager
+            device_manager, input_manager = self._get_managers()
 
             device = await device_manager.get_device(device_id)
             if not device:

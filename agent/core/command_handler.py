@@ -12,15 +12,14 @@ from loguru import logger
 from nats.aio.msg import Msg
 
 from core.config import get_settings
-from core.nats_client import nats_client
 
 
 class CommandHandler:
-    """命令处理器"""
 
-    def __init__(self, device_manager, script_engine=None):
+    def __init__(self, device_manager, script_engine=None, message_bus=None):
         self.device_manager = device_manager
         self.script_engine = script_engine
+        self._bus = message_bus
 
     async def handle(self, msg: Msg) -> None:
         """处理命令"""
@@ -411,7 +410,7 @@ class CommandHandler:
 
                     # 发布截图完成事件
                     settings = get_settings()
-                    await nats_client.publish_event("screenshot", {
+                    await self._bus.publish_event("screenshot", {
                         "agent_id": settings.agent_id,
                         "device_id": device_id,
                         "screenshot_id": screenshot_id,
@@ -560,7 +559,7 @@ class CommandHandler:
 
             # 4. 发布备份完成事件
             settings = get_settings()
-            await nats_client.publish_event("backup", {
+            await self._bus.publish_event("backup", {
                 "agent_id": settings.agent_id,
                 "device_id": device_id,
                 "backup_id": backup_id,
@@ -600,7 +599,7 @@ class CommandHandler:
 
             # 发布备份失败事件
             settings = get_settings()
-            await nats_client.publish_event("backup", {
+            await self._bus.publish_event("backup", {
                 "agent_id": settings.agent_id,
                 "device_id": device_id,
                 "backup_id": backup_id,
@@ -704,7 +703,7 @@ class CommandHandler:
 
                 # 发布恢复完成事件
                 settings = get_settings()
-                await nats_client.publish_event("restore", {
+                await self._bus.publish_event("restore", {
                     "agent_id": settings.agent_id,
                     "device_id": device_id,
                     "backup_id": backup_id,

@@ -20,7 +20,6 @@ from stream.scrcpy import (
     VideoFrame,
     get_scrcpy_manager,
 )
-from control.input import input_manager
 
 
 class VideoStream:
@@ -70,10 +69,13 @@ class VideoStream:
                     # 获取 scrcpy client 并设置到 input_manager
                     self._scrcpy_client = self._scrcpy_manager.get_client(self.device.device_id)
                     if self._scrcpy_client and self._scrcpy_client.has_control:
-                        input_manager.set_scrcpy_client(
-                            self.device.device_id,
-                            self._scrcpy_client
-                        )
+                        from core.context import get_context
+                        ctx = get_context()
+                        if ctx.input_manager:
+                            ctx.input_manager.set_scrcpy_client(
+                                self.device.device_id,
+                                self._scrcpy_client
+                            )
                         logger.info(f"Scrcpy control channel enabled for {self.device.device_id}")
                     logger.info(f"Real video capture started: {self.device.device_id}")
                 else:
@@ -180,7 +182,10 @@ class VideoStream:
 
         # 清理 input_manager 中的 scrcpy client
         if self._use_real_capture:
-            input_manager.set_scrcpy_client(self.device.device_id, None)
+            from core.context import get_context
+            ctx = get_context()
+            if ctx.input_manager:
+                ctx.input_manager.set_scrcpy_client(self.device.device_id, None)
 
         # 停止真实捕获
         if self._scrcpy_manager and self._use_real_capture:
