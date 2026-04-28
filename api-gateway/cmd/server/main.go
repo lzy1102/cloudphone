@@ -83,7 +83,6 @@ func main() {
 	fileLibraryRepo := repository.NewFileLibraryRepository(db)
 	notificationRepo := repository.NewNotificationRepository(db)
 	apiKeyRepo := repository.NewAPIKeyRepository(db)
-	auditLogRepo := repository.NewAuditLogRepository(db)
 
 	// 初始化存储
 	var storageAdapter storage.Storage
