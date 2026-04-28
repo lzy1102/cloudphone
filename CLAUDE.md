@@ -559,6 +559,84 @@ command.{ios_agent_id}.device.screenshot
 
 ## 架构改进记录
 
+### 模块化重构 — 三端解耦 (2026-04-28)
+
+#### 目标
+消除上帝对象、全局单例和交叉依赖，核心功能独立封装，其他位置只调用不修改。
+
+#### 前端重构
+
+**1. 视频流独立模块** — `frontend/src/modules/video-stream/`
+- `types.ts` — 视频帧、解码器配置类型定义
+- `player.ts` — VideoStreamPlayer 类（封装 WebSocket + FrameDecoder + Canvas 渲染）
+- `index.ts` — 统一导出
+- DeviceStreamPlayer.vue 和 DevicePreviewPlayer.vue 统一使用 VideoStreamPlayer API
+
+**2. 共享工具函数提取** — `frontend/src/utils/`
+- `coords.ts` — 坐标转换（屏幕→设备坐标），消除 4 处重复代码
+- `deviceStatus.ts` — 设备状态映射
+- `wsSecurity.ts` — HTTPS 混合内容处理（ws:// → wss://）
+
+**3. 取色板可拖动** — `frontend/src/components/ColorPickerOverlay.vue`
+- 面板标题栏添加 mousedown/mousemove/mouseup 拖动
+- panelX/panelY 跟踪位置，约束在视频区域内
+- 标题栏显示 ⣿ 拖动手柄，cursor: move
+
+**4. 应用商店页面** — `frontend/src/views/app-market/index.vue`
+- 搜索、分类、安装到设备、上传 APK
+- API 客户端 `appMarket.ts`，匹配后端 `/api/v1/apps` 路由
+- 路由 `/app-market`，侧边栏 Goods 图标
+
+#### Go 后端重构
+
+**1. DeviceService 上帝对象拆分**
+- `ProxyService` — 8 个代理方法（ListProxies/CreateProxy/ImportProxies/GetProxy/UpdateProxy/DeleteProxy/TestProxy/BatchTestProxies）
+- `GroupService` — 9 个分组方法（ListGroups/GetGroupTree/CreateGroup/GetGroup/UpdateGroup/DeleteGroup/MoveGroup/GetGroupDevices）
+- `DeviceService` 删除 440 行 TODO 空壳方法 + 代理/分组方法
+
+**2. DeviceHandler 重复方法清理**
+- 删除 970 行重复方法（分组/脚本/代理/应用市场/通知/APIKey/安全/IP白名单）
+- 这些方法已在专门 Handler 中实现：DeviceGroupHandler、AutomationHandler、ProxyHandler 等
+
+**3. WebSocket 层 Repository 直接访问消除**
+- `websocket/handler.go`：`*repository.DeviceRepository` → `service.DeviceServiceInterface`
+- `websocket/hub.go`：`DeviceRepository` 接口 → `service.DeviceServiceInterface`
+- `service/interfaces.go`：新增 `GetDeviceByDeviceID()` 和 `UpdateDeviceStatus()`
+- 5 处直接 Repository 调用全部改为通过 Service 层
+
+**4. 测试更新**
+- `hub_test.go`：`MockDeviceRepository` → `MockDeviceService`（实现 `service.DeviceServiceInterface`）
+- 新增 `GetDeviceByDeviceID` 和 `UpdateDeviceStatus` 测试
+
+#### Python Agent 重构
+
+**1. DeviceManager 上帝对象拆分**
+- `control/input_controller.py` — InputController（10 个输入方法：tap/swipe/input_text/key_event/long_press/scroll/set_clipboard/get_clipboard/rotate_device/pinch）
+- `control/file_manager.py` — FileManager（4 个文件方法 + `_get_serial()` 辅助，消除 5x 重复 ADB 连接代码）
+- `control/location_manager.py` — LocationManager（mock_location + `_get_serial()` 辅助）
+- DeviceManager 5 个内联方法替换为委托调用，从 ~978 行减少到 ~755 行（-220 行）
+
+**2. 全局单例消除 — AgentContext 依赖注入**
+- `core/context.py` — AgentContext 集中管理 message_bus、device_manager、input_manager
+- `CommandHandler`：全局 `nats_client` → 构造函数注入 `message_bus`
+- `stream/video.py`：全局 `input_manager` → `AgentContext.input_manager`
+- `stream/websocket_handler.py`：4 处延迟导入 → `AgentContext`
+- `stream/webrtc_handler.py`：5 处延迟导入 → `AgentContext`
+- 消除 20+ 处方法内延迟导入
+
+**3. 共享模型提取** — `core/models.py`
+- Device/DeviceConfig/DeviceStatus 从 device_manager.py 提取
+- interfaces.py 改为从 models.py 导入（修复反向依赖：接口层不应依赖实现层）
+- control/input.py 8 处延迟导入改为从 models.py 导入
+
+**4. 测试**
+- `tests/unit/test_context.py` — AgentContext 初始化/获取/未初始化异常/可选字段测试
+
+#### Nginx HTTPS 强化
+
+- 80 端口从同时服务内容改为 301 重定向到 HTTPS 443
+- 所有 HTTP 请求自动跳转到 HTTPS
+
 ### 视频黑屏修复 — WebCodecs codec string 格式 (2026-04-27)
 
 #### 问题
