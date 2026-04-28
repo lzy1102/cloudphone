@@ -60,7 +60,7 @@ func (h *SecurityHandler) GetAuditLogs(c *gin.Context) {
 		return
 	}
 
-	logs, total, err := h.auditService.GetAuditLogs(c.Request.Context(), userID, page, pageSize)
+	logs, total, err := h.auditService.GetUserLogs(c.Request.Context(), userID, page, pageSize)
 	if err != nil {
 		response.Error(c, err)
 		return

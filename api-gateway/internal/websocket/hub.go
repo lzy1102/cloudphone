@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cloudphone/api-gateway/internal/model"
 	"github.com/cloudphone/api-gateway/internal/service"
 	"go.uber.org/zap"
 )

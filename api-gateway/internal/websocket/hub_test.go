@@ -1,4 +1,3 @@
-// Package websocket WebSocket 测试
 package websocket
 
 import (
@@ -8,23 +7,24 @@ import (
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
+	"github.com/cloudphone/api-gateway/internal/service"
 	"github.com/stretchr/testify/assert"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.uber.org/zap"
 )
 
-// MockDeviceRepository 模拟设备仓库
-type MockDeviceRepository struct {
+type MockDeviceService struct {
 	devices map[string]*model.Device
 	mu      sync.RWMutex
 }
 
-func NewMockDeviceRepository() *MockDeviceRepository {
-	return &MockDeviceRepository{
+func NewMockDeviceService() *MockDeviceService {
+	return &MockDeviceService{
 		devices: make(map[string]*model.Device),
 	}
 }
 
-func (m *MockDeviceRepository) FindByDeviceID(ctx context.Context, deviceID string) (*model.Device, error) {
+func (m *MockDeviceService) FindByDeviceID(ctx context.Context, deviceID string) (*model.Device, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if device, ok := m.devices[deviceID]; ok {
@@ -33,20 +33,64 @@ func (m *MockDeviceRepository) FindByDeviceID(ctx context.Context, deviceID stri
 	return nil, nil
 }
 
-func (m *MockDeviceRepository) Update(ctx context.Context, device *model.Device) error {
+func (m *MockDeviceService) Update(ctx context.Context, device *model.Device) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.devices[device.DeviceID] = device
 	return nil
 }
 
-func (m *MockDeviceRepository) AddDevice(device *model.Device) {
+func (m *MockDeviceService) AddDevice(device *model.Device) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.devices[device.DeviceID] = device
 }
 
-// MockWebSocketConn 模拟 WebSocket 连接
+func (m *MockDeviceService) CreateDevice(ctx context.Context, userID primitive.ObjectID, req *service.CreateDeviceRequest) (*model.Device, error) {
+	return nil, nil
+}
+func (m *MockDeviceService) GetDevice(ctx context.Context, id, userID primitive.ObjectID) (*model.Device, error) {
+	return nil, nil
+}
+func (m *MockDeviceService) UpdateDevice(ctx context.Context, id, userID primitive.ObjectID, req *service.UpdateDeviceRequest) (*model.Device, error) {
+	return nil, nil
+}
+func (m *MockDeviceService) DeleteDevice(ctx context.Context, id, userID primitive.ObjectID) error {
+	return nil
+}
+func (m *MockDeviceService) StartDevice(ctx context.Context, id, userID primitive.ObjectID) error {
+	return nil
+}
+func (m *MockDeviceService) StopDevice(ctx context.Context, id, userID primitive.ObjectID) error {
+	return nil
+}
+func (m *MockDeviceService) RestartDevice(ctx context.Context, id, userID primitive.ObjectID) error {
+	return nil
+}
+func (m *MockDeviceService) ListDevices(ctx context.Context, userID primitive.ObjectID, req *service.ListDevicesRequest) ([]*model.Device, int64, error) {
+	return nil, 0, nil
+}
+func (m *MockDeviceService) ConnectDevice(ctx context.Context, id, userID primitive.ObjectID) (*service.ConnectDeviceResponse, error) {
+	return nil, nil
+}
+func (m *MockDeviceService) DisconnectDevice(ctx context.Context, id, userID primitive.ObjectID) error {
+	return nil
+}
+func (m *MockDeviceService) GetDeviceByDeviceID(ctx context.Context, deviceID string) (*model.Device, error) {
+	return m.FindByDeviceID(ctx, deviceID)
+}
+func (m *MockDeviceService) UpdateDeviceStatus(ctx context.Context, deviceID string, status string) error {
+	device, err := m.FindByDeviceID(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	if device == nil {
+		return nil
+	}
+	device.Status = status
+	return m.Update(ctx, device)
+}
+
 type MockWebSocketConn struct {
 	readChan  chan []byte
 	writeChan chan []byte
@@ -102,17 +146,14 @@ func (m *MockWebSocketConn) WaitForWrite() []byte {
 	}
 }
 
-// TestHub_ClientConnection 测试客户端连接
 func TestHub_ClientConnection(t *testing.T) {
 	log := zap.NewNop()
-	mockRepo := NewMockDeviceRepository()
-	hub := NewHub(log, mockRepo)
+	mockSvc := NewMockDeviceService()
+	hub := NewHub(log, mockSvc)
 
-	// 启动 Hub
 	go hub.Run()
 	defer hub.Stop()
 
-	// 创建客户端
 	conn := NewMockWebSocketConn()
 	client := &Client{
 		ID:         "test-client-1",
@@ -124,34 +165,28 @@ func TestHub_ClientConnection(t *testing.T) {
 		LastActive: time.Now(),
 	}
 
-	// 注册客户端
 	hub.RegisterClient(client)
 	time.Sleep(100 * time.Millisecond)
 
-	// 验证客户端已注册
 	registeredClient, ok := hub.GetDeviceClient("device-1")
 	assert.True(t, ok)
 	assert.Equal(t, client.ID, registeredClient.ID)
 
-	// 注销客户端
 	hub.UnregisterClient(client)
 	time.Sleep(100 * time.Millisecond)
 
-	// 验证客户端已注销
 	_, ok = hub.GetDeviceClient("device-1")
 	assert.False(t, ok)
 }
 
-// TestHub_AgentConnection 测试 Agent 连接
 func TestHub_AgentConnection(t *testing.T) {
 	log := zap.NewNop()
-	mockRepo := NewMockDeviceRepository()
-	hub := NewHub(log, mockRepo)
+	mockSvc := NewMockDeviceService()
+	hub := NewHub(log, mockSvc)
 
 	go hub.Run()
 	defer hub.Stop()
 
-	// 创建 Agent 连接
 	conn := NewMockWebSocketConn()
 	agent := &AgentConnection{
 		AgentID:    "agent-1",
@@ -164,16 +199,13 @@ func TestHub_AgentConnection(t *testing.T) {
 		},
 	}
 
-	// 注册 Agent
 	hub.RegisterAgent(agent)
 	time.Sleep(100 * time.Millisecond)
 
-	// 验证 Agent 已注册
 	registeredAgent, ok := hub.GetAgentConnection("agent-1")
 	assert.True(t, ok)
 	assert.Equal(t, agent.AgentID, registeredAgent.AgentID)
 
-	// 验证设备映射
 	agentID, ok := hub.GetDeviceAgent("device-1")
 	assert.True(t, ok)
 	assert.Equal(t, "agent-1", agentID)
@@ -182,29 +214,24 @@ func TestHub_AgentConnection(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "agent-1", agentID)
 
-	// 注销 Agent
 	hub.UnregisterAgent(agent)
 	time.Sleep(100 * time.Millisecond)
 
-	// 验证 Agent 已注销
 	_, ok = hub.GetAgentConnection("agent-1")
 	assert.False(t, ok)
 
-	// 验证设备映射已清理
 	_, ok = hub.GetDeviceAgent("device-1")
 	assert.False(t, ok)
 }
 
-// TestHub_BroadcastToDevice 测试向设备广播消息
 func TestHub_BroadcastToDevice(t *testing.T) {
 	log := zap.NewNop()
-	mockRepo := NewMockDeviceRepository()
-	hub := NewHub(log, mockRepo)
+	mockSvc := NewMockDeviceService()
+	hub := NewHub(log, mockSvc)
 
 	go hub.Run()
 	defer hub.Stop()
 
-	// 创建客户端
 	conn := NewMockWebSocketConn()
 	client := &Client{
 		ID:         "test-client-1",
@@ -219,11 +246,9 @@ func TestHub_BroadcastToDevice(t *testing.T) {
 	hub.RegisterClient(client)
 	time.Sleep(100 * time.Millisecond)
 
-	// 广播消息
 	testMessage := []byte("test video frame data")
 	hub.BroadcastToDevice("device-1", testMessage)
 
-	// 验证消息发送到客户端
 	select {
 	case msg := <-client.Send:
 		assert.Equal(t, testMessage, msg)
@@ -232,16 +257,14 @@ func TestHub_BroadcastToDevice(t *testing.T) {
 	}
 }
 
-// TestHub_SendToAgent 测试向 Agent 发送消息
 func TestHub_SendToAgent(t *testing.T) {
 	log := zap.NewNop()
-	mockRepo := NewMockDeviceRepository()
-	hub := NewHub(log, mockRepo)
+	mockSvc := NewMockDeviceService()
+	hub := NewHub(log, mockSvc)
 
 	go hub.Run()
 	defer hub.Stop()
 
-	// 创建 Agent
 	conn := NewMockWebSocketConn()
 	agent := &AgentConnection{
 		AgentID:    "agent-1",
@@ -254,12 +277,10 @@ func TestHub_SendToAgent(t *testing.T) {
 	hub.RegisterAgent(agent)
 	time.Sleep(100 * time.Millisecond)
 
-	// 发送消息
 	testMessage := []byte("test input event")
 	result := hub.SendToAgent("agent-1", testMessage)
 	assert.True(t, result)
 
-	// 验证消息发送到 Agent
 	select {
 	case msg := <-agent.Send:
 		assert.Equal(t, testMessage, msg)
@@ -268,23 +289,20 @@ func TestHub_SendToAgent(t *testing.T) {
 	}
 }
 
-// TestHub_RouteInputEvent 测试输入事件路由
 func TestHub_RouteInputEvent(t *testing.T) {
 	log := zap.NewNop()
-	mockRepo := NewMockDeviceRepository()
+	mockSvc := NewMockDeviceService()
 
-	// 添加测试设备
-	mockRepo.AddDevice(&model.Device{
+	mockSvc.AddDevice(&model.Device{
 		DeviceID: "device-1",
 		AgentID:  "agent-1",
 	})
 
-	hub := NewHub(log, mockRepo)
+	hub := NewHub(log, mockSvc)
 
 	go hub.Run()
 	defer hub.Stop()
 
-	// 创建 Agent
 	agentConn := NewMockWebSocketConn()
 	agent := &AgentConnection{
 		AgentID:    "agent-1",
@@ -297,12 +315,10 @@ func TestHub_RouteInputEvent(t *testing.T) {
 	hub.RegisterAgent(agent)
 	time.Sleep(100 * time.Millisecond)
 
-	// 路由输入事件
 	testEvent := []byte(`{"type":"touch","x":100,"y":200}`)
 	err := hub.RouteInputEvent("device-1", "touch", testEvent)
 	assert.NoError(t, err)
 
-	// 验证事件发送到 Agent
 	select {
 	case msg := <-agent.Send:
 		assert.Equal(t, testEvent, msg)
@@ -311,21 +327,18 @@ func TestHub_RouteInputEvent(t *testing.T) {
 	}
 }
 
-// TestHub_GetStats 测试获取统计信息
 func TestHub_GetStats(t *testing.T) {
 	log := zap.NewNop()
-	mockRepo := NewMockDeviceRepository()
-	hub := NewHub(log, mockRepo)
+	mockSvc := NewMockDeviceService()
+	hub := NewHub(log, mockSvc)
 
 	go hub.Run()
 	defer hub.Stop()
 
-	// 初始统计
 	stats := hub.GetStats()
 	assert.Equal(t, 0, stats["device_connections"])
 	assert.Equal(t, 0, stats["agent_connections"])
 
-	// 添加客户端
 	client := &Client{
 		ID:         "client-1",
 		UserID:     "user-1",
@@ -337,7 +350,6 @@ func TestHub_GetStats(t *testing.T) {
 	}
 	hub.RegisterClient(client)
 
-	// 添加 Agent
 	agent := &AgentConnection{
 		AgentID:    "agent-1",
 		Conn:       NewMockWebSocketConn(),
@@ -349,27 +361,24 @@ func TestHub_GetStats(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 
-	// 验证统计
 	stats = hub.GetStats()
 	assert.Equal(t, 1, stats["device_connections"])
 	assert.Equal(t, 1, stats["agent_connections"])
 }
 
-// TestHub_MultipleClients 测试多个客户端（不同设备）
 func TestHub_MultipleClients(t *testing.T) {
 	log := zap.NewNop()
-	mockRepo := NewMockDeviceRepository()
-	hub := NewHub(log, mockRepo)
+	mockSvc := NewMockDeviceService()
+	hub := NewHub(log, mockSvc)
 
 	go hub.Run()
 	defer hub.Stop()
 
-	// 创建多个客户端（不同设备）
 	for i := 1; i <= 5; i++ {
 		client := &Client{
 			ID:         string(rune('A' + i)),
 			UserID:     "user-1",
-			DeviceID:   string(rune('a' + i)), // 不同设备 ID
+			DeviceID:   string(rune('a' + i)),
 			DeviceName: "Test Device",
 			Conn:       NewMockWebSocketConn(),
 			Send:       make(chan []byte, 256),
@@ -380,26 +389,23 @@ func TestHub_MultipleClients(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 
-	// 验证统计
 	stats := hub.GetStats()
 	assert.Equal(t, 5, stats["device_connections"])
 }
 
-// TestHub_SameDeviceMultipleClients 测试同一设备的多个客户端
 func TestHub_SameDeviceMultipleClients(t *testing.T) {
 	log := zap.NewNop()
-	mockRepo := NewMockDeviceRepository()
-	hub := NewHub(log, mockRepo)
+	mockSvc := NewMockDeviceService()
+	hub := NewHub(log, mockSvc)
 
 	go hub.Run()
 	defer hub.Stop()
 
-	// 创建多个客户端（同一设备）
 	for i := 1; i <= 3; i++ {
 		client := &Client{
 			ID:         string(rune('A' + i)),
 			UserID:     "user-1",
-			DeviceID:   "device-1", // 相同设备 ID
+			DeviceID:   "device-1",
 			DeviceName: "Test Device",
 			Conn:       NewMockWebSocketConn(),
 			Send:       make(chan []byte, 256),
@@ -410,12 +416,43 @@ func TestHub_SameDeviceMultipleClients(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 
-	// 验证统计 - 同一设备只保留最后一个连接
 	stats := hub.GetStats()
 	assert.Equal(t, 1, stats["device_connections"])
 
-	// 验证最后一个客户端被保留
 	client, ok := hub.GetDeviceClient("device-1")
 	assert.True(t, ok)
-	assert.Equal(t, "D", client.ID) // 最后注册的是 i=3: 'A'+3='D'
+	assert.Equal(t, "D", client.ID)
+}
+
+func TestMockDeviceService_GetDeviceByDeviceID(t *testing.T) {
+	mockSvc := NewMockDeviceService()
+	mockSvc.AddDevice(&model.Device{
+		DeviceID: "device-1",
+		AgentID:  "agent-1",
+		Status:   "running",
+	})
+
+	device, err := mockSvc.GetDeviceByDeviceID(context.Background(), "device-1")
+	assert.NoError(t, err)
+	assert.NotNil(t, device)
+	assert.Equal(t, "device-1", device.DeviceID)
+
+	device, err = mockSvc.GetDeviceByDeviceID(context.Background(), "nonexistent")
+	assert.NoError(t, err)
+	assert.Nil(t, device)
+}
+
+func TestMockDeviceService_UpdateDeviceStatus(t *testing.T) {
+	mockSvc := NewMockDeviceService()
+	mockSvc.AddDevice(&model.Device{
+		DeviceID: "device-1",
+		AgentID:  "agent-1",
+		Status:   "running",
+	})
+
+	err := mockSvc.UpdateDeviceStatus(context.Background(), "device-1", "stopped")
+	assert.NoError(t, err)
+
+	device, _ := mockSvc.GetDeviceByDeviceID(context.Background(), "device-1")
+	assert.Equal(t, "stopped", device.Status)
 }
