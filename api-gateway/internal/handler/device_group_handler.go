@@ -1,4 +1,3 @@
-// Package handler HTTP 处理器
 package handler
 
 import (
@@ -9,48 +8,38 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-// DeviceGroupHandler 设备分组处理器
 type DeviceGroupHandler struct {
-	deviceService *service.DeviceService
+	groupService *service.GroupService
 }
 
-// NewDeviceGroupHandler 创建设备分组处理器
-func NewDeviceGroupHandler(deviceService *service.DeviceService) *DeviceGroupHandler {
+func NewDeviceGroupHandler(groupService *service.GroupService) *DeviceGroupHandler {
 	return &DeviceGroupHandler{
-		deviceService: deviceService,
+		groupService: groupService,
 	}
 }
 
-// ListGroups 列出分组
 func (h *DeviceGroupHandler) ListGroups(c *gin.Context) {
 	userID := middleware.GetUserID(c)
-
-	groups, err := h.deviceService.ListGroups(c.Request.Context(), userID)
+	groups, err := h.groupService.ListGroups(c.Request.Context(), userID)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-
 	response.Success(c, groups)
 }
 
-// GetGroupTree 获取分组树
 func (h *DeviceGroupHandler) GetGroupTree(c *gin.Context) {
 	userID := middleware.GetUserID(c)
-
-	tree, err := h.deviceService.GetGroupTree(c.Request.Context(), userID)
+	tree, err := h.groupService.GetGroupTree(c.Request.Context(), userID)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-
 	response.Success(c, tree)
 }
 
-// CreateGroup 创建分组
 func (h *DeviceGroupHandler) CreateGroup(c *gin.Context) {
 	userID := middleware.GetUserID(c)
-
 	var req struct {
 		Name     string `json:"name" binding:"required,min=2,max=50"`
 		ParentID string `json:"parent_id"`
@@ -70,16 +59,14 @@ func (h *DeviceGroupHandler) CreateGroup(c *gin.Context) {
 		}
 	}
 
-	group, err := h.deviceService.CreateGroup(c.Request.Context(), userID, req.Name, parentID)
+	group, err := h.groupService.CreateGroup(c.Request.Context(), userID, req.Name, parentID)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-
 	response.Success(c, group)
 }
 
-// GetGroup 获取分组
 func (h *DeviceGroupHandler) GetGroup(c *gin.Context) {
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
@@ -87,16 +74,14 @@ func (h *DeviceGroupHandler) GetGroup(c *gin.Context) {
 		return
 	}
 
-	group, err := h.deviceService.GetGroup(c.Request.Context(), id)
+	group, err := h.groupService.GetGroup(c.Request.Context(), id)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-
 	response.Success(c, group)
 }
 
-// UpdateGroup 更新分组
 func (h *DeviceGroupHandler) UpdateGroup(c *gin.Context) {
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
@@ -112,15 +97,13 @@ func (h *DeviceGroupHandler) UpdateGroup(c *gin.Context) {
 		return
 	}
 
-	if err := h.deviceService.UpdateGroup(c.Request.Context(), id, req.Name); err != nil {
+	if err := h.groupService.UpdateGroup(c.Request.Context(), id, req.Name); err != nil {
 		response.Error(c, err)
 		return
 	}
-
 	response.Success(c, nil)
 }
 
-// DeleteGroup 删除分组
 func (h *DeviceGroupHandler) DeleteGroup(c *gin.Context) {
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
@@ -128,15 +111,13 @@ func (h *DeviceGroupHandler) DeleteGroup(c *gin.Context) {
 		return
 	}
 
-	if err := h.deviceService.DeleteGroup(c.Request.Context(), id); err != nil {
+	if err := h.groupService.DeleteGroup(c.Request.Context(), id); err != nil {
 		response.Error(c, err)
 		return
 	}
-
 	response.Success(c, nil)
 }
 
-// MoveGroup 移动分组
 func (h *DeviceGroupHandler) MoveGroup(c *gin.Context) {
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
@@ -161,15 +142,13 @@ func (h *DeviceGroupHandler) MoveGroup(c *gin.Context) {
 		}
 	}
 
-	if err := h.deviceService.MoveGroup(c.Request.Context(), id, parentID); err != nil {
+	if err := h.groupService.MoveGroup(c.Request.Context(), id, parentID); err != nil {
 		response.Error(c, err)
 		return
 	}
-
 	response.Success(c, nil)
 }
 
-// GetGroupDevices 获取分组设备
 func (h *DeviceGroupHandler) GetGroupDevices(c *gin.Context) {
 	groupID, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
@@ -177,11 +156,10 @@ func (h *DeviceGroupHandler) GetGroupDevices(c *gin.Context) {
 		return
 	}
 
-	devices, err := h.deviceService.GetGroupDevices(c.Request.Context(), groupID)
+	devices, err := h.groupService.GetGroupDevices(c.Request.Context(), groupID)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-
 	response.Success(c, devices)
 }

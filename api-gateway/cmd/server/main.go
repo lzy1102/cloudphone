@@ -81,6 +81,9 @@ func main() {
 	proxyRepo := repository.NewProxyRepository(db)
 	automationRepo := repository.NewAutomationRepository(db)
 	fileLibraryRepo := repository.NewFileLibraryRepository(db)
+	notificationRepo := repository.NewNotificationRepository(db)
+	apiKeyRepo := repository.NewAPIKeyRepository(db)
+	auditLogRepo := repository.NewAuditLogRepository(db)
 
 	// 初始化存储
 	var storageAdapter storage.Storage
@@ -153,6 +156,11 @@ func main() {
 	if storageAdapter != nil {
 		deviceService.SetStorage(storageAdapter)
 	}
+
+	proxyService := service.NewProxyService(proxyRepo)
+	groupService := service.NewGroupService(deviceRepo)
+	notificationService := service.NewNotificationService(notificationRepo, userRepo, nil, nil)
+	apiKeyService := service.NewAPIKeyService(apiKeyRepo, userRepo)
 
 	// 初始化 BackupService 并设置存储
 	backupService := service.NewBackupServiceSimple(backupRepo, deviceRepo)
@@ -310,10 +318,11 @@ func main() {
 	deviceHandler := handler.NewDeviceHandler(deviceService, streamClient)
 	backupHandler := handler.NewBackupHandler(backupService)
 	recycleHandler := handler.NewRecycleHandler(recycleService)
-	proxyHandler := handler.NewProxyHandler(deviceService)
+	proxyHandler := handler.NewProxyHandler(proxyService)
 	billingHandler := handler.NewBillingHandler(billingService)
 	streamSessionHandler := handler.NewStreamSessionHandler(deviceService, streamClient, agentClient)
 	automationHandler := handler.NewAutomationHandler(automationService, deviceService)
+	deviceGroupHandler := handler.NewDeviceGroupHandler(groupService)
 
 	fileLibraryService := service.NewFileLibraryService(fileLibraryRepo, deviceRepo, userRepo, agentMgr)
 	if storageAdapter != nil {
@@ -346,12 +355,17 @@ func main() {
 		Agent:         agentHandler,
 		Device:        deviceHandler,
 		StreamSession: streamSessionHandler,
+		DeviceGroup:   deviceGroupHandler,
 		Backup:        backupHandler,
 		Billing:       billingHandler,
 		Recycle:       recycleHandler,
 		Proxy:         proxyHandler,
 		Automation:    automationHandler,
 		FileLibrary:   fileLibraryHandler,
+		AppMarket:     handler.NewAppMarketHandler(),
+		Notification:  handler.NewNotificationHandler(notificationService),
+		APIKey:        handler.NewAPIKeyHandler(apiKeyService),
+		Security:      handler.NewSecurityHandler(nil),
 	}, jwtService, wsHandler)
 
 	// ==================== Stream Server 分配 API ====================

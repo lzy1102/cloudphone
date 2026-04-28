@@ -1,4 +1,3 @@
-// Package handler HTTP 处理器
 package handler
 
 import (
@@ -10,22 +9,19 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-// ProxyHandler 代理处理器
 type ProxyHandler struct {
-	deviceService *service.DeviceService
+	proxyService *service.ProxyService
 }
 
-// NewProxyHandler 创建代理处理器
-func NewProxyHandler(deviceService *service.DeviceService) *ProxyHandler {
+func NewProxyHandler(proxyService *service.ProxyService) *ProxyHandler {
 	return &ProxyHandler{
-		deviceService: deviceService,
+		proxyService: proxyService,
 	}
 }
 
-// ListProxies 列出代理
 func (h *ProxyHandler) ListProxies(c *gin.Context) {
 	userID := middleware.GetUserID(c)
-	proxies, err := h.deviceService.ListProxies(c.Request.Context(), userID)
+	proxies, err := h.proxyService.ListProxies(c.Request.Context(), userID)
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -33,7 +29,6 @@ func (h *ProxyHandler) ListProxies(c *gin.Context) {
 	response.Success(c, proxies)
 }
 
-// CreateProxy 创建代理
 func (h *ProxyHandler) CreateProxy(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	var proxy model.Proxy
@@ -41,14 +36,13 @@ func (h *ProxyHandler) CreateProxy(c *gin.Context) {
 		response.BadRequest(c, "参数错误: "+err.Error())
 		return
 	}
-	if err := h.deviceService.CreateProxy(c.Request.Context(), userID, &proxy); err != nil {
+	if err := h.proxyService.CreateProxy(c.Request.Context(), userID, &proxy); err != nil {
 		response.Error(c, err)
 		return
 	}
 	response.Success(c, proxy)
 }
 
-// ImportProxies 导入代理
 func (h *ProxyHandler) ImportProxies(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	var req struct {
@@ -58,21 +52,20 @@ func (h *ProxyHandler) ImportProxies(c *gin.Context) {
 		response.BadRequest(c, "参数错误: "+err.Error())
 		return
 	}
-	if err := h.deviceService.ImportProxies(c.Request.Context(), userID, req.Proxies); err != nil {
+	if err := h.proxyService.ImportProxies(c.Request.Context(), userID, req.Proxies); err != nil {
 		response.Error(c, err)
 		return
 	}
 	response.Success(c, nil)
 }
 
-// GetProxy 获取代理
 func (h *ProxyHandler) GetProxy(c *gin.Context) {
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
 		response.BadRequest(c, "无效的代理 ID")
 		return
 	}
-	proxy, err := h.deviceService.GetProxy(c.Request.Context(), id)
+	proxy, err := h.proxyService.GetProxy(c.Request.Context(), id)
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -80,7 +73,6 @@ func (h *ProxyHandler) GetProxy(c *gin.Context) {
 	response.Success(c, proxy)
 }
 
-// UpdateProxy 更新代理
 func (h *ProxyHandler) UpdateProxy(c *gin.Context) {
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
@@ -92,35 +84,33 @@ func (h *ProxyHandler) UpdateProxy(c *gin.Context) {
 		response.BadRequest(c, "参数错误: "+err.Error())
 		return
 	}
-	if err := h.deviceService.UpdateProxy(c.Request.Context(), id, &proxy); err != nil {
+	if err := h.proxyService.UpdateProxy(c.Request.Context(), id, &proxy); err != nil {
 		response.Error(c, err)
 		return
 	}
 	response.Success(c, nil)
 }
 
-// DeleteProxy 删除代理
 func (h *ProxyHandler) DeleteProxy(c *gin.Context) {
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
 		response.BadRequest(c, "无效的代理 ID")
 		return
 	}
-	if err := h.deviceService.DeleteProxy(c.Request.Context(), id); err != nil {
+	if err := h.proxyService.DeleteProxy(c.Request.Context(), id); err != nil {
 		response.Error(c, err)
 		return
 	}
 	response.Success(c, nil)
 }
 
-// TestProxy 测试代理
 func (h *ProxyHandler) TestProxy(c *gin.Context) {
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
 		response.BadRequest(c, "无效的代理 ID")
 		return
 	}
-	result, err := h.deviceService.TestProxy(c.Request.Context(), id)
+	result, err := h.proxyService.TestProxy(c.Request.Context(), id)
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -128,7 +118,6 @@ func (h *ProxyHandler) TestProxy(c *gin.Context) {
 	response.Success(c, result)
 }
 
-// BatchTestProxies 批量测试代理
 func (h *ProxyHandler) BatchTestProxies(c *gin.Context) {
 	var req struct {
 		IDs []string `json:"ids" binding:"required"`
@@ -143,7 +132,7 @@ func (h *ProxyHandler) BatchTestProxies(c *gin.Context) {
 			ids = append(ids, id)
 		}
 	}
-	results, err := h.deviceService.BatchTestProxies(c.Request.Context(), ids)
+	results, err := h.proxyService.BatchTestProxies(c.Request.Context(), ids)
 	if err != nil {
 		response.Error(c, err)
 		return
