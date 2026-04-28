@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
+	"github.com/cloudphone/api-gateway/internal/service"
 	"go.uber.org/zap"
 )
 
@@ -66,28 +67,19 @@ type Hub struct {
 	// 日志
 	log *zap.Logger
 
-	// 设备仓库
-	deviceRepo DeviceRepository
+	deviceService service.DeviceServiceInterface
 
-	// 运行状态
 	running bool
 }
 
-// DeviceRepository 设备仓库接口
-type DeviceRepository interface {
-	FindByDeviceID(ctx context.Context, deviceID string) (*model.Device, error)
-	Update(ctx context.Context, device *model.Device) error
-}
-
-// NewHub 创建 Hub
-func NewHub(log *zap.Logger, deviceRepo DeviceRepository) *Hub {
+func NewHub(log *zap.Logger, deviceService service.DeviceServiceInterface) *Hub {
 	return &Hub{
 		register:        make(chan *Client, 256),
 		unregister:      make(chan *Client, 256),
 		agentRegister:   make(chan *AgentConnection, 256),
 		agentUnregister: make(chan *AgentConnection, 256),
 		log:             log,
-		deviceRepo:      deviceRepo,
+		deviceService:   deviceService,
 		running:         true,
 	}
 }
@@ -256,7 +248,7 @@ func (h *Hub) RouteInputEvent(deviceID string, eventType string, data []byte) er
 	if !ok {
 		// 尝试从数据库获取
 		ctx := context.Background()
-		device, err := h.deviceRepo.FindByDeviceID(ctx, deviceID)
+		device, err := h.deviceService.GetDeviceByDeviceID(ctx, deviceID)
 		if err != nil {
 			return err
 		}

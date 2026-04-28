@@ -332,9 +332,9 @@ func main() {
 	fileLibraryHandler := handler.NewFileLibraryHandler(fileLibraryService)
 
 	// 初始化 WebSocket Hub 和 Handler (本地模式，兼容单机部署)
-	wsHub := websocket.NewHub(log, deviceRepo)
+	wsHub := websocket.NewHub(log, deviceService)
 	go wsHub.Run()
-	wsHandler := websocket.NewHandler(wsHub, log, jwtService, deviceRepo)
+	wsHandler := websocket.NewHandler(wsHub, log, jwtService, deviceService)
 
 	// 创建 Gin 引擎
 	gin.SetMode(gin.ReleaseMode)

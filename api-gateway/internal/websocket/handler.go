@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
-	"github.com/cloudphone/api-gateway/internal/repository"
+	"github.com/cloudphone/api-gateway/internal/service"
 	"github.com/cloudphone/api-gateway/pkg/jwt"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -28,25 +28,22 @@ var upgrader = websocket.Upgrader{
 
 // Handler WebSocket 处理器
 type Handler struct {
-	hub        *Hub
-	log        *zap.Logger
-	jwtService *jwt.JWTService
-	deviceRepo *repository.DeviceRepository
+	hub           *Hub
+	log           *zap.Logger
+	jwtService    *jwt.JWTService
+	deviceService service.DeviceServiceInterface
 
-	// 客户端连接映射
-	clients sync.Map // clientID -> *Client
+	clients sync.Map
 
-	// 设备 ID 映射
-	deviceToDeviceID sync.Map // internal device ID -> device_id string
+	deviceToDeviceID sync.Map
 }
 
-// NewHandler 创建 WebSocket 处理器
-func NewHandler(hub *Hub, log *zap.Logger, jwtService *jwt.JWTService, deviceRepo *repository.DeviceRepository) *Handler {
+func NewHandler(hub *Hub, log *zap.Logger, jwtService *jwt.JWTService, deviceService service.DeviceServiceInterface) *Handler {
 	return &Handler{
-		hub:        hub,
-		log:        log,
-		jwtService: jwtService,
-		deviceRepo: deviceRepo,
+		hub:           hub,
+		log:           log,
+		jwtService:    jwtService,
+		deviceService: deviceService,
 	}
 }
 
@@ -85,7 +82,7 @@ func (h *Handler) HandleDeviceStream(c *gin.Context) {
 
 	// 3. 验证设备归属
 	ctx := context.Background()
-	device, err := h.deviceRepo.FindByIDAndUserID(ctx, deviceID, userID)
+	device, err := h.deviceService.GetDevice(ctx, deviceID, userID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "device not found"})
 		return
@@ -426,14 +423,12 @@ func (h *Handler) handleDeviceStatus(agent *AgentConnection, msg AgentMessage) {
 	}
 
 	// 查找设备
-	devices, _ := h.deviceRepo.FindByDeviceID(ctx, deviceID)
+	devices, _ := h.deviceService.GetDeviceByDeviceID(ctx, deviceID)
 	if devices == nil {
 		return
 	}
 
-	// 更新状态
-	devices.Status = status
-	h.deviceRepo.Update(ctx, devices)
+	h.deviceService.UpdateDeviceStatus(ctx, deviceID, status)
 
 	h.log.Info("Device status updated",
 		zap.String("device_id", deviceID),

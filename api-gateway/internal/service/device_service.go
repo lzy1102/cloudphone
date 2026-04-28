@@ -1184,3 +1184,16 @@ type ConnectDeviceResponse struct {
 	SessionID  string `json:"session_id"`  // 会话 ID
 	ExpiresAt  int64  `json:"expires_at"`  // 过期时间戳
 }
+
+func (s *DeviceService) GetDeviceByDeviceID(ctx context.Context, deviceID string) (*model.Device, error) {
+	return s.deviceRepo.FindByDeviceID(ctx, deviceID)
+}
+
+func (s *DeviceService) UpdateDeviceStatus(ctx context.Context, deviceID string, status string) error {
+	device, err := s.deviceRepo.FindByDeviceID(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	device.Status = status
+	return s.deviceRepo.Update(ctx, device)
+}
