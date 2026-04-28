@@ -5,9 +5,11 @@
       <div class="cursor-color" :style="{ backgroundColor: cursorColor }"></div>
     </div>
 
-    <div v-if="pickedPoints.length > 0" class="picked-points-panel">
+    <div v-if="pickedPoints.length > 0" class="picked-points-panel"
+      :style="{ left: panelX + 'px', top: panelY + 'px' }"
+      @mousedown.stop="startDrag">
       <div class="panel-header">
-        <span>取色结果</span>
+        <span class="drag-handle">⣿ 取色结果</span>
         <el-button size="small" text type="danger" @click.stop="clearPoints">
           <el-icon><Delete /></el-icon>
         </el-button>
@@ -52,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Delete, Close } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { deviceApi } from '@/api/device'
@@ -82,6 +84,53 @@ const cursorY = ref(0)
 const cursorColor = ref('#000000')
 const testing = ref(false)
 const testResult = ref<boolean | null>(null)
+
+const panelX = ref(8)
+const panelY = ref(8)
+const dragging = ref(false)
+const dragOffsetX = ref(0)
+const dragOffsetY = ref(0)
+
+function startDrag(e: MouseEvent) {
+  const target = e.target as HTMLElement
+  if (target.closest('.panel-header') && !target.closest('button') && !target.closest('.el-button')) {
+    dragging.value = true
+    const panel = target.closest('.picked-points-panel') as HTMLElement
+    if (panel) {
+      const rect = panel.getBoundingClientRect()
+      dragOffsetX.value = e.clientX - rect.left
+      dragOffsetY.value = e.clientY - rect.top
+    }
+    e.preventDefault()
+  }
+}
+
+function onDrag(e: MouseEvent) {
+  if (!dragging.value) return
+  const overlay = document.querySelector('.color-picker-overlay') as HTMLElement
+  if (!overlay) return
+  const rect = overlay.getBoundingClientRect()
+  let newX = e.clientX - rect.left - dragOffsetX.value
+  let newY = e.clientY - rect.top - dragOffsetY.value
+  newX = Math.max(0, Math.min(newX, rect.width - 260))
+  newY = Math.max(0, Math.min(newY, rect.height - 100))
+  panelX.value = newX
+  panelY.value = newY
+}
+
+function stopDrag() {
+  dragging.value = false
+}
+
+onMounted(() => {
+  window.addEventListener('mousemove', onDrag)
+  window.addEventListener('mouseup', stopDrag)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('mousemove', onDrag)
+  window.removeEventListener('mouseup', stopDrag)
+})
 
 const cursorStyle = computed(() => ({
   left: `${cursorX.value}px`,
@@ -240,8 +289,6 @@ function copyText(text: string) {
 
 .picked-points-panel {
   position: absolute;
-  top: 8px;
-  right: 8px;
   width: 260px;
   max-height: 80%;
   background: rgba(255, 255, 255, 0.95);
@@ -250,6 +297,7 @@ function copyText(text: string) {
   overflow-y: auto;
   z-index: 12;
   pointer-events: auto;
+  user-select: none;
 }
 
 .panel-header {
@@ -260,6 +308,13 @@ function copyText(text: string) {
   border-bottom: 1px solid #eee;
   font-weight: bold;
   font-size: 13px;
+  cursor: move;
+}
+
+.drag-handle {
+  cursor: move;
+  color: #909399;
+  letter-spacing: 1px;
 }
 
 .points-list {

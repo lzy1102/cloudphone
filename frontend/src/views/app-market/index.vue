@@ -1,0 +1,331 @@
+<template>
+  <div class="app-market-page">
+    <div class="page-header">
+      <h2>应用商店</h2>
+      <el-input
+        v-model="searchKeyword"
+        placeholder="搜索应用..."
+        style="width: 300px"
+        clearable
+        @keyup.enter="handleSearch"
+      >
+        <template #prefix>
+          <el-icon><Search /></el-icon>
+        </template>
+      </el-input>
+    </div>
+
+    <div class="category-bar" v-if="categories.length > 0">
+      <el-tag
+        v-for="cat in categories"
+        :key="cat.id"
+        :type="selectedCategory === cat.id ? '' : 'info'"
+        :effect="selectedCategory === cat.id ? 'dark' : 'plain'"
+        class="category-tag"
+        @click="selectCategory(cat.id)"
+      >
+        {{ cat.name }}
+      </el-tag>
+    </div>
+
+    <div class="app-grid" v-loading="loading">
+      <div v-if="apps.length === 0 && !loading" class="empty-state">
+        <el-empty description="暂无应用">
+          <el-button type="primary" @click="showUploadDialog = true">上传应用</el-button>
+        </el-empty>
+      </div>
+
+      <div v-for="app in apps" :key="app.id" class="app-card">
+        <div class="app-icon">
+          <el-icon :size="40"><Box /></el-icon>
+        </div>
+        <div class="app-info">
+          <div class="app-name">{{ app.name }}</div>
+          <div class="app-desc">{{ app.description || '暂无描述' }}</div>
+          <div class="app-meta">
+            <span v-if="app.version">v{{ app.version }}</span>
+            <span v-if="app.size">{{ formatSize(app.size) }}</span>
+          </div>
+        </div>
+        <el-button size="small" type="primary" @click="handleInstall(app)">安装</el-button>
+      </div>
+    </div>
+
+    <div class="pagination" v-if="total > pageSize">
+      <el-pagination
+        v-model:current-page="currentPage"
+        :page-size="pageSize"
+        :total="total"
+        layout="prev, pager, next"
+        @current-change="fetchApps"
+      />
+    </div>
+
+    <el-dialog v-model="installDialogVisible" title="安装到设备" width="400px">
+      <p>选择要安装的设备：</p>
+      <el-select v-model="selectedDeviceId" placeholder="选择设备" style="width: 100%">
+        <el-option
+          v-for="d in runningDevices"
+          :key="d.device_id"
+          :label="d.name"
+          :value="d.device_id"
+        />
+      </el-select>
+      <template #footer>
+        <el-button @click="installDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmInstall" :loading="installing">确认安装</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="showUploadDialog" title="上传应用" width="500px">
+      <el-upload
+        drag
+        :auto-upload="false"
+        :on-change="handleFileChange"
+        accept=".apk,.ipa"
+      >
+        <el-icon :size="60"><Upload /></el-icon>
+        <div>拖拽 APK 文件到此处，或 <em>点击上传</em></div>
+      </el-upload>
+      <template #footer>
+        <el-button @click="showUploadDialog = false">取消</el-button>
+        <el-button type="primary" @click="handleUpload" :loading="uploading" :disabled="!uploadFile">上传</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted, computed } from 'vue'
+import { Search, Box, Upload } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { appMarketApi, type AppInfo, type AppCategory } from '@/api/appMarket'
+import { deviceApi, type Device } from '@/api/device'
+
+const loading = ref(false)
+const apps = ref<AppInfo[]>([])
+const categories = ref<AppCategory[]>([])
+const selectedCategory = ref('')
+const searchKeyword = ref('')
+const currentPage = ref(1)
+const pageSize = 20
+const total = ref(0)
+
+const installDialogVisible = ref(false)
+const installing = ref(false)
+const selectedDeviceId = ref('')
+const installingApp = ref<AppInfo | null>(null)
+const devices = ref<Device[]>([])
+
+const showUploadDialog = ref(false)
+const uploading = ref(false)
+const uploadFile = ref<File | null>(null)
+
+const runningDevices = computed(() =>
+  devices.value.filter((d) => d.status === 'running')
+)
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return bytes + ' B'
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
+}
+
+async function fetchCategories() {
+  try {
+    const resp = await appMarketApi.getCategories()
+    categories.value = resp.data || []
+  } catch {}
+}
+
+async function fetchApps() {
+  loading.value = true
+  try {
+    const resp = await appMarketApi.listApps({
+      category: selectedCategory.value || undefined,
+      keyword: searchKeyword.value || undefined,
+      page: currentPage.value,
+      page_size: pageSize,
+    })
+    apps.value = (resp.data as any)?.items || []
+    total.value = (resp.data as any)?.total || 0
+  } catch {
+    apps.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+async function fetchDevices() {
+  try {
+    const resp = await deviceApi.listDevices()
+    devices.value = (resp.data as any)?.devices || resp.data || []
+  } catch {}
+}
+
+function selectCategory(catId: string) {
+  selectedCategory.value = selectedCategory.value === catId ? '' : catId
+  currentPage.value = 1
+  fetchApps()
+}
+
+function handleSearch() {
+  currentPage.value = 1
+  fetchApps()
+}
+
+function handleInstall(app: AppInfo) {
+  installingApp.value = app
+  selectedDeviceId.value = ''
+  installDialogVisible.value = true
+}
+
+async function confirmInstall() {
+  if (!selectedDeviceId.value || !installingApp.value) return
+  installing.value = true
+  try {
+    await appMarketApi.installApp(installingApp.value.id, selectedDeviceId.value)
+    ElMessage.success(`已发送安装指令: ${installingApp.value.name}`)
+    installDialogVisible.value = false
+  } catch {
+    ElMessage.error('安装失败')
+  } finally {
+    installing.value = false
+  }
+}
+
+function handleFileChange(file: any) {
+  uploadFile.value = file.raw
+}
+
+async function handleUpload() {
+  if (!uploadFile.value) return
+  uploading.value = true
+  try {
+    const formData = new FormData()
+    formData.append('file', uploadFile.value)
+    await appMarketApi.uploadApp(formData)
+    ElMessage.success('上传成功')
+    showUploadDialog.value = false
+    uploadFile.value = null
+    fetchApps()
+  } catch {
+    ElMessage.error('上传失败')
+  } finally {
+    uploading.value = false
+  }
+}
+
+onMounted(() => {
+  fetchCategories()
+  fetchApps()
+  fetchDevices()
+})
+</script>
+
+<style scoped>
+.app-market-page {
+  padding: 20px;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.page-header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.category-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.category-tag {
+  cursor: pointer;
+}
+
+.app-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  min-height: 200px;
+}
+
+.empty-state {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 300px;
+}
+
+.app-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  background: #fff;
+  border-radius: 8px;
+  border: 1px solid #ebeef5;
+  transition: box-shadow 0.2s;
+}
+
+.app-card:hover {
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+}
+
+.app-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  background: #f0f2f5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #409eff;
+  flex-shrink: 0;
+}
+
+.app-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.app-name {
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-desc {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-meta {
+  font-size: 11px;
+  color: #c0c4cc;
+  display: flex;
+  gap: 8px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
+}
+</style>
