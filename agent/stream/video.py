@@ -13,14 +13,13 @@ from PIL import Image
 from loguru import logger
 
 from core import get_settings
-from core.device_manager import Device, DeviceStatus
+from core.models import Device, DeviceStatus
 from stream.scrcpy import (
     ScrcpyManager,
     ScrcpyConfig,
     VideoFrame,
     get_scrcpy_manager,
 )
-from control.input import input_manager
 from control.input import input_manager
 
 

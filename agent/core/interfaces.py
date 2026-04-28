@@ -9,7 +9,7 @@
 """
 from typing import Any, Callable, Dict, List, Optional, Protocol, runtime_checkable
 
-from core.device_manager import Device, DeviceConfig, DeviceStatus
+from core.models import Device, DeviceConfig, DeviceStatus
 
 
 @runtime_checkable
