@@ -22,6 +22,9 @@ from container import (
     get_android_manager,
     PortType,
 )
+from control.input_controller import InputController
+from control.file_manager import FileManager
+from control.location_manager import LocationManager
 
 
 _ANDROID_TO_DEVICE_STATUS = {
@@ -99,6 +102,9 @@ class DeviceManager:
         self._status_reporter: Optional[StatusReporter] = None
         self._bus = message_bus
         self._initialized = False
+        self._input_controller = InputController(self)
+        self._file_manager = FileManager(self)
+        self._location_manager = LocationManager(self)
 
     async def initialize(self) -> None:
         if self._initialized:
@@ -568,13 +574,7 @@ class DeviceManager:
         return x, y
 
     async def tap(self, device_id: str, x: int, y: int) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        px, py = self._normalize_coords(device_id, x, y)
-        return await scrcpy_manager.send_tap(device_id, px, py)
+        return await self._input_controller.tap(device_id, x, y)
 
     async def swipe(
         self,
@@ -585,72 +585,28 @@ class DeviceManager:
         y2: int,
         duration_ms: int = 300,
     ) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        px1, py1 = self._normalize_coords(device_id, x1, y1)
-        px2, py2 = self._normalize_coords(device_id, x2, y2)
-        return await scrcpy_manager.send_swipe(device_id, px1, py1, px2, py2, duration_ms)
+        return await self._input_controller.swipe(device_id, x1, y1, x2, y2, duration_ms)
 
     async def input_text(self, device_id: str, text: str) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        return await scrcpy_manager.send_text(device_id, text)
+        return await self._input_controller.input_text(device_id, text)
 
     async def key_event(self, device_id: str, keycode: int) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        return await scrcpy_manager.send_key_press(device_id, keycode)
+        return await self._input_controller.key_event(device_id, keycode)
 
     async def long_press(self, device_id: str, x: int, y: int, duration_ms: int = 500) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        px, py = self._normalize_coords(device_id, x, y)
-        return await scrcpy_manager.send_long_press(device_id, px, py, duration_ms)
+        return await self._input_controller.long_press(device_id, x, y, duration_ms)
 
     async def scroll(self, device_id: str, x: int, y: int, dx: float, dy: float) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        px, py = self._normalize_coords(device_id, x, y)
-        return await scrcpy_manager.send_scroll(device_id, px, py, dx, dy)
+        return await self._input_controller.scroll(device_id, x, y, dx, dy)
 
     async def set_clipboard(self, device_id: str, text: str, paste: bool = False) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        return await scrcpy_manager.send_set_clipboard(device_id, text, paste)
+        return await self._input_controller.set_clipboard(device_id, text, paste)
 
     async def get_clipboard(self, device_id: str) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        return await scrcpy_manager.send_get_clipboard(device_id)
+        return await self._input_controller.get_clipboard(device_id)
 
     async def rotate_device(self, device_id: str) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        return await scrcpy_manager.send_rotate(device_id)
+        return await self._input_controller.rotate_device(device_id)
 
     async def pinch(
         self,
@@ -661,12 +617,7 @@ class DeviceManager:
         end_distance: float,
         duration_ms: int = 300,
     ) -> bool:
-        from stream.scrcpy import get_scrcpy_manager
-        scrcpy_manager = get_scrcpy_manager()
-        if not scrcpy_manager.has_control(device_id):
-            logger.warning(f"No scrcpy control channel for device {device_id}")
-            return False
-        return await scrcpy_manager.send_pinch(
+        return await self._input_controller.pinch(
             device_id, center_x, center_y, start_distance, end_distance, duration_ms
         )
 
@@ -754,243 +705,22 @@ class DeviceManager:
 
         logger.info(f"Stopped stream for device {device_id}")
 
-    # ========== 文件推送 ==========
+    # ========== 文件推送 (委托给 FileManager/LocationManager) ==========
 
     async def push_file(self, device_id: str, local_path: str, remote_path: str) -> bool:
-        device = self._devices.get(device_id)
-        if not device:
-            logger.error(f"Device {device_id} not found")
-            return False
-
-        from container.adb_client import get_adb_client
-        adb_client = get_adb_client()
-
-        try:
-            host = "host.docker.internal"
-            port = device.adb_port
-            if not port:
-                logger.error(f"Device {device_id} has no ADB port")
-                return False
-            connected = await adb_client.connect(host, port)
-            if not connected:
-                host = "localhost"
-                connected = await adb_client.connect(host, port)
-                if not connected:
-                    logger.error(f"Cannot connect to ADB for device {device_id}")
-                    return False
-            serial = f"{host}:{port}"
-
-            result = await adb_client.push(serial, local_path, remote_path)
-            if result:
-                logger.info(f"Pushed {local_path} -> {remote_path} on device {device_id}")
-            else:
-                logger.error(f"Push failed for device {device_id}")
-            return result
-        except Exception as e:
-            logger.error(f"push_file error: {e}", exc_info=True)
-            return False
+        return await self._file_manager.push_file(device_id, local_path, remote_path)
 
     async def scan_media(self, device_id: str, file_path: str) -> bool:
-        from container.adb_client import get_adb_client
-        adb_client = get_adb_client()
-
-        device = self._devices.get(device_id)
-        if not device:
-            return False
-
-        host = "host.docker.internal"
-        port = device.adb_port
-        if not port:
-            return False
-        serial = f"{host}:{port}"
-
-        try:
-            connected = await adb_client.connect(host, port)
-            if not connected:
-                host = "localhost"
-                connected = await adb_client.connect(host, port)
-                if not connected:
-                    return False
-            serial = f"{host}:{port}"
-
-            exit_code, _ = await adb_client.shell(
-                serial,
-                f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{file_path}",
-            )
-            if exit_code != 0:
-                exit_code, _ = await adb_client.shell(
-                    serial,
-                    f"content call --uri content://media --method scan_volume --arg external",
-                )
-            return exit_code == 0
-        except Exception as e:
-            logger.warning(f"scan_media error (non-fatal): {e}")
-            return False
+        return await self._file_manager.scan_media(device_id, file_path)
 
     async def mock_location(self, device_id: str, latitude: float, longitude: float) -> bool:
-        from container.adb_client import get_adb_client
-        adb_client = get_adb_client()
-
-        device = self._devices.get(device_id)
-        if not device:
-            return False
-
-        host = "host.docker.internal"
-        port = device.adb_port
-        if not port:
-            return False
-        serial = f"{host}:{port}"
-
-        try:
-            connected = await adb_client.connect(host, port)
-            if not connected:
-                host = "localhost"
-                connected = await adb_client.connect(host, port)
-                if not connected:
-                    return False
-            serial = f"{host}:{port}"
-
-            exit_code, _ = await adb_client.shell(
-                serial,
-                "settings put secure mock_location 1",
-            )
-            if exit_code != 0:
-                logger.warning(f"Failed to enable mock_location on {device_id}")
-
-            exit_code, output = await adb_client.shell(
-                serial,
-                f"emu geo fix {longitude} {latitude}",
-            )
-            if exit_code == 0:
-                logger.info(f"Mock location set for {device_id}: {latitude},{longitude}")
-                return True
-
-            exit_code, _ = await adb_client.shell(
-                serial,
-                f"am broadcast -a com.android.intent.action.SET_LOCATION "
-                f"--es latitude '{latitude}' --es longitude '{longitude}'",
-            )
-
-            exit_code, _ = await adb_client.shell(
-                serial,
-                f"settings put global location_previous_latitude {latitude}",
-            )
-            await adb_client.shell(
-                serial,
-                f"settings put global location_previous_longitude {longitude}",
-            )
-
-            logger.info(f"Mock location applied for {device_id}: {latitude},{longitude}")
-            return True
-        except Exception as e:
-            logger.error(f"mock_location error: {e}")
-            return False
+        return await self._location_manager.mock_location(device_id, latitude, longitude)
 
     async def list_files(self, device_id: str, remote_path: str) -> Dict[str, Any]:
-        from container.adb_client import get_adb_client
-        adb_client = get_adb_client()
-
-        device = self._devices.get(device_id)
-        if not device:
-            return {"success": False, "error": f"Device {device_id} not found"}
-
-        host = "host.docker.internal"
-        port = device.adb_port
-        if not port:
-            return {"success": False, "error": f"Device {device_id} has no ADB port"}
-        serial = f"{host}:{port}"
-
-        try:
-            connected = await adb_client.connect(host, port)
-            if not connected:
-                host = "localhost"
-                connected = await adb_client.connect(host, port)
-                if not connected:
-                    return {"success": False, "error": f"Cannot connect to ADB for device {device_id}"}
-            serial = f"{host}:{port}"
-
-            if not remote_path.endswith("/"):
-                remote_path += "/"
-
-            exit_code, output = await adb_client.shell(
-                serial,
-                f"ls -l {remote_path}",
-                timeout=30,
-            )
-            if exit_code != 0:
-                return {"success": False, "error": f"ls failed: {output}"}
-
-            files = []
-            for line in output.strip().split("\n"):
-                line = line.strip()
-                if not line or line.startswith("total"):
-                    continue
-                parts = line.split(None, 7)
-                if len(parts) < 7:
-                    continue
-                perms = parts[0]
-                is_dir = perms.startswith("d")
-                if len(parts) >= 8:
-                    name = parts[7]
-                else:
-                    name = parts[6]
-                if name in (".", ".."):
-                    continue
-                try:
-                    size = int(parts[4])
-                except ValueError:
-                    size = 0
-                file_path = remote_path + name
-                files.append({
-                    "name": name,
-                    "path": file_path,
-                    "is_dir": is_dir,
-                    "size": size,
-                    "permissions": perms,
-                    "mod_time": f"{parts[5]} {parts[6] if len(parts) > 6 else ''}",
-                })
-
-            return {"success": True, "files": files, "path": remote_path}
-        except Exception as e:
-            logger.error(f"list_files error: {e}", exc_info=True)
-            return {"success": False, "error": str(e)}
+        return await self._file_manager.list_files(device_id, remote_path)
 
     async def delete_file(self, device_id: str, file_path: str) -> Dict[str, Any]:
-        from container.adb_client import get_adb_client
-        adb_client = get_adb_client()
-
-        device = self._devices.get(device_id)
-        if not device:
-            return {"success": False, "error": f"Device {device_id} not found"}
-
-        host = "host.docker.internal"
-        port = device.adb_port
-        if not port:
-            return {"success": False, "error": f"Device {device_id} has no ADB port"}
-        serial = f"{host}:{port}"
-
-        try:
-            connected = await adb_client.connect(host, port)
-            if not connected:
-                host = "localhost"
-                connected = await adb_client.connect(host, port)
-                if not connected:
-                    return {"success": False, "error": f"Cannot connect to ADB for device {device_id}"}
-            serial = f"{host}:{port}"
-
-            exit_code, output = await adb_client.shell(
-                serial,
-                f"rm -rf '{file_path}'",
-                timeout=30,
-            )
-            if exit_code != 0:
-                return {"success": False, "error": f"rm failed: {output}"}
-
-            logger.info(f"Deleted {file_path} on device {device_id}")
-            return {"success": True, "path": file_path}
-        except Exception as e:
-            logger.error(f"delete_file error: {e}", exc_info=True)
-            return {"success": False, "error": str(e)}
+        return await self._file_manager.delete_file(device_id, file_path)
 
     # ========== 备份恢复 ==========
 
