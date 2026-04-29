@@ -49,6 +49,28 @@
           {{ testResult ? '找到' : '未找到' }}
         </el-tag>
       </div>
+      <!-- 生成代码区域 -->
+      <div v-if="pickedPoints.length >= 2" class="code-gen-section">
+        <div class="result-label">生成脚本代码:</div>
+        <div class="code-tabs">
+          <el-radio-group v-model="codeType" size="small">
+            <el-radio-button label="python">Python</el-radio-button>
+            <el-radio-button label="visual">可视化积木</el-radio-button>
+          </el-radio-group>
+        </div>
+        <el-input
+          size="small"
+          type="textarea"
+          :rows="6"
+          :model-value="generatedCode"
+          readonly
+          class="code-output"
+        />
+        <div class="code-actions">
+          <el-button size="small" @click.stop="copyText(generatedCode)">复制代码</el-button>
+          <el-button size="small" type="success" @click.stop="saveAsScript">保存为脚本</el-button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -77,6 +99,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'pick', point: { x: number; y: number; hex: string }): void
+  (e: 'save-script', data: { name: string; language: string; content: string }): void
 }>()
 
 const pickedPoints = ref<PickedPoint[]>([])
@@ -85,6 +108,7 @@ const cursorY = ref(0)
 const cursorColor = ref('#000000')
 const testing = ref(false)
 const testResult = ref<boolean | null>(null)
+const codeType = ref<'python' | 'visual'>('python')
 
 const panelX = ref(8)
 const panelY = ref(8)
@@ -149,6 +173,79 @@ const offsetColors = computed(() => {
     .slice(1)
     .map((pt) => `${pt.dx}|${pt.dy}|${pt.hexColor}`)
     .join('|')
+})
+
+// 生成 Python 找色代码
+const pythonCode = computed(() => {
+  if (pickedPoints.value.length < 2) return ''
+  const first = pickedPoints.value[0]
+  const offsets = pickedPoints.value.slice(1)
+  const offsetStr = offsets.map(pt => `${pt.dx}|${pt.dy}|${pt.hexColor.replace('#', '')}`).join('|')
+
+  return `# CloudPhone 多点找色脚本
+# 首色位置: (${first.deviceX}, ${first.deviceY})
+# 偏移颜色数: ${offsets.length}
+
+async def find_color_example():
+    # 查找颜色，返回位置或 None
+    pos = await find_multi_color(
+        "${first.hexColor.replace('#', '')}",
+        "${offsetStr}",
+        None,
+        0.9
+    )
+    if pos is not None:
+        x, y = pos
+        print(f"找到颜色，位置: ({x}, {y})")
+        await tap(x, y)
+    else:
+        print("未找到颜色")
+
+# 直接点击（如果找到）
+async def tap_color_example():
+    await tap_multi_color(
+        "${first.hexColor.replace('#', '')}",
+        "${offsetStr}",
+        None,
+        0.9,
+        timeout=10
+    )`
+})
+
+// 生成可视化积木 JSON
+const visualCode = computed(() => {
+  if (pickedPoints.value.length < 2) return ''
+  const first = pickedPoints.value[0]
+  const offsets = pickedPoints.value.slice(1)
+  const offsetStr = offsets.map(pt => `${pt.dx}|${pt.dy}|${pt.hexColor.replace('#', '')}`).join('|')
+
+  const blocks = [
+    {
+      type: 'find_multi_color',
+      params: {
+        first_color: first.hexColor.replace('#', ''),
+        offset_colors: offsetStr,
+        threshold: 0.9,
+        color_tolerance: 10
+      }
+    },
+    {
+      type: 'tap_multi_color',
+      params: {
+        first_color: first.hexColor.replace('#', ''),
+        offset_colors: offsetStr,
+        threshold: 0.9,
+        color_tolerance: 10,
+        timeout: 10
+      }
+    }
+  ]
+
+  return JSON.stringify(blocks, null, 2)
+})
+
+const generatedCode = computed(() => {
+  return codeType.value === 'python' ? pythonCode.value : visualCode.value
 })
 
 function getDeviceCoords(e: MouseEvent) {
@@ -276,6 +373,26 @@ function copyText(text: string) {
     ElMessage.error('复制失败')
   })
 }
+
+function saveAsScript() {
+  const first = pickedPoints.value[0]
+  const scriptName = `找色_${first.hexColor.replace('#', '')}`
+
+  if (codeType.value === 'python') {
+    emit('save-script', {
+      name: scriptName,
+      language: 'python',
+      content: pythonCode.value,
+    })
+  } else {
+    emit('save-script', {
+      name: scriptName,
+      language: 'visual',
+      content: visualCode.value,
+    })
+  }
+  ElMessage.success('已触发保存脚本，请填写名称后确认')
+}
 </script>
 
 <style scoped>
@@ -319,8 +436,8 @@ function copyText(text: string) {
 
 .picked-points-panel {
   position: absolute;
-  width: 260px;
-  max-height: 80%;
+  width: 320px;
+  max-height: 85%;
   background: rgba(255, 255, 255, 0.95);
   border-radius: 8px;
   box-shadow: 0 2px 12px rgba(0,0,0,0.15);
@@ -410,5 +527,26 @@ function copyText(text: string) {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.code-gen-section {
+  padding: 8px 12px;
+  border-top: 1px solid #eee;
+}
+
+.code-tabs {
+  margin: 6px 0;
+}
+
+.code-output :deep(.el-textarea__inner) {
+  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.code-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }
 </style>

@@ -99,6 +99,7 @@
               :device-id="deviceId"
               :device-width="device?.config?.width || 720"
               :device-height="device?.config?.height || 1280"
+              @save-script="handleSaveScript"
             />
           </div>
           <div v-else class="stream-placeholder">
@@ -288,6 +289,19 @@ const colorPickerActive = ref(false)
 
 function toggleColorPicker() {
   colorPickerActive.value = !colorPickerActive.value
+}
+
+function handleSaveScript(data: { name: string; language: string; content: string }) {
+  // 跳转到脚本页面，带上预填充数据
+  router.push({
+    path: '/scripts',
+    query: {
+      prefill: '1',
+      name: data.name,
+      language: data.language,
+      content: encodeURIComponent(data.content),
+    },
+  })
 }
 
 // 备份

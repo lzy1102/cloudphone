@@ -257,6 +257,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
   Plus, Document, Edit, VideoPlay, VideoPause, Clock, Delete, Upload
@@ -267,6 +268,8 @@ import {
   type Script, type Schedule, type AutomationTask, type ScriptLanguage,
 } from '@/api/script'
 import VisualScriptEditor from './components/VisualScriptEditor.vue'
+
+const route = useRoute()
 
 const scripts = ref<Script[]>([])
 const loading = ref(false)
@@ -621,6 +624,17 @@ onMounted(() => {
   fetchScripts()
   fetchSchedules()
   fetchTasks()
+
+  // 处理从取色面板跳转过来的预填充数据
+  const query = route.query
+  if (query.prefill === '1') {
+    scriptForm.name = (query.name as string) || ''
+    scriptForm.language = (query.language as ScriptLanguage) || 'python'
+    scriptForm.description = '由取色面板自动生成'
+    scriptForm.content = query.content ? decodeURIComponent(query.content as string) : ''
+    editingScript.value = null
+    scriptDialogVisible.value = true
+  }
 })
 </script>
 
