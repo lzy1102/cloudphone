@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -204,6 +205,11 @@ func (m *MockStorage) GetObjectInfo(ctx context.Context, bucketName, objectName 
 		return storage.ObjectInfo{}, args.Error(1)
 	}
 	return args.Get(0).(storage.ObjectInfo), args.Error(1)
+}
+
+func (m *MockStorage) Upload(ctx context.Context, bucketName, objectName string, reader io.Reader, objectSize int64, contentType string) error {
+	args := m.Called(ctx, bucketName, objectName, reader, objectSize, contentType)
+	return args.Error(0)
 }
 
 // TestCreateBackup_FirstBackup 测试首次创建备份

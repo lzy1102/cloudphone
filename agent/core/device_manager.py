@@ -25,6 +25,7 @@ from container import (
 from control.input_controller import InputController
 from control.file_manager import FileManager
 from control.location_manager import LocationManager
+from control.app_manager import AppManager
 
 
 _ANDROID_TO_DEVICE_STATUS = {
@@ -105,6 +106,7 @@ class DeviceManager:
         self._input_controller = InputController(self)
         self._file_manager = FileManager(self)
         self._location_manager = LocationManager(self)
+        self._app_manager = AppManager(self)
 
     async def initialize(self) -> None:
         if self._initialized:
@@ -721,6 +723,17 @@ class DeviceManager:
 
     async def delete_file(self, device_id: str, file_path: str) -> Dict[str, Any]:
         return await self._file_manager.delete_file(device_id, file_path)
+
+    # ========== 应用管理 (委托给 AppManager) ==========
+
+    async def install_app(self, device_id: str, apk_paths: List[str], reinstall: bool = False) -> Dict[str, Any]:
+        return await self._app_manager.install_app(device_id, apk_paths, reinstall)
+
+    async def uninstall_app(self, device_id: str, package_name: str) -> bool:
+        return await self._app_manager.uninstall_app(device_id, package_name)
+
+    async def list_packages(self, device_id: str) -> List[str]:
+        return await self._app_manager.list_packages(device_id)
 
     # ========== 备份恢复 ==========
 

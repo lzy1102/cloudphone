@@ -4,16 +4,22 @@ import (
 	"github.com/cloudphone/api-gateway/internal/middleware"
 	"github.com/cloudphone/api-gateway/internal/service"
 	"github.com/cloudphone/api-gateway/pkg/response"
+	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.uber.org/zap"
 )
 
 type FileLibraryHandler struct {
-	fileLibraryService *service.FileLibraryService
+	fileLibraryService service.FileLibraryServiceInterface
+	taskMgr            *service.BackgroundTaskManager
 }
 
-func NewFileLibraryHandler(fileLibraryService *service.FileLibraryService) *FileLibraryHandler {
-	return &FileLibraryHandler{fileLibraryService: fileLibraryService}
+func NewFileLibraryHandler(fileLibraryService service.FileLibraryServiceInterface, taskMgr *service.BackgroundTaskManager) *FileLibraryHandler {
+	return &FileLibraryHandler{
+		fileLibraryService: fileLibraryService,
+		taskMgr:            taskMgr,
+	}
 }
 
 func (h *FileLibraryHandler) Upload(c *gin.Context) {
@@ -75,7 +81,9 @@ func (h *FileLibraryHandler) Delete(c *gin.Context) {
 	response.Success(c, nil)
 }
 
+// PushToDevice 异步推送文件到设备，立即返回 task_id
 func (h *FileLibraryHandler) PushToDevice(c *gin.Context) {
+	logger := getLogger(c)
 	userID := middleware.GetUserID(c)
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
 	if err != nil {
@@ -92,21 +100,72 @@ func (h *FileLibraryHandler) PushToDevice(c *gin.Context) {
 		return
 	}
 
-	deviceID, err := primitive.ObjectIDFromHex(req.DeviceID)
-	if err != nil {
-		response.BadRequest(c, "无效的设备 ID")
-		return
-	}
-
 	if req.RemotePath == "" {
 		req.RemotePath = "/sdcard/Download/"
 	}
 
-	result, err := h.fileLibraryService.PushToDevice(c.Request.Context(), userID, id, deviceID, req.RemotePath)
+	logger.Info("[FileLibrary] PushToDevice async request",
+		zap.String("userID", userID.Hex()),
+		zap.String("fileID", id.Hex()),
+		zap.String("deviceID", req.DeviceID),
+		zap.String("remotePath", req.RemotePath))
+
+	// 异步推送，立即返回 task_id
+	task, err := h.fileLibraryService.AsyncPushFile(c.Request.Context(), userID, id, req.DeviceID, req.RemotePath, h.taskMgr)
 	if err != nil {
+		logger.Error("[FileLibrary] PushToDevice AsyncPushFile error", zap.Error(err))
 		response.Error(c, err)
 		return
 	}
 
-	response.Success(c, result)
+	logger.Info("[FileLibrary] PushToDevice async task created",
+		zap.String("taskID", task.ID),
+		zap.String("deviceID", req.DeviceID))
+
+	response.Success(c, map[string]interface{}{
+		"task_id": task.ID,
+		"status":  task.Status,
+		"message": task.Message,
+	})
+}
+
+// GetPushTask 查询推送任务状态
+func (h *FileLibraryHandler) GetPushTask(c *gin.Context) {
+	logger := getLogger(c)
+	userID := middleware.GetUserID(c)
+	taskID := c.Param("id")
+	logger.Info("[FileLibrary] GetPushTask called",
+		zap.String("userID", userID.Hex()),
+		zap.String("taskID", taskID))
+
+	task := h.taskMgr.GetTask(taskID)
+	if task == nil {
+		logger.Warn("[FileLibrary] GetPushTask task not found", zap.String("taskID", taskID))
+		response.BadRequest(c, "任务不存在")
+		return
+	}
+
+	if task.UserID != userID.Hex() {
+		logger.Warn("[FileLibrary] GetPushTask permission denied",
+			zap.String("taskUserID", task.UserID),
+			zap.String("requestUserID", userID.Hex()))
+		response.Error(c, apperrors.ErrForbidden)
+		return
+	}
+
+	logger.Info("[FileLibrary] GetPushTask success",
+		zap.String("taskID", taskID),
+		zap.String("status", string(task.Status)))
+	response.Success(c, task)
+}
+
+// ListPushTasks 列出用户的推送任务
+func (h *FileLibraryHandler) ListPushTasks(c *gin.Context) {
+	logger := getLogger(c)
+	userID := middleware.GetUserID(c)
+	logger.Info("[FileLibrary] ListPushTasks called", zap.String("userID", userID.Hex()))
+
+	tasks := h.taskMgr.GetUserTasks(userID.Hex(), 50)
+	logger.Info("[FileLibrary] ListPushTasks success", zap.Int("count", len(tasks)))
+	response.Success(c, tasks)
 }

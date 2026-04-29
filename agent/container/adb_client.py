@@ -473,20 +473,26 @@ class ADBClient:
                 args.append("-r")
             args.append(apk_path)
 
+            logger.info(f"[ADB_INSTALL] Starting install: {apk_path}, serial: {device_serial}, reinstall: {reinstall}")
             exit_code, stdout, stderr = await self._run_command(
                 args,
                 timeout=300,
                 device_serial=device_serial,
             )
 
+            logger.info(f"[ADB_INSTALL] exit_code: {exit_code}")
+            logger.info(f"[ADB_INSTALL] stdout: {stdout[:500] if stdout else 'empty'}")
+            logger.info(f"[ADB_INSTALL] stderr: {stderr[:500] if stderr else 'empty'}")
+
             if exit_code == 0 and "Success" in stdout:
-                logger.info(f"App installed: {apk_path}")
+                logger.info(f"[ADB_INSTALL] App installed successfully: {apk_path}")
                 return True
             else:
-                logger.error(f"Install failed: {stdout or stderr}")
+                error_msg = stderr or stdout or f"exit_code={exit_code}"
+                logger.error(f"[ADB_INSTALL] Install failed: {error_msg}")
                 return False
         except Exception as e:
-            logger.error(f"Install error: {e}")
+            logger.error(f"[ADB_INSTALL] Install error: {e}", exc_info=True)
             return False
 
     async def uninstall_app(

@@ -516,6 +516,51 @@ func (c *Client) DeleteFile(ctx context.Context, agentID string, req *FileDelete
 	return resp, nil
 }
 
+// AppInstallRequest 应用安装请求
+type AppInstallRequest struct {
+	DeviceID    string   `json:"device_id"`
+	APKPaths    []string `json:"apk_paths,omitempty"`
+	DownloadURL string   `json:"download_url,omitempty"`
+	FileName    string   `json:"file_name,omitempty"`
+	Reinstall   bool     `json:"reinstall,omitempty"`
+}
+
+// AppInstallResponse 应用安装响应
+type AppInstallResponse struct {
+	Success   bool     `json:"success"`
+	Installed []string `json:"installed,omitempty"`
+	Failed    []string `json:"failed,omitempty"`
+	Error     string   `json:"error,omitempty"`
+}
+
+// InstallApp 安装应用到设备（超时 5 分钟，大 APK 安装需要较长时间）
+func (c *Client) InstallApp(ctx context.Context, agentID string, req *AppInstallRequest) (*AppInstallResponse, error) {
+	var resp AppInstallResponse
+	// 使用 5 分钟超时，避免大 APK 安装超时
+	installCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	err := c.SendCommand(installCtx, agentID, "app.install", req, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// UninstallApp 卸载应用
+func (c *Client) UninstallApp(ctx context.Context, agentID, deviceID, packageName string) error {
+	return c.SendCommand(ctx, agentID, "app.uninstall", map[string]string{
+		"device_id":     deviceID,
+		"package_name":  packageName,
+	}, nil)
+}
+
+// ListApps 列出已安装应用
+func (c *Client) ListApps(ctx context.Context, agentID, deviceID string) (map[string]interface{}, error) {
+	var resp map[string]interface{}
+	err := c.SendCommand(ctx, agentID, "app.list", map[string]string{"device_id": deviceID}, &resp)
+	return resp, err
+}
+
 func (c *Client) SetClipboard(ctx context.Context, agentID, deviceID, text string, paste bool) error {
 	return c.SendCommand(ctx, agentID, "clipboard.set", map[string]interface{}{
 		"device_id": deviceID,

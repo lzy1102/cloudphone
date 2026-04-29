@@ -156,6 +156,9 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				fileLibrary.GET("", handlers.FileLibrary.List)
 				fileLibrary.DELETE("/:id", handlers.FileLibrary.Delete)
 				fileLibrary.POST("/:id/push", handlers.FileLibrary.PushToDevice)
+				// 推送任务状态查询
+				fileLibrary.GET("/push/tasks", handlers.FileLibrary.ListPushTasks)
+				fileLibrary.GET("/push/tasks/:id", handlers.FileLibrary.GetPushTask)
 			}
 
 			// ==================== 设备分组接口 ====================
@@ -248,6 +251,9 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				apps.DELETE("/installed/:id", handlers.AppMarket.UninstallApp)
 				apps.POST("/upload", handlers.AppMarket.UploadApp)
 				apps.GET("/search", handlers.AppMarket.SearchApps)
+				// 安装任务状态查询
+				apps.GET("/install/tasks", handlers.AppMarket.ListInstallTasks)
+				apps.GET("/install/tasks/:id", handlers.AppMarket.GetInstallTask)
 			}
 
 			// ==================== 通知接口 ====================

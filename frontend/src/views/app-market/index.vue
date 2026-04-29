@@ -62,18 +62,30 @@
     </div>
 
     <el-dialog v-model="installDialogVisible" title="安装到设备" width="400px">
-      <p>选择要安装的设备：</p>
-      <el-select v-model="selectedDeviceId" placeholder="选择设备" style="width: 100%">
-        <el-option
-          v-for="d in runningDevices"
-          :key="d.device_id"
-          :label="d.name"
-          :value="d.device_id"
-        />
-      </el-select>
+      <div v-if="runningDevices.length === 0">
+        <el-empty description="没有运行中的设备">
+          <p style="color: #909399; font-size: 13px;">请先启动设备后再安装应用</p>
+        </el-empty>
+      </div>
+      <div v-else>
+        <p>选择要安装的设备：</p>
+        <el-select v-model="selectedDeviceId" placeholder="选择设备" style="width: 100%">
+          <el-option
+            v-for="d in runningDevices"
+            :key="d.device_id"
+            :label="d.name"
+            :value="d.device_id"
+          />
+        </el-select>
+      </div>
       <template #footer>
         <el-button @click="installDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmInstall" :loading="installing">确认安装</el-button>
+        <el-button
+          type="primary"
+          @click="confirmInstall"
+          :loading="installing"
+          :disabled="runningDevices.length === 0 || !selectedDeviceId"
+        >确认安装</el-button>
       </template>
     </el-dialog>
 
@@ -82,10 +94,11 @@
         drag
         :auto-upload="false"
         :on-change="handleFileChange"
-        accept=".apk,.ipa"
+        accept=".apk,.zip,.xapk"
       >
         <el-icon :size="60"><Upload /></el-icon>
-        <div>拖拽 APK 文件到此处，或 <em>点击上传</em></div>
+        <div>拖拽 APK / ZIP / XAPK 到此处，或 <em>点击上传</em></div>
+        <div class="upload-tip">支持单 APK、分包 ZIP / XAPK</div>
       </el-upload>
       <template #footer>
         <el-button @click="showUploadDialog = false">取消</el-button>
@@ -121,9 +134,11 @@ const showUploadDialog = ref(false)
 const uploading = ref(false)
 const uploadFile = ref<File | null>(null)
 
-const runningDevices = computed(() =>
-  devices.value.filter((d) => d.status === 'running')
-)
+const runningDevices = computed(() => {
+  const list = devices.value.filter((d) => d.status === 'running')
+  console.log('[AppMarket] runningDevices:', list.length, list.map(d => ({ id: d.device_id, name: d.name, status: d.status })))
+  return list
+})
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return bytes + ' B'
@@ -158,9 +173,14 @@ async function fetchApps() {
 
 async function fetchDevices() {
   try {
-    const resp = await deviceApi.listDevices()
-    devices.value = (resp.data as any)?.devices || resp.data || []
-  } catch {}
+    const resp = await deviceApi.list({ page: 1, page_size: 100 })
+    console.log('[AppMarket] fetchDevices resp:', resp)
+    const data = resp.data as any
+    devices.value = data?.items || data?.devices || data || []
+    console.log('[AppMarket] devices loaded:', devices.value.length, devices.value.map((d: any) => ({ id: d.device_id || d.id, name: d.name, status: d.status })))
+  } catch (err) {
+    console.error('[AppMarket] fetchDevices error:', err)
+  }
 }
 
 function selectCategory(catId: string) {
@@ -184,13 +204,38 @@ async function confirmInstall() {
   if (!selectedDeviceId.value || !installingApp.value) return
   installing.value = true
   try {
-    await appMarketApi.installApp(installingApp.value.id, selectedDeviceId.value)
-    ElMessage.success(`已发送安装指令: ${installingApp.value.name}`)
+    const resp = await appMarketApi.installApp(installingApp.value.id, selectedDeviceId.value)
+    if (resp.code === 0 && resp.data) {
+      const data = resp.data as { task_id: string; status: string; message: string }
+      ElMessage.success(`安装任务已创建: ${data.task_id}`)
+      installDialogVisible.value = false
+      // 开始轮询任务状态
+      pollTaskStatus(data.task_id, installingApp.value.name)
+    } else {
+      ElMessage.error(resp.message || '安装失败')
+      installDialogVisible.value = false
+    }
+  } catch (err: any) {
+    ElMessage.error(err.message || '安装失败')
     installDialogVisible.value = false
-  } catch {
-    ElMessage.error('安装失败')
   } finally {
     installing.value = false
+  }
+}
+
+// 轮询安装任务状态
+async function pollTaskStatus(taskId: string, appName: string) {
+  try {
+    const task = await appMarketApi.pollInstallTask(taskId, (t) => {
+      console.log(`[InstallTask] ${appName} progress: ${t.progress}%, status: ${t.status}, message: ${t.message}`)
+    })
+    if (task.status === 'success') {
+      ElMessage.success(`${appName} 安装成功`)
+    } else {
+      ElMessage.error(`${appName} 安装失败: ${task.error || '未知错误'}`)
+    }
+  } catch (err: any) {
+    ElMessage.error(`${appName} 安装失败: ${err.message}`)
   }
 }
 

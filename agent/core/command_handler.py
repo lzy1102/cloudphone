@@ -20,6 +20,8 @@ class CommandHandler:
         self.device_manager = device_manager
         self.script_engine = script_engine
         self._bus = message_bus
+        from control.app_manager import AppManager
+        self._app_manager = AppManager(device_manager)
 
     async def handle(self, msg: Msg) -> None:
         """处理命令"""
@@ -303,7 +305,10 @@ class CommandHandler:
         file_name = data.get("file_name", "unknown")
         timeout = data.get("timeout", 300)
 
+        logger.info(f"[FILE_PUSH] _handle_file_push called: device_id={device_id}, file_name={file_name}, remote_path={remote_path}")
+
         if not download_url:
+            logger.error("[FILE_PUSH] No download_url provided")
             return {"success": False, "error": "No download_url provided"}
 
         temp_file = None
@@ -315,6 +320,7 @@ class CommandHandler:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 resp = await client.get(download_url, headers=download_headers)
                 if resp.status_code != 200:
+                    logger.error(f"[FILE_PUSH] Download failed: HTTP {resp.status_code}")
                     return {"success": False, "error": f"Download failed: HTTP {resp.status_code}"}
                 with open(temp_file, "wb") as f:
                     f.write(resp.content)
@@ -339,6 +345,7 @@ class CommandHandler:
                     logger.warning(f"[FILE_PUSH] Media scan failed (non-fatal): {e}")
                 return {"success": True, "remote_path": target_path, "file_size": file_size}
             else:
+                logger.error(f"[FILE_PUSH] adb push failed: {file_name} to {target_path}")
                 return {"success": False, "error": "adb push failed"}
 
         except Exception as e:
@@ -371,6 +378,57 @@ class CommandHandler:
         logger.info(f"[FILE_DELETE] Deleting {file_path} on device {device_id}")
         result = await self.device_manager.delete_file(device_id, file_path)
         return result
+
+    # ==================== 应用安装命令 ====================
+
+    async def _handle_app_install(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """安装应用 (支持单 APK 和分包)"""
+        try:
+            device_id = data.get("device_id")
+            apk_paths = data.get("apk_paths", [])
+            download_url = data.get("download_url")
+            file_name = data.get("file_name", "app.apk")
+            reinstall = data.get("reinstall", False)
+
+            if download_url:
+                result = await self._app_manager.install_from_url(
+                    device_id, download_url, file_name, reinstall
+                )
+                return result
+
+            if not apk_paths:
+                return {"success": False, "error": "No apk_paths or download_url provided"}
+
+            result = await self._app_manager.install_app(device_id, apk_paths, reinstall)
+            return result
+
+        except Exception as e:
+            logger.error(f"[APP_INSTALL] Error: {e}", exc_info=True)
+            return {"success": False, "error": str(e)}
+
+    async def _handle_app_uninstall(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """卸载应用"""
+        try:
+            device_id = data.get("device_id")
+            package_name = data.get("package_name")
+            if not package_name:
+                return {"success": False, "error": "No package_name provided"}
+
+            success = await self._app_manager.uninstall_app(device_id, package_name)
+            return {"success": success}
+        except Exception as e:
+            logger.error(f"[APP_UNINSTALL] Error: {e}", exc_info=True)
+            return {"success": False, "error": str(e)}
+
+    async def _handle_app_list(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """列出已安装应用"""
+        try:
+            device_id = data.get("device_id")
+            packages = await self._app_manager.list_packages(device_id)
+            return {"success": True, "packages": packages}
+        except Exception as e:
+            logger.error(f"[APP_LIST] Error: {e}", exc_info=True)
+            return {"success": False, "error": str(e)}
 
     # ==================== 截图命令 ====================
 

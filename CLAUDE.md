@@ -1146,6 +1146,124 @@ type FileLibraryItem struct {
 4. **DevicePreviewPlayer.vue** — 添加 `visibilitychange` 监听，恢复时发送 `request_key_frame`
 5. **Agent stream_client.py** — 处理 `request_key_frame` 消息，发送缓存的关键帧
 
+## 应用商店 APK 安装功能 (2026-04-29)
+
+### 功能概述
+
+应用商店支持从文件库选择 APK/ZIP/XAPK 文件安装到远程 Android 设备。支持单 APK 直接安装和分包 APK（ZIP/XAPK）自动解压后 `install-multiple` 安装。
+
+### 数据流
+
+```
+Browser → POST /api/v1/apps/:id/install (async) → 返回 task_id
+  ↓
+Frontend 轮询 GET /api/v1/apps/install/tasks/:id
+  ↓
+API Gateway → NATS command.{agent_id}.app.install → Agent
+  ↓
+Agent → 从 MinIO 下载 → 解压（如 ZIP/XAPK）→ adb install / install-multiple → Android
+```
+
+### 关键实现
+
+**1. Agent — `agent/control/app_manager.py`**
+
+- `AppManager` 类：封装 APK 安装、卸载、已安装列表查询
+- `install_from_url()`: 从 presigned URL 下载文件
+  - `.apk`: 单文件直接 `adb install`
+  - `.zip/.xapk`: 解压后按文件大小排序，最大 APK 为主包，使用 `adb install-multiple` 安装所有 APK
+- `_extract_zip_apks()`: 解压 ZIP/XAPK 到临时目录，过滤 `.apk` 文件
+- `_get_serial()`: 通过 DeviceManager 获取设备 ADB serial
+
+**2. API Gateway — `api-gateway/internal/service/app_market_service.go`**
+
+- `AsyncInstallApp()`: 异步安装，创建后台任务后立即返回 `task_id`
+- `InstallAppByDeviceID()`: 同步安装（5 分钟超时），用于批量操作
+- `ListInstalledAppsByDeviceID()`: 查询设备已安装应用包名列表
+- `UninstallAppByDeviceID()`: 卸载指定包名应用
+
+**3. 后台任务管理器 — `api-gateway/internal/service/app_install_task.go`**
+
+```go
+type BackgroundTask struct {
+    ID          string               // task_{nano}_{rand}
+    Type        BackgroundTaskType   // install / push
+    UserID      string
+    AppID       string
+    FileID      string
+    DeviceID    string
+    Status      BackgroundTaskStatus // pending / running / completed / failed / cancelled
+    Progress    int                  // 0-100
+    Message     string
+    Result      any
+    Error       string
+    CreatedAt   time.Time
+    StartedAt   *time.Time
+    CompletedAt *time.Time
+}
+```
+
+- `CreateTask`: 创建任务（状态 pending）
+- `UpdateTaskStatus`: 更新状态和消息
+- `UpdateTaskProgress`: 更新进度（0-100）
+- `SetTaskResult/SetTaskError`: 设置结果或错误，自动标记 completed/failed
+- `GetUserTasks`: 按创建时间倒序获取用户任务列表
+- `CleanupOldTasks`: 清理 24 小时前完成的任务
+
+**4. 前端 — `frontend/src/views/app-market/index.vue`**
+
+- 应用列表：从文件库过滤 `.apk/.zip/.xapk` 文件
+- 安装对话框：选择目标设备（按 `device_id` 字符串）
+- 异步安装：调用 `installApp()` 获取 `task_id`，然后 `pollTaskStatus()` 轮询（2 秒间隔，最长 10 分钟）
+- 任务状态展示：进度条 + 状态文字（等待执行 → 下载中 → 安装中 → 完成/失败）
+
+**5. 文件推送异步化 — `frontend/src/views/files/index.vue`**
+
+- 推送文件到手机同样使用异步模式：调用 `pushToDevice()` 获取 `task_id`，轮询任务状态
+
+### API 路由
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/v1/apps/:id/install` | 异步安装应用（返回 task_id） |
+| GET | `/api/v1/apps/install/tasks/:id` | 查询安装任务状态 |
+| GET | `/api/v1/apps/install/tasks` | 列出当前用户的安装任务 |
+| GET | `/api/v1/apps/installed` | 查询设备已安装应用 |
+| DELETE | `/api/v1/apps/installed/:id` | 卸载应用 |
+| POST | `/api/v1/apps/batch/install` | 批量安装应用 |
+| POST | `/api/v1/files/:id/push` | 异步推送文件到手机（返回 task_id） |
+| GET | `/api/v1/files/push/tasks/:id` | 查询推送任务状态 |
+| GET | `/api/v1/files/push/tasks` | 列出当前用户的推送任务 |
+
+### 已修复的问题
+
+1. **device_id 格式不匹配** — 前端发送 `device_id` 字符串（如 `device-001`），后端原使用 `primitive.ObjectIDFromHex` 解析导致 1004 错误。修复：使用 `FindByDeviceIDAndUserID` 按字符串字段查询
+2. **ZIP 内 APK 排序** — 分包应用解压后没有 `base.apk` 而是 `com.xxx.apk`。修复：按文件大小排序，最大的作为主 APK
+3. **ADB install 路径** — `adb install` 需要宿主机本地路径，不是设备远程路径。修复：使用 Agent 本地临时文件路径
+4. **HTTP 超时** — 395MB APK 安装需要 50+ 秒，30 秒超时导致失败。修复：同步安装 5 分钟超时，异步安装无超时限制
+5. **前端 undefined 错误** — 异步模式返回 `{task_id, status, message}`，前端仍按旧格式访问 `resp.data.length`。修复：更新前端处理异步响应
+
+### 测试覆盖
+
+**Go 测试：**
+- `api-gateway/internal/service/app_install_task_test.go` — 11 个测试用例覆盖 BackgroundTaskManager 的 CRUD、状态流转、并发安全、任务清理
+- `api-gateway/internal/handler/app_market_handler_test.go` — 12 个测试用例覆盖应用市场 Handler 的获取分类、列表、安装、任务查询、批量安装、上传验证、搜索
+- `api-gateway/internal/handler/stream_session_handler_test.go` — 流会话 Handler 测试（修复了 `NewStreamSessionHandler` 3 参数构造函数适配）
+
+**Agent 测试：**
+- `agent/tests/unit/test_app_manager.py` — AppManager 的 APK 安装、ZIP 解压、卸载、列表查询测试
+
+### 日志覆盖
+
+**Agent (`agent/control/app_manager.py`)：**
+- `[APP_INSTALL]` 前缀日志覆盖：参数接收、下载开始/完成、解压结果、push 到设备、install/install-multiple 执行、成功/失败结果
+
+**API Gateway (`api-gateway/internal/service/app_market_service.go`)：**
+- `[AppMarketService]` 前缀日志覆盖：参数接收、设备查询、文件查询、NATS 命令发送、Agent 响应、成功/失败
+
+**API Gateway (`api-gateway/internal/service/file_library_service.go`)：**
+- `[FileLibraryService]` 前缀日志覆盖：Upload 参数、存储上传、数据库保存、PushToDevice 参数、权限检查、presigned URL 生成、Agent 调用
+
 ## Environment Configuration
 
 Copy `.env.example` to `.env` and configure:

@@ -45,6 +45,7 @@ func main() {
 	// 初始化日志
 	log := logger.NewZapLogger(cfg.Log.Level, cfg.Log.Format)
 	defer log.Sync()
+	zap.ReplaceGlobals(log)
 
 	log.Info("Starting API Gateway",
 		zap.String("version", Version),
@@ -328,7 +329,16 @@ func main() {
 		fileLibraryService.SetStorage(storageAdapter)
 		fileLibraryService.SetBucketName("cloudphone")
 	}
-	fileLibraryHandler := handler.NewFileLibraryHandler(fileLibraryService)
+	// 初始化应用市场服务
+	appMarketService := service.NewAppMarketService(fileLibraryRepo, deviceRepo, agentMgr)
+	if storageAdapter != nil {
+		appMarketService.SetStorage(storageAdapter)
+		appMarketService.SetBucketName("cloudphone")
+	}
+	// 初始化后台任务管理器（应用安装 + 文件推送）
+	backgroundTaskMgr := service.NewBackgroundTaskManager()
+	appMarketHandler := handler.NewAppMarketHandler(appMarketService, fileLibraryService, backgroundTaskMgr)
+	fileLibraryHandler := handler.NewFileLibraryHandler(fileLibraryService, backgroundTaskMgr)
 
 	// 初始化 WebSocket Hub 和 Handler (本地模式，兼容单机部署)
 	wsHub := websocket.NewHub(log, deviceService)
@@ -361,7 +371,7 @@ func main() {
 		Proxy:         proxyHandler,
 		Automation:    automationHandler,
 		FileLibrary:   fileLibraryHandler,
-		AppMarket:     handler.NewAppMarketHandler(),
+		AppMarket:     appMarketHandler,
 		Notification:  handler.NewNotificationHandler(notificationService),
 		APIKey:        handler.NewAPIKeyHandler(apiKeyService),
 		Security:      handler.NewSecurityHandler(nil),

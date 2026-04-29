@@ -128,6 +128,18 @@ func (m *mockAutomationRepo) DeleteTask(_ context.Context, id primitive.ObjectID
 	return nil
 }
 
+func (m *mockAutomationRepo) FindAllScripts(_ context.Context) ([]*model.Script, error) {
+	var result []*model.Script
+	for _, s := range m.scripts {
+		result = append(result, s)
+	}
+	return result, nil
+}
+
+func (m *mockAutomationRepo) FindSystemScripts(_ context.Context) ([]*model.Script, error) {
+	return nil, nil
+}
+
 func (m *mockAutomationRepo) CreateSchedule(_ context.Context, schedule *model.Schedule) error {
 	schedule.ID = primitive.NewObjectID()
 	m.schedules[schedule.ID.Hex()] = schedule
@@ -250,7 +262,7 @@ func TestListScripts(t *testing.T) {
 		})
 	}
 
-	scripts, err := svc.ListScripts(context.Background(), userID)
+	scripts, err := svc.ListScripts(context.Background(), userID, false)
 	if err != nil {
 		t.Fatalf("ListScripts failed: %v", err)
 	}

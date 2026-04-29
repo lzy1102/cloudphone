@@ -14,6 +14,7 @@ import (
 	"github.com/cloudphone/api-gateway/pkg/storage"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.uber.org/zap"
 )
 
 type FileLibraryService struct {
@@ -54,7 +55,14 @@ type ListFileLibraryRequest struct {
 }
 
 func (s *FileLibraryService) Upload(ctx context.Context, userID primitive.ObjectID, file io.Reader, filename string, fileSize int64) (*model.FileLibraryItem, error) {
+	logger := zap.L()
+	logger.Info("[FileLibraryService] Upload called",
+		zap.String("userID", userID.Hex()),
+		zap.String("filename", filename),
+		zap.Int64("fileSize", fileSize))
+
 	if s.storage == nil {
+		logger.Error("[FileLibraryService] Upload storage not available")
 		return nil, fmt.Errorf("storage service not available")
 	}
 
@@ -64,7 +72,12 @@ func (s *FileLibraryService) Upload(ctx context.Context, userID primitive.Object
 		bucketName = "cloudphone"
 	}
 
+	logger.Info("[FileLibraryService] Uploading to storage",
+		zap.String("bucket", bucketName),
+		zap.String("objectName", objectName))
+
 	if err := s.storage.Upload(ctx, bucketName, objectName, file, fileSize, "application/octet-stream"); err != nil {
+		logger.Error("[FileLibraryService] Upload storage.Upload error", zap.Error(err))
 		return nil, fmt.Errorf("failed to upload file to storage: %w", err)
 	}
 
@@ -77,10 +90,14 @@ func (s *FileLibraryService) Upload(ctx context.Context, userID primitive.Object
 	}
 
 	if err := s.fileRepo.Create(ctx, item); err != nil {
+		logger.Error("[FileLibraryService] Upload fileRepo.Create error", zap.Error(err))
 		s.storage.DeleteObject(context.Background(), bucketName, objectName)
 		return nil, fmt.Errorf("failed to save file record: %w", err)
 	}
 
+	logger.Info("[FileLibraryService] Upload success",
+		zap.String("fileID", item.ID.Hex()),
+		zap.String("objectName", objectName))
 	return item, nil
 }
 
@@ -109,41 +126,77 @@ func (s *FileLibraryService) Delete(ctx context.Context, userID primitive.Object
 	return s.fileRepo.Delete(ctx, id)
 }
 
-func (s *FileLibraryService) PushToDevice(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceID primitive.ObjectID, remotePath string) (map[string]interface{}, error) {
-	item, err := s.fileRepo.FindByID(ctx, fileID)
+func (s *FileLibraryService) FindByIDForUser(ctx context.Context, userID primitive.ObjectID, id primitive.ObjectID) (*model.FileLibraryItem, error) {
+	item, err := s.fileRepo.FindByID(ctx, id)
 	if err != nil {
 		return nil, apperrors.ErrNotFound
 	}
 	if item.UserID != userID {
 		return nil, apperrors.ErrForbidden
 	}
+	return item, nil
+}
+
+func (s *FileLibraryService) PushToDevice(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceID primitive.ObjectID, remotePath string) (map[string]interface{}, error) {
+	logger := zap.L()
+	logger.Info("[FileLibraryService] PushToDevice called",
+		zap.String("userID", userID.Hex()),
+		zap.String("fileID", fileID.Hex()),
+		zap.String("deviceID", deviceID.Hex()),
+		zap.String("remotePath", remotePath))
+
+	item, err := s.fileRepo.FindByID(ctx, fileID)
+	if err != nil {
+		logger.Error("[FileLibraryService] PushToDevice fileRepo.FindByID error", zap.Error(err))
+		return nil, apperrors.ErrNotFound
+	}
+	if item.UserID != userID {
+		logger.Warn("[FileLibraryService] PushToDevice permission denied",
+			zap.String("fileUserID", item.UserID.Hex()),
+			zap.String("requestUserID", userID.Hex()))
+		return nil, apperrors.ErrForbidden
+	}
 
 	device, err := s.deviceRepo.FindByID(ctx, deviceID)
 	if err != nil {
+		logger.Error("[FileLibraryService] PushToDevice deviceRepo.FindByID error", zap.Error(err))
 		return nil, apperrors.ErrDeviceNotFound
 	}
 	if device.Status != "running" {
+		logger.Warn("[FileLibraryService] PushToDevice device not running",
+			zap.String("deviceID", deviceID.Hex()),
+			zap.String("status", device.Status))
 		return nil, apperrors.ErrDeviceNotRunning
 	}
 
 	agentID := device.AgentID
 	if agentID == "" {
+		logger.Error("[FileLibraryService] PushToDevice device has no agent assigned",
+			zap.String("deviceID", deviceID.Hex()))
 		return nil, fmt.Errorf("device has no agent assigned")
 	}
 
 	if s.storage == nil {
+		logger.Error("[FileLibraryService] PushToDevice storage not available")
 		return nil, fmt.Errorf("storage service not available")
 	}
 
 	downloadURL, err := s.storage.GetPresignedURL(ctx, item.BucketName, item.ObjectName, time.Hour)
 	if err != nil {
+		logger.Error("[FileLibraryService] PushToDevice GetPresignedURL error", zap.Error(err))
 		return nil, fmt.Errorf("failed to generate download URL: %w", err)
 	}
 
 	agentClient := s.agentMgr.Client()
 	if agentClient == nil {
+		logger.Error("[FileLibraryService] PushToDevice agent client not available")
 		return nil, fmt.Errorf("agent client not available")
 	}
+
+	logger.Info("[FileLibraryService] PushToDevice sending PushFile to agent",
+		zap.String("agentID", agentID),
+		zap.String("deviceID", device.DeviceID),
+		zap.String("fileName", item.FileName))
 
 	result, err := agentClient.PushFile(ctx, agentID, &agent.FilePushRequest{
 		DeviceID:    device.DeviceID,
@@ -153,8 +206,14 @@ func (s *FileLibraryService) PushToDevice(ctx context.Context, userID primitive.
 		Timeout:     300,
 	})
 	if err != nil {
+		logger.Error("[FileLibraryService] PushToDevice agentClient.PushFile error",
+			zap.String("agentID", agentID),
+			zap.Error(err))
 		return nil, fmt.Errorf("failed to push file to device: %w", err)
 	}
 
+	logger.Info("[FileLibraryService] PushToDevice success",
+		zap.String("deviceID", device.DeviceID),
+		zap.String("fileName", item.FileName))
 	return result, nil
 }

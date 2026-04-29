@@ -18,16 +18,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-// DeviceServiceInterface 设备服务接口
-type DeviceServiceInterface interface {
-	GetDevice(ctx context.Context, id, userID primitive.ObjectID) (*model.Device, error)
-}
 
-// StreamClientInterface 流客户端接口
-type StreamClientInterface interface {
-	GenerateSessionTokens(ctx context.Context, deviceID, userID, agentID string, expiry time.Duration) (*service.SessionTokens, error)
-	ReleaseDeviceLock(ctx context.Context, deviceID, sessionID string) error
-}
 
 // MockDeviceService 设备服务模拟
 type MockDeviceService struct {
@@ -60,6 +51,21 @@ func (m *MockStreamClient) ReleaseDeviceLock(ctx context.Context, deviceID, sess
 	return args.Error(0)
 }
 
+func (m *MockStreamClient) RefreshDeviceLock(ctx context.Context, deviceID, sessionID string, ttl time.Duration) error {
+	args := m.Called(ctx, deviceID, sessionID, ttl)
+	return args.Error(0)
+}
+
+// MockAgentStreamClient Agent流命令模拟
+type MockAgentStreamClient struct {
+	mock.Mock
+}
+
+func (m *MockAgentStreamClient) DisconnectStream(ctx context.Context, agentID, deviceID string) error {
+	args := m.Called(ctx, agentID, deviceID)
+	return args.Error(0)
+}
+
 // TestStreamSessionHandler_GetStreamSession 测试获取流会话
 func TestStreamSessionHandler_GetStreamSession(t *testing.T) {
 	// 准备测试数据
@@ -86,12 +92,13 @@ func TestStreamSessionHandler_GetStreamSession(t *testing.T) {
 		SessionID: "session_001",
 		UserToken: "user_token_001",
 		UserWSURL: "wss://example.com/ws",
-		ExpiresAt: time.Now().Add(5 * time.Minute).Unix(),
+		ExpiresAt: time.Now().Add(30 * time.Minute).Unix(),
 	}
-	mockStreamClient.On("GenerateSessionTokens", mock.Anything, "device_001", userID.Hex(), agentID, 5*time.Minute).Return(tokens, nil)
+	mockStreamClient.On("GenerateSessionTokens", mock.Anything, "device_001", userID.Hex(), agentID, 30*time.Minute).Return(tokens, nil)
 
 	// 创建 Handler
-	handler := NewStreamSessionHandler(mockDeviceService, mockStreamClient)
+	mockAgentClient := new(MockAgentStreamClient)
+	handler := NewStreamSessionHandler(mockDeviceService, mockStreamClient, mockAgentClient)
 
 	// 创建 Gin 上下文
 	router := gin.Default()
@@ -138,7 +145,8 @@ func TestStreamSessionHandler_GetStreamSession_DeviceNotRunning(t *testing.T) {
 	mockDeviceService.On("GetDevice", mock.Anything, deviceID, userID).Return(device, nil)
 
 	// 创建 Handler
-	handler := NewStreamSessionHandler(mockDeviceService, mockStreamClient)
+	mockAgentClient := new(MockAgentStreamClient)
+	handler := NewStreamSessionHandler(mockDeviceService, mockStreamClient, mockAgentClient)
 
 	// 创建 Gin 上下文
 	router := gin.Default()
@@ -189,7 +197,9 @@ func TestStreamSessionHandler_ReleaseSession(t *testing.T) {
 	mockStreamClient.On("ReleaseDeviceLock", mock.Anything, "device_001", sessionID).Return(nil)
 
 	// 创建 Handler
-	handler := NewStreamSessionHandler(mockDeviceService, mockStreamClient)
+	mockAgentClient := new(MockAgentStreamClient)
+	mockAgentClient.On("DisconnectStream", mock.Anything, "agent_001", "device_001").Return(nil)
+	handler := NewStreamSessionHandler(mockDeviceService, mockStreamClient, mockAgentClient)
 
 	// 创建 Gin 上下文
 	router := gin.Default()

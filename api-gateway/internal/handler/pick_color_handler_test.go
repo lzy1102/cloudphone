@@ -151,8 +151,12 @@ func TestPickColor_Success(t *testing.T) {
 }
 
 func TestPickColor_InvalidDeviceID(t *testing.T) {
-	h, _ := newPickColorHandler()
+	h, svc := newPickColorHandler()
 	userID := primitive.NewObjectID()
+
+	// 对于无效 device ID，ObjectIDFromHex 返回 NilObjectID，但 handler 仍会调用 service
+	// 设置 mock 返回错误以模拟无效设备的情况
+	svc.On("PickColor", mock.Anything, primitive.NilObjectID, userID, 100, 200).Return(nil, assert.AnError)
 
 	router := setupPickColorRouter(h, userID)
 	body, _ := json.Marshal(map[string]int{"x": 100, "y": 200})

@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"io"
 
 	"github.com/cloudphone/api-gateway/internal/model"
+	"github.com/cloudphone/api-gateway/pkg/agent"
+	"github.com/cloudphone/api-gateway/pkg/storage"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -23,3 +26,30 @@ type DeviceServiceInterface interface {
 }
 
 var _ DeviceServiceInterface = (*DeviceService)(nil)
+
+// AppMarketServiceInterface 应用市场服务接口
+type AppMarketServiceInterface interface {
+	InstallApp(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceID primitive.ObjectID) (*agent.AppInstallResponse, error)
+	InstallAppByDeviceID(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceIDStr string) (*agent.AppInstallResponse, error)
+	AsyncInstallApp(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceIDStr string, taskMgr *BackgroundTaskManager) (*BackgroundTask, error)
+	UninstallApp(ctx context.Context, userID primitive.ObjectID, deviceID primitive.ObjectID, packageName string) error
+	UninstallAppByDeviceID(ctx context.Context, userID primitive.ObjectID, deviceIDStr string, packageName string) error
+	ListInstalledApps(ctx context.Context, userID primitive.ObjectID, deviceID primitive.ObjectID) ([]string, error)
+	ListInstalledAppsByDeviceID(ctx context.Context, userID primitive.ObjectID, deviceIDStr string) ([]string, error)
+	SetStorage(st storage.Storage)
+	SetBucketName(name string)
+}
+
+var _ AppMarketServiceInterface = (*AppMarketService)(nil)
+
+// FileLibraryServiceInterface 文件库服务接口
+type FileLibraryServiceInterface interface {
+	Upload(ctx context.Context, userID primitive.ObjectID, fileReader io.Reader, filename string, fileSize int64) (*model.FileLibraryItem, error)
+	List(ctx context.Context, userID primitive.ObjectID, req *ListFileLibraryRequest) ([]*model.FileLibraryItem, int64, error)
+	Delete(ctx context.Context, userID primitive.ObjectID, id primitive.ObjectID) error
+	FindByIDForUser(ctx context.Context, userID primitive.ObjectID, id primitive.ObjectID) (*model.FileLibraryItem, error)
+	PushToDevice(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceID primitive.ObjectID, remotePath string) (map[string]interface{}, error)
+	AsyncPushFile(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceIDStr string, remotePath string, taskMgr *BackgroundTaskManager) (*BackgroundTask, error)
+}
+
+var _ FileLibraryServiceInterface = (*FileLibraryService)(nil)

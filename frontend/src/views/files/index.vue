@@ -269,13 +269,38 @@ async function confirmPush() {
   pushing.value = true
   try {
     const resp = await fileLibraryApi.pushToDevice(pushFile.value.id, pushDeviceId.value, remotePath)
-    const actualPath = resp.data?.remote_path || remotePath
-    ElMessage.success(`${pushFile.value.file_name} 已推送到手机 ${actualPath}`)
-    pushDialogVisible.value = false
+    if (resp.code === 0 && resp.data) {
+      const data = resp.data as { task_id: string; status: string; message: string }
+      ElMessage.success(`推送任务已创建: ${data.task_id}`)
+      pushDialogVisible.value = false
+      // 开始轮询任务状态
+      pollPushTaskStatus(data.task_id, pushFile.value.file_name)
+    } else {
+      ElMessage.error(resp.message || '推送失败')
+      pushDialogVisible.value = false
+    }
   } catch (e: any) {
     ElMessage.error(`推送失败: ${e?.message || e}`)
+    pushDialogVisible.value = false
   } finally {
     pushing.value = false
+  }
+}
+
+// 轮询推送任务状态
+async function pollPushTaskStatus(taskId: string, fileName: string) {
+  try {
+    const task = await fileLibraryApi.pollPushTask(taskId, (t) => {
+      console.log(`[PushTask] ${fileName} progress: ${t.progress}%, status: ${t.status}, message: ${t.message}`)
+    })
+    if (task.status === 'success') {
+      const remotePath = task.result?.remote_path || '/sdcard/Download/'
+      ElMessage.success(`${fileName} 已推送到手机 ${remotePath}`)
+    } else {
+      ElMessage.error(`${fileName} 推送失败: ${task.error || '未知错误'}`)
+    }
+  } catch (err: any) {
+    ElMessage.error(`${fileName} 推送失败: ${err.message}`)
   }
 }
 
