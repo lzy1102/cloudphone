@@ -58,6 +58,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Delete, Close } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { deviceApi } from '@/api/device'
+import { getObjectFitContentRect } from '@/utils/coords'
 
 interface PickedPoint {
   deviceX: number
@@ -151,24 +152,53 @@ const offsetColors = computed(() => {
 })
 
 function getDeviceCoords(e: MouseEvent) {
-  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  const relX = e.clientX - rect.left
-  const relY = e.clientY - rect.top
-  const scaleX = props.deviceWidth / rect.width
-  const scaleY = props.deviceHeight / rect.height
+  const overlay = e.currentTarget as HTMLElement
+  const overlayRect = overlay.getBoundingClientRect()
+
+  // 查找实际的视频元素 (video 或 canvas)
+  const videoEl = overlay.parentElement?.querySelector('video, canvas') as HTMLElement | null
+
+  let contentX: number, contentY: number, contentW: number, contentH: number
+
+  if (videoEl) {
+    const videoRect = videoEl.getBoundingClientRect()
+    // 考虑 object-fit: contain 导致的黑边
+    const contentRect = getObjectFitContentRect(videoEl, props.deviceWidth, props.deviceHeight)
+    contentX = e.clientX - videoRect.left - contentRect.left
+    contentY = e.clientY - videoRect.top - contentRect.top
+    contentW = contentRect.width
+    contentH = contentRect.height
+  } else {
+    // 回退：使用 overlay 本身
+    contentX = e.clientX - overlayRect.left
+    contentY = e.clientY - overlayRect.top
+    contentW = overlayRect.width
+    contentH = overlayRect.height
+  }
+
+  // 边界检查
+  if (contentW <= 0 || contentH <= 0) {
+    return { deviceX: 0, deviceY: 0, relX: contentX, relY: contentY }
+  }
+
+  // 将坐标限制在视频内容区域内
+  const clampedX = Math.max(0, Math.min(contentX, contentW))
+  const clampedY = Math.max(0, Math.min(contentY, contentH))
+
   return {
-    deviceX: Math.round(relX * scaleX),
-    deviceY: Math.round(relY * scaleY),
-    relX,
-    relY,
+    deviceX: Math.round((clampedX / contentW) * props.deviceWidth),
+    deviceY: Math.round((clampedY / contentH) * props.deviceHeight),
+    relX: clampedX,
+    relY: clampedY,
   }
 }
 
 function handleMouseMove(e: MouseEvent) {
   if (!props.active) return
-  const { relX, relY } = getDeviceCoords(e)
-  cursorX.value = relX
-  cursorY.value = relY
+  const overlay = e.currentTarget as HTMLElement
+  const overlayRect = overlay.getBoundingClientRect()
+  cursorX.value = e.clientX - overlayRect.left
+  cursorY.value = e.clientY - overlayRect.top
 }
 
 async function handleClick(e: MouseEvent) {
