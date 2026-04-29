@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"strings"
+
 	"github.com/cloudphone/api-gateway/internal/middleware"
 	"github.com/cloudphone/api-gateway/internal/service"
 	"github.com/cloudphone/api-gateway/pkg/response"
@@ -90,11 +92,10 @@ func (h *AppMarketHandler) ListApps(c *gin.Context) {
 		zap.Int("filesCount", len(files)),
 		zap.Int64("total", total))
 
-	// 转换为应用信息格式
+	// 转换为应用信息格式，只显示 APK 文件
 	apps := make([]map[string]interface{}, 0, len(files))
 	for _, f := range files {
-		// 只显示 APK 文件
-		if len(f.FileName) > 4 && f.FileName[len(f.FileName)-4:] == ".apk" {
+		if strings.HasSuffix(strings.ToLower(f.FileName), ".apk") {
 			apps = append(apps, map[string]interface{}{
 				"id":           f.ID.Hex(),
 				"name":         f.FileName,

@@ -211,3 +211,119 @@ func TestBackgroundTask_StatusTransitions(t *testing.T) {
 	assert.NotNil(t, mgr.GetTask(task.ID).StartedAt)
 	assert.NotNil(t, mgr.GetTask(task.ID).CompletedAt)
 }
+
+func TestBackgroundTaskManager_UpdateTaskProgress_NotFound(t *testing.T) {
+	mgr := NewBackgroundTaskManager()
+
+	// 更新不存在的任务进度（不应 panic）
+	mgr.UpdateTaskProgress("non-existent", 50, "测试")
+
+	// 更新不存在的任务状态（不应 panic）
+	mgr.UpdateTaskStatus("non-existent", BackgroundTaskStatusRunning, "测试")
+
+	// 设置不存在的任务结果（不应 panic）
+	mgr.SetTaskResult("non-existent", nil, "错误")
+}
+
+func TestBackgroundTaskManager_TaskIDUniqueness(t *testing.T) {
+	mgr := NewBackgroundTaskManager()
+
+	// 创建大量任务，验证ID唯一性
+	idSet := make(map[string]bool)
+	for i := 0; i < 100; i++ {
+		task := mgr.CreateTask(BackgroundTaskTypeInstall, "user-001", "device-001")
+		assert.False(t, idSet[task.ID], "任务ID应该唯一，但发现重复: %s", task.ID)
+		idSet[task.ID] = true
+	}
+
+	assert.Equal(t, 100, len(idSet))
+}
+
+func TestBackgroundTaskManager_CancelledStatus(t *testing.T) {
+	mgr := NewBackgroundTaskManager()
+	task := mgr.CreateTask(BackgroundTaskTypeInstall, "user-001", "device-001")
+
+	// 设置为已取消
+	mgr.UpdateTaskStatus(task.ID, BackgroundTaskStatusCancelled, "用户取消")
+	updated := mgr.GetTask(task.ID)
+
+	assert.Equal(t, BackgroundTaskStatusCancelled, updated.Status)
+	assert.Equal(t, "用户取消", updated.Message)
+	assert.NotNil(t, updated.CompletedAt)
+}
+
+func TestBackgroundTaskManager_SetTaskResult_Overwrite(t *testing.T) {
+	mgr := NewBackgroundTaskManager()
+	task := mgr.CreateTask(BackgroundTaskTypeInstall, "user-001", "device-001")
+
+	// 先设置为成功
+	mgr.SetTaskResult(task.ID, &InstallResult{Installed: []string{"app1.apk"}}, "")
+	assert.Equal(t, BackgroundTaskStatusSuccess, mgr.GetTask(task.ID).Status)
+
+	// 再设置为失败（应该覆盖）
+	mgr.SetTaskResult(task.ID, nil, "新错误")
+	updated := mgr.GetTask(task.ID)
+	assert.Equal(t, BackgroundTaskStatusFailed, updated.Status)
+	assert.Equal(t, "新错误", updated.Error)
+}
+
+func TestBackgroundTaskManager_ConcurrentCreateAndRead(t *testing.T) {
+	mgr := NewBackgroundTaskManager()
+
+	// 并发创建和读取
+	done := make(chan bool, 20)
+
+	// 10个 goroutine 创建任务
+	for i := 0; i < 10; i++ {
+		go func() {
+			for j := 0; j < 10; j++ {
+				mgr.CreateTask(BackgroundTaskTypeInstall, "user-001", "device-001")
+			}
+			done <- true
+		}()
+	}
+
+	// 10个 goroutine 读取任务
+	for i := 0; i < 10; i++ {
+		go func() {
+			for j := 0; j < 10; j++ {
+				mgr.GetUserTasks("user-001", 50)
+			}
+			done <- true
+		}()
+	}
+
+	// 等待所有 goroutine 完成
+	for i := 0; i < 20; i++ {
+		<-done
+	}
+
+	// 验证所有任务都存在
+	tasks := mgr.GetUserTasks("user-001", 0)
+	assert.Equal(t, 100, len(tasks))
+}
+
+func TestBackgroundTaskManager_CleanupOldTasks_Multiple(t *testing.T) {
+	mgr := NewBackgroundTaskManager()
+
+	// 创建3个任务，分别设置为不同时间
+	task1 := mgr.CreateTask(BackgroundTaskTypeInstall, "user-001", "device-001")
+	task2 := mgr.CreateTask(BackgroundTaskTypeInstall, "user-001", "device-002")
+	task3 := mgr.CreateTask(BackgroundTaskTypeInstall, "user-001", "device-003")
+
+	// 修改创建时间
+	mgr.mu.Lock()
+	mgr.tasks[task1.ID].CreatedAt = time.Now().Add(-3 * time.Hour)
+	mgr.tasks[task2.ID].CreatedAt = time.Now().Add(-2 * time.Hour)
+	mgr.tasks[task3.ID].CreatedAt = time.Now().Add(-30 * time.Minute)
+	mgr.mu.Unlock()
+
+	// 清理 1 小时前的任务
+	mgr.CleanupOldTasks(1 * time.Hour)
+
+	// task1 和 task2 应该被删除
+	assert.Nil(t, mgr.GetTask(task1.ID))
+	assert.Nil(t, mgr.GetTask(task2.ID))
+	// task3 应该还在
+	assert.NotNil(t, mgr.GetTask(task3.ID))
+}

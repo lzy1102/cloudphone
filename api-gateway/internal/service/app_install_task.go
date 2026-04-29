@@ -2,14 +2,16 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
-	"math/rand"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
 	"github.com/cloudphone/api-gateway/pkg/agent"
+	"github.com/cloudphone/api-gateway/pkg/storage"
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.uber.org/zap"
@@ -80,13 +82,23 @@ func NewBackgroundTaskManager() *BackgroundTaskManager {
 	}
 }
 
+// generateTaskID 生成安全的唯一任务ID
+func generateTaskID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		// 回退到时间戳+纳秒
+		return fmt.Sprintf("task_%d", time.Now().UnixNano())
+	}
+	return "task_" + hex.EncodeToString(b)
+}
+
 // CreateTask 创建新任务
 func (m *BackgroundTaskManager) CreateTask(taskType BackgroundTaskType, userID, deviceID string) *BackgroundTask {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	task := &BackgroundTask{
-		ID:        fmt.Sprintf("task_%d_%d", time.Now().UnixNano(), rand.Int()),
+		ID:        generateTaskID(),
 		Type:      taskType,
 		UserID:    userID,
 		DeviceID:  deviceID,
@@ -236,6 +248,57 @@ func (s *AppMarketService) AsyncInstallApp(ctx context.Context, userID primitive
 	return task, nil
 }
 
+// taskExecutor 封装异步任务的公共执行逻辑
+type taskExecutor struct {
+	logger      *zap.Logger
+	taskMgr     *BackgroundTaskManager
+	task        *BackgroundTask
+	device      *model.Device
+	item        *model.FileLibraryItem
+	storage     storage.Storage
+	agentMgr    *agent.Manager
+	taskType    BackgroundTaskType
+}
+
+// execute 执行任务的通用流程：生成下载URL -> 检查Agent -> 执行操作 -> 处理结果
+func (e *taskExecutor) execute(
+	prepareMsg string,
+	action func(ctx context.Context, agentClient *agent.Client, downloadURL string) error,
+	onSuccess func(),
+	onError func(err error),
+) {
+	e.taskMgr.UpdateTaskStatus(e.task.ID, BackgroundTaskStatusRunning, prepareMsg)
+
+	// 生成下载 URL
+	downloadURL, err := e.storage.GetPresignedURL(context.Background(), e.item.BucketName, e.item.ObjectName, time.Hour)
+	if err != nil {
+		e.logger.Error("[taskExecutor] GetPresignedURL error", zap.Error(err))
+		e.taskMgr.SetTaskResult(e.task.ID, nil, fmt.Sprintf("生成下载链接失败: %v", err))
+		return
+	}
+	e.taskMgr.UpdateTaskProgress(e.task.ID, 10, "已生成下载链接")
+
+	// 检查 Agent 客户端
+	agentClient := e.agentMgr.Client()
+	if agentClient == nil {
+		e.taskMgr.SetTaskResult(e.task.ID, nil, "Agent 客户端不可用")
+		return
+	}
+
+	e.taskMgr.UpdateTaskProgress(e.task.ID, 20, "正在执行...")
+
+	// 使用 10 分钟超时
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	if err := action(ctx, agentClient, downloadURL); err != nil {
+		onError(err)
+		return
+	}
+
+	onSuccess()
+}
+
 // runInstallTask 在后台运行安装任务
 func (s *AppMarketService) runInstallTask(task *BackgroundTask, taskMgr *BackgroundTaskManager, device *model.Device, item *model.FileLibraryItem) {
 	logger := zap.L()
@@ -243,60 +306,44 @@ func (s *AppMarketService) runInstallTask(task *BackgroundTask, taskMgr *Backgro
 		zap.String("taskID", task.ID),
 		zap.String("deviceID", device.DeviceID))
 
-	taskMgr.UpdateTaskStatus(task.ID, BackgroundTaskStatusRunning, "开始安装...")
-
-	// 生成下载 URL
-	downloadURL, err := s.storage.GetPresignedURL(context.Background(), item.BucketName, item.ObjectName, time.Hour)
-	if err != nil {
-		logger.Error("[AppMarketService] runInstallTask GetPresignedURL error", zap.Error(err))
-		taskMgr.SetTaskResult(task.ID, nil, fmt.Sprintf("生成下载链接失败: %v", err))
-		return
-	}
-	taskMgr.UpdateTaskProgress(task.ID, 10, "已生成下载链接")
-
-	// 发送安装命令到 Agent
-	agentClient := s.agentMgr.Client()
-	if agentClient == nil {
-		taskMgr.SetTaskResult(task.ID, nil, "Agent 客户端不可用")
-		return
+	executor := &taskExecutor{
+		logger:   logger,
+		taskMgr:  taskMgr,
+		task:     task,
+		device:   device,
+		item:     item,
+		storage:  s.storage,
+		agentMgr: s.agentMgr,
+		taskType: BackgroundTaskTypeInstall,
 	}
 
-	taskMgr.UpdateTaskProgress(task.ID, 20, "正在下载并安装...")
-
-	// 使用 10 分钟超时
-	installCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-
-	resp, err := agentClient.InstallApp(installCtx, device.AgentID, &agent.AppInstallRequest{
-		DeviceID:    device.DeviceID,
-		DownloadURL: downloadURL,
-		FileName:    item.FileName,
-	})
-
-	if err != nil {
-		logger.Error("[AppMarketService] runInstallTask agent InstallApp error",
-			zap.String("taskID", task.ID),
-			zap.Error(err))
-		taskMgr.SetTaskResult(task.ID, nil, fmt.Sprintf("安装失败: %v", err))
-		return
-	}
-
-	result := &InstallResult{
-		Installed: resp.Installed,
-		Failed:    resp.Failed,
-	}
-
-	if resp.Success {
-		taskMgr.UpdateTaskProgress(task.ID, 100, "安装完成")
-		taskMgr.SetTaskResult(task.ID, result, "")
-		logger.Info("[AppMarketService] runInstallTask success",
-			zap.String("taskID", task.ID))
-	} else {
-		taskMgr.SetTaskResult(task.ID, result, resp.Error)
-		logger.Warn("[AppMarketService] runInstallTask failed",
-			zap.String("taskID", task.ID),
-			zap.String("error", resp.Error))
-	}
+	executor.execute("开始安装...",
+		func(ctx context.Context, agentClient *agent.Client, downloadURL string) error {
+			resp, err := agentClient.InstallApp(ctx, device.AgentID, &agent.AppInstallRequest{
+				DeviceID:    device.DeviceID,
+				DownloadURL: downloadURL,
+				FileName:    item.FileName,
+			})
+			if err != nil {
+				return err
+			}
+			if !resp.Success {
+				return fmt.Errorf("%s", resp.Error)
+			}
+			return nil
+		},
+		func() {
+			taskMgr.UpdateTaskProgress(task.ID, 100, "安装完成")
+			taskMgr.SetTaskResult(task.ID, &InstallResult{}, "")
+			logger.Info("[AppMarketService] runInstallTask success", zap.String("taskID", task.ID))
+		},
+		func(err error) {
+			logger.Error("[AppMarketService] runInstallTask failed",
+				zap.String("taskID", task.ID),
+				zap.Error(err))
+			taskMgr.SetTaskResult(task.ID, nil, fmt.Sprintf("安装失败: %v", err))
+		},
+	)
 }
 
 // AsyncPushFile 异步推送文件到设备
@@ -345,61 +392,57 @@ func (s *FileLibraryService) runPushTask(task *BackgroundTask, taskMgr *Backgrou
 		zap.String("deviceID", device.DeviceID),
 		zap.String("fileName", item.FileName))
 
-	taskMgr.UpdateTaskStatus(task.ID, BackgroundTaskStatusRunning, "开始推送...")
-
-	// 生成下载 URL
-	downloadURL, err := s.storage.GetPresignedURL(context.Background(), item.BucketName, item.ObjectName, time.Hour)
-	if err != nil {
-		logger.Error("[FileLibraryService] runPushTask GetPresignedURL error", zap.Error(err))
-		taskMgr.SetTaskResult(task.ID, nil, fmt.Sprintf("生成下载链接失败: %v", err))
-		return
-	}
-	taskMgr.UpdateTaskProgress(task.ID, 10, "已生成下载链接")
-
-	agentClient := s.agentMgr.Client()
-	if agentClient == nil {
-		taskMgr.SetTaskResult(task.ID, nil, "Agent 客户端不可用")
-		return
+	executor := &taskExecutor{
+		logger:   logger,
+		taskMgr:  taskMgr,
+		task:     task,
+		device:   device,
+		item:     item,
+		storage:  s.storage,
+		agentMgr: s.agentMgr,
+		taskType: BackgroundTaskTypePush,
 	}
 
-	taskMgr.UpdateTaskProgress(task.ID, 20, "正在下载并推送到设备...")
+	var pushResultMap map[string]interface{}
 
-	// 使用 10 分钟超时
-	pushCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-
-	result, err := agentClient.PushFile(pushCtx, device.AgentID, &agent.FilePushRequest{
-		DeviceID:    device.DeviceID,
-		DownloadURL: downloadURL,
-		RemotePath:  remotePath,
-		FileName:    item.FileName,
-		Timeout:     600,
-	})
-
-	if err != nil {
-		logger.Error("[FileLibraryService] runPushTask agent PushFile error",
-			zap.String("taskID", task.ID),
-			zap.Error(err))
-		taskMgr.SetTaskResult(task.ID, nil, fmt.Sprintf("推送失败: %v", err))
-		return
-	}
-
-	pushResult := &PushResult{
-		RemotePath: remotePath,
-		FileName:   item.FileName,
-		FileSize:   item.FileSize,
-	}
-
-	// 从 agent 返回结果中提取实际路径
-	if result != nil {
-		if path, ok := result["remote_path"].(string); ok && path != "" {
-			pushResult.RemotePath = path
-		}
-	}
-
-	taskMgr.UpdateTaskProgress(task.ID, 100, "推送完成")
-	taskMgr.SetTaskResult(task.ID, pushResult, "")
-	logger.Info("[FileLibraryService] runPushTask success",
-		zap.String("taskID", task.ID),
-		zap.String("remotePath", pushResult.RemotePath))
+	executor.execute("开始推送...",
+		func(ctx context.Context, agentClient *agent.Client, downloadURL string) error {
+			result, err := agentClient.PushFile(ctx, device.AgentID, &agent.FilePushRequest{
+				DeviceID:    device.DeviceID,
+				DownloadURL: downloadURL,
+				RemotePath:  remotePath,
+				FileName:    item.FileName,
+				Timeout:     600,
+			})
+			if err != nil {
+				return err
+			}
+			pushResultMap = result
+			return nil
+		},
+		func() {
+			pushResult := &PushResult{
+				RemotePath: remotePath,
+				FileName:   item.FileName,
+				FileSize:   item.FileSize,
+			}
+			// 从 agent 返回结果中提取实际路径
+			if pushResultMap != nil {
+				if path, ok := pushResultMap["remote_path"].(string); ok && path != "" {
+					pushResult.RemotePath = path
+				}
+			}
+			taskMgr.UpdateTaskProgress(task.ID, 100, "推送完成")
+			taskMgr.SetTaskResult(task.ID, pushResult, "")
+			logger.Info("[FileLibraryService] runPushTask success",
+				zap.String("taskID", task.ID),
+				zap.String("remotePath", pushResult.RemotePath))
+		},
+		func(err error) {
+			logger.Error("[FileLibraryService] runPushTask failed",
+				zap.String("taskID", task.ID),
+				zap.Error(err))
+			taskMgr.SetTaskResult(task.ID, nil, fmt.Sprintf("推送失败: %v", err))
+		},
+	)
 }
