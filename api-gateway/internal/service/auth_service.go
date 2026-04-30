@@ -29,15 +29,17 @@ type EmailService interface {
 // AuthService 认证服务
 type AuthService struct {
 	userRepo     *repository.UserRepository
+	sessionRepo  *repository.SessionRepository
 	jwtService   *jwt.JWTService
 	emailService EmailService
 	totp         *totp.TOTP
 }
 
 // NewAuthService 创建认证服务
-func NewAuthService(userRepo *repository.UserRepository, jwtService *jwt.JWTService, emailService EmailService) *AuthService {
+func NewAuthService(userRepo *repository.UserRepository, sessionRepo *repository.SessionRepository, jwtService *jwt.JWTService, emailService EmailService) *AuthService {
 	return &AuthService{
 		userRepo:     userRepo,
+		sessionRepo:  sessionRepo,
 		jwtService:   jwtService,
 		emailService: emailService,
 		totp:         totp.New(totp.DefaultConfig),
@@ -165,8 +167,9 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest, ipAddress, u
 	refreshToken := generateRefreshToken()
 	expiresIn := int64(3600 * 24) // 24 小时
 
-	// 创建会话
+	// 创建会话（独立集合）
 	session := &model.Session{
+		UserID:       user.ID,
 		Token:        tokenPair.AccessToken,
 		RefreshToken: refreshToken,
 		DeviceName:   parseUserAgent(userAgent),
@@ -176,7 +179,7 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest, ipAddress, u
 		LastUsedAt:   time.Now(),
 	}
 
-	if err := s.userRepo.AddSession(ctx, user.ID, session); err != nil {
+	if err := s.sessionRepo.Create(ctx, session); err != nil {
 		return nil, err
 	}
 
@@ -200,21 +203,17 @@ func (s *AuthService) Logout(ctx context.Context, userID primitive.ObjectID) err
 
 // GetSessions 获取用户所有会话
 func (s *AuthService) GetSessions(ctx context.Context, userID primitive.ObjectID) ([]model.Session, error) {
-	user, err := s.userRepo.FindByID(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	return user.Sessions, nil
+	return s.sessionRepo.FindByUserID(ctx, userID)
 }
 
 // DeleteSession 删除指定会话
 func (s *AuthService) DeleteSession(ctx context.Context, userID, sessionID primitive.ObjectID) error {
-	return s.userRepo.RemoveSession(ctx, userID, sessionID)
+	return s.sessionRepo.Delete(ctx, sessionID)
 }
 
 // LogoutAll 登出所有设备
 func (s *AuthService) LogoutAll(ctx context.Context, userID primitive.ObjectID) error {
-	return s.userRepo.RemoveAllSessions(ctx, userID)
+	return s.sessionRepo.DeleteByUserID(ctx, userID)
 }
 
 // ForgotPassword 忘记密码

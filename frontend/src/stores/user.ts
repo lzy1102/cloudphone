@@ -15,16 +15,13 @@ export const useUserStore = defineStore('user', () => {
   const balance = computed(() => user.value?.balance?.minutes || 0)
 
   // 是否是管理员
-  const isAdmin = computed(() => {
-    const r = role.value
-    return r === 'super_admin' || r === 'admin'
-  })
+  const isAdmin = computed(() => role.value === 'admin')
 
-  // 是否是超级管理员
-  const isSuperAdmin = computed(() => role.value === 'super_admin')
+  // 是否是超级管理员 (已废弃，统一使用 admin)
+  const isSuperAdmin = computed(() => role.value === 'admin')
 
-  // 是否是代理商
-  const isReseller = computed(() => role.value === 'reseller')
+  // 是否是代理商 (已废弃)
+  const isReseller = computed(() => false)
 
   // 登录
   async function login(email: string, password: string, twoFACode?: string) {

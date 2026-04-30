@@ -25,7 +25,6 @@ type User struct {
 	TwoFAEnabled        bool               `bson:"two_fa_enabled" json:"two_fa_enabled"`
 	TwoFASecret         string             `bson:"two_fa_secret,omitempty" json:"-"`
 	ParentID            primitive.ObjectID `bson:"parent_id,omitempty" json:"parent_id,omitempty"`
-	Sessions            []Session          `bson:"sessions,omitempty" json:"sessions,omitempty"`
 	Plan                *UserPlan          `bson:"plan,omitempty" json:"plan,omitempty"`
 	Quota               *UserQuota         `bson:"quota,omitempty" json:"quota,omitempty"`
 	Usage               *UserUsage         `bson:"usage,omitempty" json:"usage,omitempty"`
@@ -102,24 +101,30 @@ const (
 	UserStatusDeleted   = "deleted"
 )
 
-// 用户角色常量
+// 用户角色常量 (精简为3个角色)
 const (
-	RoleSuperAdmin = "super_admin"
-	RoleAdmin      = "admin"
-	RoleOperator   = "operator"
-	RoleFinance    = "finance"
-	RoleSupport    = "support"
-	RoleSales      = "sales"
-	RoleAuditor    = "auditor"
-	RoleReseller   = "reseller"
-	RoleEnterprise = "enterprise"
-	RoleUser       = "user"
-	RoleTrial      = "trial"
+	RoleAdmin = "admin" // 管理员
+	RoleUser  = "user"  // 普通用户
+	RoleTrial = "trial" // 试用用户
 )
 
-// Session 会话模型
+// 已废弃角色常量 (保留用于兼容旧数据，但不再用于新用户)
+const (
+	RoleSuperAdmin = "super_admin" // 超级管理员 (已废弃，统一使用 admin)
+	RoleOperator   = "operator"    // 已废弃
+	RoleFinance    = "finance"     // 已废弃
+	RoleSupport    = "support"     // 已废弃
+	RoleSales      = "sales"       // 已废弃
+	RoleAuditor    = "auditor"     // 已废弃
+	RoleReseller   = "reseller"    // 已废弃
+	RoleEnterprise = "enterprise"  // 已废弃
+	RoleVIP        = "vip"         // 已废弃
+)
+
+// Session 会话模型 (独立集合存储)
 type Session struct {
 	ID           primitive.ObjectID `bson:"_id,omitempty" json:"id"`
+	UserID       primitive.ObjectID `bson:"user_id" json:"user_id"`
 	Token        string             `bson:"token" json:"-"`
 	RefreshToken string             `bson:"refresh_token" json:"-"`
 	DeviceName   string             `bson:"device_name" json:"device_name"`
@@ -130,10 +135,10 @@ type Session struct {
 	LastUsedAt   time.Time          `bson:"last_used_at" json:"last_used_at"`
 }
 
-// 默认配额
+// 默认配额 (精简为3个角色)
 func DefaultQuota(role string) *UserQuota {
 	quotas := map[string]*UserQuota{
-		RoleSuperAdmin: {
+		RoleAdmin: {
 			MaxDevices:         999,
 			MaxRunningDevices:  999,
 			MaxBackups:         999,
@@ -144,71 +149,16 @@ func DefaultQuota(role string) *UserQuota {
 			MaxTeamMembers:     999,
 			MaxConcurrentTasks: 999,
 		},
-		RoleAdmin: {
-			MaxDevices:         500,
-			MaxRunningDevices:  200,
-			MaxBackups:         500,
-			MaxStorageGB:       2000,
-			MaxDailyBackups:    200,
-			MaxProxies:         200,
-			MaxScripts:         200,
-			MaxTeamMembers:     100,
-			MaxConcurrentTasks: 100,
-		},
-		RoleOperator: {
-			MaxDevices:         200,
-			MaxRunningDevices:  100,
-			MaxBackups:         200,
-			MaxStorageGB:       1000,
-			MaxDailyBackups:    100,
-			MaxProxies:         50,
-			MaxScripts:         50,
-			MaxTeamMembers:     50,
-			MaxConcurrentTasks: 50,
-		},
-		RoleFinance: {
+		RoleUser: {
 			MaxDevices:         10,
 			MaxRunningDevices:  5,
-			MaxBackups:         20,
-			MaxStorageGB:       100,
-			MaxDailyBackups:    10,
-			MaxProxies:         0,
-			MaxScripts:         5,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 3,
-		},
-		RoleSupport: {
-			MaxDevices:         10,
-			MaxRunningDevices:  5,
-			MaxBackups:         20,
-			MaxStorageGB:       100,
-			MaxDailyBackups:    10,
-			MaxProxies:         0,
-			MaxScripts:         5,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 3,
-		},
-		RoleSales: {
-			MaxDevices:         50,
-			MaxRunningDevices:  20,
 			MaxBackups:         50,
 			MaxStorageGB:       200,
 			MaxDailyBackups:    20,
 			MaxProxies:         10,
 			MaxScripts:         20,
 			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 10,
-		},
-		RoleAuditor: {
-			MaxDevices:         10,
-			MaxRunningDevices:  5,
-			MaxBackups:         20,
-			MaxStorageGB:       100,
-			MaxDailyBackups:    10,
-			MaxProxies:         0,
-			MaxScripts:         5,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 3,
+			MaxConcurrentTasks: 5,
 		},
 		RoleTrial: {
 			MaxDevices:         1,
@@ -221,16 +171,17 @@ func DefaultQuota(role string) *UserQuota {
 			MaxTeamMembers:     0,
 			MaxConcurrentTasks: 1,
 		},
-		RoleUser: {
-			MaxDevices:         5,
-			MaxRunningDevices:  3,
-			MaxBackups:         20,
-			MaxStorageGB:       50,
-			MaxDailyBackups:    10,
-			MaxProxies:         5,
-			MaxScripts:         10,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 3,
+		// 兼容已废弃角色
+		RoleSuperAdmin: {
+			MaxDevices:         999,
+			MaxRunningDevices:  999,
+			MaxBackups:         999,
+			MaxStorageGB:       9999,
+			MaxDailyBackups:    999,
+			MaxProxies:         999,
+			MaxScripts:         999,
+			MaxTeamMembers:     999,
+			MaxConcurrentTasks: 999,
 		},
 		RoleEnterprise: {
 			MaxDevices:         50,
@@ -253,6 +204,72 @@ func DefaultQuota(role string) *UserQuota {
 			MaxScripts:         50,
 			MaxTeamMembers:     0,
 			MaxConcurrentTasks: 30,
+		},
+		RoleOperator: {
+			MaxDevices:         200,
+			MaxRunningDevices:  100,
+			MaxBackups:         200,
+			MaxStorageGB:       1000,
+			MaxDailyBackups:    100,
+			MaxProxies:         50,
+			MaxScripts:         50,
+			MaxTeamMembers:     50,
+			MaxConcurrentTasks: 50,
+		},
+		RoleFinance: {
+			MaxDevices:         10,
+			MaxRunningDevices:  5,
+			MaxBackups:         50,
+			MaxStorageGB:       200,
+			MaxDailyBackups:    20,
+			MaxProxies:         10,
+			MaxScripts:         20,
+			MaxTeamMembers:     0,
+			MaxConcurrentTasks: 5,
+		},
+		RoleSupport: {
+			MaxDevices:         10,
+			MaxRunningDevices:  5,
+			MaxBackups:         50,
+			MaxStorageGB:       200,
+			MaxDailyBackups:    20,
+			MaxProxies:         10,
+			MaxScripts:         20,
+			MaxTeamMembers:     0,
+			MaxConcurrentTasks: 5,
+		},
+		RoleSales: {
+			MaxDevices:         10,
+			MaxRunningDevices:  5,
+			MaxBackups:         50,
+			MaxStorageGB:       200,
+			MaxDailyBackups:    20,
+			MaxProxies:         10,
+			MaxScripts:         20,
+			MaxTeamMembers:     0,
+			MaxConcurrentTasks: 5,
+		},
+		RoleAuditor: {
+			MaxDevices:         10,
+			MaxRunningDevices:  5,
+			MaxBackups:         50,
+			MaxStorageGB:       200,
+			MaxDailyBackups:    20,
+			MaxProxies:         10,
+			MaxScripts:         20,
+			MaxTeamMembers:     0,
+			MaxConcurrentTasks: 5,
+		},
+		RoleVIP: {
+			MaxDevices:         10,
+			MaxRunningDevices:  5,
+			MaxBackups:         50,
+			MaxStorageGB:       200,
+			MaxDailyBackups:    20,
+			MaxProxies:         10,
+			MaxScripts:         20,
+			MaxTeamMembers:     0,
+			MaxConcurrentTasks: 5,
 		},
 	}
 

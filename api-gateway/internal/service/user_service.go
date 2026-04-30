@@ -117,19 +117,21 @@ func (s *UserService) UpdateUser(ctx context.Context, id primitive.ObjectID, upd
 
 // UpdateUserRole 更新用户角色（管理员）
 func (s *UserService) UpdateUserRole(ctx context.Context, id primitive.ObjectID, role string) error {
-	// 验证角色
+	// 验证角色 (精简为3个有效角色)
 	validRoles := map[string]bool{
+		model.RoleAdmin:  true,
+		model.RoleUser:   true,
+		model.RoleTrial:  true,
+		// 兼容已废弃角色
 		model.RoleSuperAdmin: true,
-		model.RoleAdmin:      true,
+		model.RoleEnterprise: true,
+		model.RoleReseller:   true,
 		model.RoleOperator:   true,
 		model.RoleFinance:    true,
 		model.RoleSupport:    true,
 		model.RoleSales:      true,
 		model.RoleAuditor:    true,
-		model.RoleReseller:   true,
-		model.RoleEnterprise: true,
-		model.RoleUser:       true,
-		model.RoleTrial:      true,
+		model.RoleVIP:        true,
 	}
 
 	if !validRoles[role] {

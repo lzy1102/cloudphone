@@ -59,7 +59,7 @@ export const asyncRoutes: RouteRecordRaw[] = [
         path: 'backups',
         name: 'Backups',
         component: () => import('@/views/backup/index.vue'),
-        meta: { title: '备份管理', icon: 'Folder', roles: ['admin', 'super_admin'] },
+        meta: { title: '备份管理', icon: 'Folder', roles: ['admin'] },
       },
       {
         path: 'scripts',
@@ -138,26 +138,19 @@ export const asyncRoutes: RouteRecordRaw[] = [
         path: 'admin/users',
         name: 'AdminUsers',
         component: () => import('@/views/admin/users.vue'),
-        meta: { title: '用户管理', icon: 'User', roles: ['admin', 'super_admin'] },
+        meta: { title: '用户管理', icon: 'User', roles: ['admin'] },
       },
       {
         path: 'admin/billing',
         name: 'AdminBilling',
         component: () => import('@/views/admin/billing.vue'),
-        meta: { title: '计费管理', icon: 'Money', roles: ['admin', 'super_admin'] },
+        meta: { title: '计费管理', icon: 'Money', roles: ['admin'] },
       },
       {
         path: 'admin/agents',
         name: 'AdminAgents',
         component: () => import('@/views/admin/agents.vue'),
-        meta: { title: '节点管理', icon: 'Connection', roles: ['super_admin'] },
-      },
-      // 代理商路由
-      {
-        path: 'reseller/users',
-        name: 'ResellerUsers',
-        component: () => import('@/views/reseller/users.vue'),
-        meta: { title: '子用户管理', icon: 'UserFilled', roles: ['reseller'] },
+        meta: { title: '节点管理', icon: 'Connection', roles: ['admin'] },
       },
     ],
   },

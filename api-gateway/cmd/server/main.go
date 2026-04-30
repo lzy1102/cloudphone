@@ -130,8 +130,11 @@ func main() {
 		)
 	}
 
+	// 初始化 Repository
+	sessionRepo := repository.NewSessionRepository(mongoDB)
+
 	// 初始化 Service (使用 nil 作为未实现的依赖)
-	authService := service.NewAuthService(userRepo, jwtService, nil)
+	authService := service.NewAuthService(userRepo, sessionRepo, jwtService, nil)
 	userService := service.NewUserService(userRepo)
 
 	// 初始化 AgentService 和调度器

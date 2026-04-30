@@ -441,9 +441,8 @@ function formatDate(date?: string) {
 function getRoleText(role?: string) {
   const map: Record<string, string> = {
     user: '普通用户',
-    reseller: '代理商',
+    trial: '试用用户',
     admin: '管理员',
-    super_admin: '超级管理员',
   }
   return map[role || ''] || role || '-'
 }

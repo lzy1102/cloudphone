@@ -19,7 +19,7 @@
         <el-form-item label="角色">
           <el-select v-model="filter.role" placeholder="全部" clearable @change="loadUsers" style="width: 120px">
             <el-option label="普通用户" value="user" />
-            <el-option label="代理商" value="reseller" />
+            <el-option label="试用用户" value="trial" />
             <el-option label="管理员" value="admin" />
           </el-select>
         </el-form-item>
@@ -106,7 +106,7 @@
         <el-form-item label="角色" prop="role">
           <el-select v-model="userForm.role" style="width: 100%">
             <el-option label="普通用户" value="user" />
-            <el-option label="代理商" value="reseller" />
+            <el-option label="试用用户" value="trial" />
             <el-option label="管理员" value="admin" />
           </el-select>
         </el-form-item>
@@ -333,9 +333,8 @@ function formatTime(date?: string) {
 function getRoleType(role: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
   const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger' | 'primary'> = {
     user: '',
-    reseller: 'warning',
+    trial: 'warning',
     admin: 'danger',
-    super_admin: 'danger',
   }
   return map[role] || ''
 }
@@ -344,9 +343,8 @@ function getRoleType(role: string): '' | 'success' | 'warning' | 'info' | 'dange
 function getRoleText(role: string) {
   const map: Record<string, string> = {
     user: '普通用户',
-    reseller: '代理商',
+    trial: '试用用户',
     admin: '管理员',
-    super_admin: '超级管理员',
   }
   return map[role] || role
 }

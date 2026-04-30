@@ -136,13 +136,13 @@ func GetRole(c *gin.Context) string {
 	return ""
 }
 
-// IsAdmin 检查是否是管理员
+// IsAdmin 检查是否是管理员 (admin 角色即为管理员)
 func IsAdmin(c *gin.Context) bool {
 	role := GetRole(c)
-	return role == model.RoleSuperAdmin || role == model.RoleAdmin
+	return role == model.RoleAdmin
 }
 
-// IsSuperAdmin 检查是否是超级管理员
+// IsSuperAdmin 检查是否是超级管理员 (已废弃，统一使用 admin)
 func IsSuperAdmin(c *gin.Context) bool {
-	return GetRole(c) == model.RoleSuperAdmin
+	return GetRole(c) == model.RoleAdmin
 }

@@ -84,9 +84,8 @@ const profileForm = reactive({
 function getRoleType(role?: string): '' | 'success' | 'warning' | 'info' | 'danger' | 'primary' {
   const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger' | 'primary'> = {
     user: '',
-    reseller: 'warning',
-    admin: 'success',
-    super_admin: 'danger',
+    trial: 'warning',
+    admin: 'danger',
   }
   return map[role || ''] || ''
 }
@@ -94,9 +93,8 @@ function getRoleType(role?: string): '' | 'success' | 'warning' | 'info' | 'dang
 function getRoleText(role?: string) {
   const map: Record<string, string> = {
     user: '普通用户',
-    reseller: '代理商',
+    trial: '试用用户',
     admin: '管理员',
-    super_admin: '超级管理员',
   }
   return map[role || ''] || role || '-'
 }
