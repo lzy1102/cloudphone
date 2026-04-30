@@ -11,12 +11,28 @@ import (
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.uber.org/zap"
 )
 
 // BillingService 计费服务
 type BillingService struct {
 	transactionRepo *repository.TransactionRepository
 	userRepo        *repository.UserRepository
+	db              *mongo.Database
+}
+
+// NewBillingService 创建计费服务
+func NewBillingService(transactionRepo *repository.TransactionRepository, userRepo *repository.UserRepository) *BillingService {
+	return &BillingService{
+		transactionRepo: transactionRepo,
+		userRepo:        userRepo,
+	}
+}
+
+// SetDB 设置数据库（用于事务支持）
+func (s *BillingService) SetDB(db *mongo.Database) {
+	s.db = db
 }
 
 // NewBillingService 创建计费服务
@@ -114,41 +130,93 @@ func (s *BillingService) DeductUsage(ctx context.Context, userID primitive.Objec
 
 // GiftBalance 赠送时长（代理商给子用户）
 func (s *BillingService) GiftBalance(ctx context.Context, parentID, childID primitive.ObjectID, minutes int64) error {
-	// 验证子用户
 	child, err := s.userRepo.FindByID(ctx, childID)
 	if err != nil {
 		return apperrors.ErrUserNotFound
 	}
 
-	// 验证父子关系
 	if child.ParentID != parentID {
 		return apperrors.ErrPermissionDenied
 	}
 
-	// 获取代理商
 	parent, err := s.userRepo.FindByID(ctx, parentID)
 	if err != nil {
 		return err
 	}
 
-	// 检查代理商余额
 	if parent.Balance.Minutes < int(minutes) {
 		return apperrors.ErrInsufficientBalance
 	}
 
-	// 扣除代理商余额
+	if s.db != nil {
+		return s.giftBalanceWithTransaction(ctx, parentID, childID, minutes, parent, child)
+	}
+
+	return s.giftBalanceFallback(ctx, parentID, childID, minutes, parent, child)
+}
+
+// giftBalanceWithTransaction 使用 MongoDB 事务的赠送逻辑
+func (s *BillingService) giftBalanceWithTransaction(ctx context.Context, parentID, childID primitive.ObjectID, minutes int64, parent, child *model.User) error {
+	session, err := s.db.Client().StartSession()
+	if err != nil {
+		zap.L().Warn("Failed to start MongoDB session, using fallback", zap.Error(err))
+		return s.giftBalanceFallback(ctx, parentID, childID, minutes, parent, child)
+	}
+	defer session.EndSession(ctx)
+
+	_, err = session.WithTransaction(ctx, func(sessCtx mongo.SessionContext) (interface{}, error) {
+		if err := s.userRepo.UpdateBalance(sessCtx, parentID, -minutes); err != nil {
+			return nil, err
+		}
+		if err := s.userRepo.UpdateBalance(sessCtx, childID, minutes); err != nil {
+			return nil, err
+		}
+
+		parentTransaction := &model.Transaction{
+			UserID:      parentID,
+			Type:        model.TransactionTypeExpense,
+			Amount:      minutes,
+			Balance:     int64(parent.Balance.Minutes) - minutes,
+			Description: "赠送时长给子用户",
+			RelatedID:   childID,
+			RelatedType: model.RelatedTypeGift,
+			OperatorID:  parentID,
+		}
+		if err := s.transactionRepo.Create(sessCtx, parentTransaction); err != nil {
+			return nil, err
+		}
+
+		childTransaction := &model.Transaction{
+			UserID:      childID,
+			Type:        model.TransactionTypeIncome,
+			Amount:      minutes,
+			Balance:     int64(child.Balance.Minutes) + minutes,
+			Description: "获得上级赠送时长",
+			RelatedID:   parentID,
+			RelatedType: model.RelatedTypeGift,
+			OperatorID:  parentID,
+		}
+		if err := s.transactionRepo.Create(sessCtx, childTransaction); err != nil {
+			return nil, err
+		}
+
+		return nil, nil
+	})
+
+	return err
+}
+
+// giftBalanceFallback 无事务的回退逻辑（带手动回滚）
+func (s *BillingService) giftBalanceFallback(ctx context.Context, parentID, childID primitive.ObjectID, minutes int64, parent, child *model.User) error {
 	if err := s.userRepo.UpdateBalance(ctx, parentID, -minutes); err != nil {
 		return err
 	}
 
-	// 增加子用户余额
 	if err := s.userRepo.UpdateBalance(ctx, childID, minutes); err != nil {
-		// 回滚代理商扣款
 		_ = s.userRepo.UpdateBalance(ctx, parentID, minutes)
 		return err
 	}
 
-	// 创建代理商支出记录
 	parentTransaction := &model.Transaction{
 		UserID:      parentID,
 		Type:        model.TransactionTypeExpense,
@@ -161,7 +229,6 @@ func (s *BillingService) GiftBalance(ctx context.Context, parentID, childID prim
 	}
 	_ = s.transactionRepo.Create(ctx, parentTransaction)
 
-	// 创建子用户收入记录
 	childTransaction := &model.Transaction{
 		UserID:      childID,
 		Type:        model.TransactionTypeIncome,

@@ -348,6 +348,25 @@ import sys
 import json
 import base64
 
+# 安全限制：阻止危险模块导入
+_BLOCKED_MODULES = {{
+    'os', 'subprocess', 'shutil', 'signal', 'ctypes',
+    'socket', 'http', 'urllib', 'requests', 'httpx',
+    'pickle', 'shelve', 'marshal', 'importlib',
+    'multiprocessing', 'threading', 'concurrent',
+    'webbrowser', 'antigravity', 'code', 'codeop',
+}}
+
+_original_import = __builtins__.__import__ if hasattr(__builtins__, '__import__') else __import__
+
+def _restricted_import(name, *args, **kwargs):
+    top_level = name.split('.')[0]
+    if top_level in _BLOCKED_MODULES:
+        raise ImportError(f"Module '{{name}}' is not allowed in sandbox for security reasons")
+    return _original_import(name, *args, **kwargs)
+
+__builtins__.__import__ = _restricted_import
+
 # 注入自动化 API
 _device_id = "{device_id}"
 _device_manager = None
@@ -437,7 +456,12 @@ asyncio.run(main())
 
 def _build_python_wrapper(device_id: str, user_code: str, device_manager) -> str:
     import os
+    import re
     agent_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    if not re.match(r'^[a-zA-Z0-9_-]+$', device_id):
+        raise ValueError(f"Invalid device_id: {device_id}")
+
     indented = "\n".join("    " + line for line in user_code.strip().split("\n"))
     return PYTHON_WRAPPER.format(
         device_id=device_id,

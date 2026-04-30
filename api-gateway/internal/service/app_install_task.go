@@ -13,7 +13,10 @@ import (
 	"github.com/cloudphone/api-gateway/pkg/agent"
 	"github.com/cloudphone/api-gateway/pkg/storage"
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
+	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.uber.org/zap"
 )
 
@@ -73,12 +76,89 @@ type PushResult struct {
 type BackgroundTaskManager struct {
 	tasks map[string]*BackgroundTask
 	mu    sync.RWMutex
+	coll  *mongo.Collection
 }
 
 // NewBackgroundTaskManager 创建任务管理器
 func NewBackgroundTaskManager() *BackgroundTaskManager {
 	return &BackgroundTaskManager{
 		tasks: make(map[string]*BackgroundTask),
+	}
+}
+
+// SetCollection 设置 MongoDB 集合（用于持久化）
+func (m *BackgroundTaskManager) SetCollection(coll *mongo.Collection) {
+	m.coll = coll
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	m.restoreFromDB(ctx)
+}
+
+// restoreFromDB 从 MongoDB 恢复未完成任务
+func (m *BackgroundTaskManager) restoreFromDB(ctx context.Context) {
+	if m.coll == nil {
+		return
+	}
+
+	filter := bson.M{
+		"status": bson.M{
+			"$in": []BackgroundTaskStatus{
+				BackgroundTaskStatusPending,
+				BackgroundTaskStatusRunning,
+			},
+		},
+	}
+
+	cursor, err := m.coll.Find(ctx, filter)
+	if err != nil {
+		zap.L().Warn("Failed to restore tasks from MongoDB", zap.Error(err))
+		return
+	}
+	defer cursor.Close(ctx)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	count := 0
+	for cursor.Next(ctx) {
+		var task BackgroundTask
+		if err := cursor.Decode(&task); err != nil {
+			continue
+		}
+		if task.Status == BackgroundTaskStatusRunning {
+			task.Status = BackgroundTaskStatusPending
+			task.Message = "服务重启，任务待重新执行"
+		}
+		m.tasks[task.ID] = &task
+		count++
+	}
+	zap.L().Info("Restored tasks from MongoDB", zap.Int("count", count))
+}
+
+// persistTask 持久化任务到 MongoDB
+func (m *BackgroundTaskManager) persistTask(task *BackgroundTask) {
+	if m.coll == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	opts := options.Replace().SetUpsert(true)
+	filter := bson.M{"id": task.ID}
+	if _, err := m.coll.ReplaceOne(ctx, filter, task, opts); err != nil {
+		zap.L().Warn("Failed to persist task to MongoDB", zap.String("task_id", task.ID), zap.Error(err))
+	}
+}
+
+// deleteTaskFromDB 从 MongoDB 删除任务
+func (m *BackgroundTaskManager) deleteTaskFromDB(taskID string) {
+	if m.coll == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := m.coll.DeleteOne(ctx, bson.M{"id": taskID}); err != nil {
+		zap.L().Warn("Failed to delete task from MongoDB", zap.String("task_id", taskID), zap.Error(err))
 	}
 }
 
@@ -108,6 +188,7 @@ func (m *BackgroundTaskManager) CreateTask(taskType BackgroundTaskType, userID, 
 		CreatedAt: time.Now(),
 	}
 	m.tasks[task.ID] = task
+	m.persistTask(task)
 	return task
 }
 
@@ -137,6 +218,7 @@ func (m *BackgroundTaskManager) UpdateTaskStatus(taskID string, status Backgroun
 	if status == BackgroundTaskStatusSuccess || status == BackgroundTaskStatusFailed || status == BackgroundTaskStatusCancelled {
 		task.CompletedAt = &now
 	}
+	m.persistTask(task)
 }
 
 // UpdateTaskProgress 更新任务进度
@@ -152,6 +234,7 @@ func (m *BackgroundTaskManager) UpdateTaskProgress(taskID string, progress int, 
 	if message != "" {
 		task.Message = message
 	}
+	m.persistTask(task)
 }
 
 // SetTaskResult 设置任务结果
@@ -173,6 +256,7 @@ func (m *BackgroundTaskManager) SetTaskResult(taskID string, result any, err str
 	}
 	now := time.Now()
 	task.CompletedAt = &now
+	m.persistTask(task)
 }
 
 // GetUserTasks 获取用户的任务列表
@@ -207,6 +291,7 @@ func (m *BackgroundTaskManager) CleanupOldTasks(maxAge time.Duration) {
 	for id, task := range m.tasks {
 		if task.CreatedAt.Before(cutoff) {
 			delete(m.tasks, id)
+			m.deleteTaskFromDB(id)
 		}
 	}
 }

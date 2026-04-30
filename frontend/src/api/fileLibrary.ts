@@ -84,8 +84,10 @@ export const fileLibraryApi = {
   // 轮询推送任务状态直到完成
   async pollPushTask(taskId: string, onProgress?: (task: PushTask) => void, interval = 2000, timeout = 600000): Promise<PushTask> {
     const startTime = Date.now()
-    return new Promise((resolve, reject) => {
+    let cancelled = false
+    const promise = new Promise<PushTask>((resolve, reject) => {
       const check = async () => {
+        if (cancelled) return
         try {
           const resp = await fileLibraryApi.getPushTask(taskId)
           const task = resp.data
@@ -106,6 +108,8 @@ export const fileLibraryApi = {
         }
       }
       check()
-    })
+    }) as Promise<PushTask> & { cancel: () => void }
+    promise.cancel = () => { cancelled = true }
+    return promise
   },
 }

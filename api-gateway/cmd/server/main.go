@@ -131,7 +131,7 @@ func main() {
 	}
 
 	// 初始化 Repository
-	sessionRepo := repository.NewSessionRepository(mongoDB)
+	sessionRepo := repository.NewSessionRepository(db)
 
 	// 初始化 Service (使用 nil 作为未实现的依赖)
 	authService := service.NewAuthService(userRepo, sessionRepo, jwtService, nil)
@@ -180,6 +180,7 @@ func main() {
 
 	recycleService := service.NewRecycleService(recycleRepo, deviceRepo, backupRepo, nil)
 	billingService := service.NewBillingService(transactionRepo, userRepo)
+	billingService.SetDB(db.Database)
 	automationService := service.NewAutomationService(automationRepo, service.NewAgentCommander(agentMgr, deviceRepo))
 
 	// 初始化 Redis 客户端 (用于分布式锁)
@@ -340,6 +341,7 @@ func main() {
 	}
 	// 初始化后台任务管理器（应用安装 + 文件推送）
 	backgroundTaskMgr := service.NewBackgroundTaskManager()
+	backgroundTaskMgr.SetCollection(db.Database.Collection("background_tasks"))
 	appMarketHandler := handler.NewAppMarketHandler(appMarketService, fileLibraryService, backgroundTaskMgr)
 	fileLibraryHandler := handler.NewFileLibraryHandler(fileLibraryService, backgroundTaskMgr)
 

@@ -2,6 +2,8 @@ from typing import Any, Dict, Optional
 
 from loguru import logger
 
+from core.input_validator import sanitize_path, sanitize_remote_path_for_shell
+
 
 class FileManager:
     def __init__(self, device_manager):
@@ -53,6 +55,11 @@ class FileManager:
             return False
 
     async def scan_media(self, device_id: str, file_path: str) -> bool:
+        safe_path = sanitize_path(file_path)
+        if not safe_path:
+            logger.warning(f"scan_media: invalid file_path rejected: {file_path!r}")
+            return False
+
         adb_client = self._get_adb_client()
         serial = await self._get_serial(device_id)
         if not serial:
@@ -61,7 +68,7 @@ class FileManager:
         try:
             exit_code, _ = await adb_client.shell(
                 serial,
-                f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{file_path}",
+                f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{safe_path}",
             )
             if exit_code != 0:
                 exit_code, _ = await adb_client.shell(
@@ -74,6 +81,10 @@ class FileManager:
             return False
 
     async def list_files(self, device_id: str, remote_path: str) -> Dict[str, Any]:
+        safe_path = sanitize_path(remote_path)
+        if not safe_path:
+            return {"success": False, "error": f"Invalid path: {remote_path}"}
+
         device = self._dm._devices.get(device_id)
         if not device:
             return {"success": False, "error": f"Device {device_id} not found"}
@@ -86,10 +97,10 @@ class FileManager:
             return {"success": False, "error": f"Cannot connect to ADB for device {device_id}"}
 
         try:
-            if not remote_path.endswith("/"):
-                remote_path += "/"
+            if not safe_path.endswith("/"):
+                safe_path += "/"
 
-            exit_code, output = await adb_client.shell(serial, f"ls -l {remote_path}", timeout=30)
+            exit_code, output = await adb_client.shell(serial, f"ls -l {sanitize_remote_path_for_shell(safe_path)}", timeout=30)
             if exit_code != 0:
                 return {"success": False, "error": f"ls failed: {output}"}
 
@@ -126,6 +137,10 @@ class FileManager:
             return {"success": False, "error": str(e)}
 
     async def delete_file(self, device_id: str, file_path: str) -> Dict[str, Any]:
+        safe_path = sanitize_remote_path_for_shell(file_path)
+        if not safe_path:
+            return {"success": False, "error": f"Invalid path: {file_path}"}
+
         device = self._dm._devices.get(device_id)
         if not device:
             return {"success": False, "error": f"Device {device_id} not found"}
@@ -138,7 +153,7 @@ class FileManager:
             return {"success": False, "error": f"Cannot connect to ADB for device {device_id}"}
 
         try:
-            exit_code, output = await adb_client.shell(serial, f"rm -rf '{file_path}'", timeout=30)
+            exit_code, output = await adb_client.shell(serial, f"rm -rf {safe_path}", timeout=30)
             if exit_code != 0:
                 return {"success": False, "error": f"rm failed: {output}"}
 

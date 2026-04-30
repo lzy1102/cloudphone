@@ -144,7 +144,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload, Refresh, Delete, Document, Search, Iphone } from '@element-plus/icons-vue'
 import { fileLibraryApi, type FileLibraryItem } from '@/api/fileLibrary'
@@ -288,11 +288,22 @@ async function confirmPush() {
 }
 
 // 轮询推送任务状态
+const activePushPolls: Array<Promise<any> & { cancel?: () => void }> = []
+
+onUnmounted(() => {
+  for (const poll of activePushPolls) {
+    if (poll.cancel) poll.cancel()
+  }
+  activePushPolls.length = 0
+})
+
 async function pollPushTaskStatus(taskId: string, fileName: string) {
+  const poll = fileLibraryApi.pollPushTask(taskId, (t) => {
+    console.log(`[PushTask] ${fileName} progress: ${t.progress}%, status: ${t.status}, message: ${t.message}`)
+  })
+  activePushPolls.push(poll)
   try {
-    const task = await fileLibraryApi.pollPushTask(taskId, (t) => {
-      console.log(`[PushTask] ${fileName} progress: ${t.progress}%, status: ${t.status}, message: ${t.message}`)
-    })
+    const task = await poll
     if (task.status === 'success') {
       const remotePath = task.result?.remote_path || '/sdcard/Download/'
       ElMessage.success(`${fileName} 已推送到手机 ${remotePath}`)
@@ -301,6 +312,9 @@ async function pollPushTaskStatus(taskId: string, fileName: string) {
     }
   } catch (err: any) {
     ElMessage.error(`${fileName} 推送失败: ${err.message}`)
+  } finally {
+    const idx = activePushPolls.indexOf(poll)
+    if (idx >= 0) activePushPolls.splice(idx, 1)
   }
 }
 

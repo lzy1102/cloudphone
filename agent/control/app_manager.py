@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
+from core.input_validator import sanitize_package_name, sanitize_path, sanitize_remote_path_for_shell
+
 
 class AppManager:
     """应用管理器 - 安装/卸载/列表 APK"""
@@ -165,7 +167,10 @@ class AppManager:
 
             if local_apks:
                 temp_dir = f"/data/local/tmp/app_install_{device_id}"
-                await adb_client.shell(serial, f"mkdir -p {temp_dir}")
+                safe_temp = sanitize_remote_path_for_shell(temp_dir)
+                if not safe_temp:
+                    return {"success": False, "error": "Invalid temp directory path"}
+                await adb_client.shell(serial, f"mkdir -p {safe_temp}")
 
                 for local_path in local_apks:
                     if not os.path.exists(local_path):
@@ -203,7 +208,9 @@ class AppManager:
                 logger.error(f"install-multiple failed: {stdout or stderr}")
 
             if temp_dir:
-                await adb_client.shell(serial, f"rm -rf {temp_dir}")
+                safe_temp = sanitize_remote_path_for_shell(temp_dir)
+                if safe_temp:
+                    await adb_client.shell(serial, f"rm -rf {safe_temp}")
 
             for d in extract_dirs:
                 shutil.rmtree(d, ignore_errors=True)
@@ -214,7 +221,9 @@ class AppManager:
             logger.error(f"install_app error: {e}", exc_info=True)
             if temp_dir:
                 try:
-                    await adb_client.shell(serial, f"rm -rf {temp_dir}")
+                    safe_temp = sanitize_remote_path_for_shell(temp_dir)
+                    if safe_temp:
+                        await adb_client.shell(serial, f"rm -rf {safe_temp}")
                 except Exception:
                     pass
             for d in extract_dirs:
@@ -277,7 +286,10 @@ class AppManager:
 
                 adb_client = self._get_adb_client()
                 remote_temp = f"/data/local/tmp/app_install_{device_id}"
-                await adb_client.shell(serial, f"mkdir -p {remote_temp}")
+                safe_remote_temp = sanitize_remote_path_for_shell(remote_temp)
+                if not safe_remote_temp:
+                    return {"success": False, "error": "Invalid remote temp path"}
+                await adb_client.shell(serial, f"mkdir -p {safe_remote_temp}")
 
                 remote_apks = []
                 for apk_path in apk_files:
@@ -303,7 +315,9 @@ class AppManager:
                 )
                 success = exit_code == 0 and "Success" in stdout
 
-                await adb_client.shell(serial, f"rm -rf {remote_temp}")
+                safe_remote_temp = sanitize_remote_path_for_shell(remote_temp)
+                if safe_remote_temp:
+                    await adb_client.shell(serial, f"rm -rf {safe_remote_temp}")
 
                 if success:
                     logger.info(f"[APP_INSTALL] install-multiple success: {len(apk_files)} APKs installed on {device_id}")
@@ -341,12 +355,15 @@ class AppManager:
                     pass
 
     async def uninstall_app(self, device_id: str, package_name: str) -> bool:
-        """卸载应用"""
+        safe_name = sanitize_package_name(package_name)
+        if not safe_name:
+            logger.warning(f"uninstall_app: invalid package_name rejected: {package_name!r}")
+            return False
         serial = await self._get_serial(device_id)
         if not serial:
             return False
         adb_client = self._get_adb_client()
-        return await adb_client.uninstall_app(serial, package_name)
+        return await adb_client.uninstall_app(serial, safe_name)
 
     async def list_packages(self, device_id: str) -> List[str]:
         """列出已安装应用包名"""
@@ -357,7 +374,10 @@ class AppManager:
         return await adb_client.list_packages(serial)
 
     async def get_package_info(self, device_id: str, package_name: str) -> Dict[str, Any]:
-        """获取应用信息"""
+        safe_name = sanitize_package_name(package_name)
+        if not safe_name:
+            return {"success": False, "error": f"Invalid package name: {package_name}"}
+
         serial = await self._get_serial(device_id)
         if not serial:
             return {"success": False, "error": "ADB not connected"}
@@ -365,7 +385,7 @@ class AppManager:
         adb_client = self._get_adb_client()
         try:
             exit_code, stdout = await adb_client.shell(
-                serial, f"dumpsys package {package_name}", timeout=10
+                serial, f"dumpsys package {safe_name}", timeout=10
             )
             if exit_code != 0:
                 return {"success": False, "error": f"Package not found: {package_name}"}

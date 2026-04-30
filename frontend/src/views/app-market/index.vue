@@ -109,7 +109,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { Search, Box, Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { appMarketApi, type AppInfo, type AppCategory } from '@/api/appMarket'
@@ -224,11 +224,22 @@ async function confirmInstall() {
 }
 
 // 轮询安装任务状态
+const activePolls: Array<Promise<any> & { cancel?: () => void }> = []
+
+onUnmounted(() => {
+  for (const poll of activePolls) {
+    if (poll.cancel) poll.cancel()
+  }
+  activePolls.length = 0
+})
+
 async function pollTaskStatus(taskId: string, appName: string) {
+  const poll = appMarketApi.pollInstallTask(taskId, (t) => {
+    console.log(`[InstallTask] ${appName} progress: ${t.progress}%, status: ${t.status}, message: ${t.message}`)
+  })
+  activePolls.push(poll)
   try {
-    const task = await appMarketApi.pollInstallTask(taskId, (t) => {
-      console.log(`[InstallTask] ${appName} progress: ${t.progress}%, status: ${t.status}, message: ${t.message}`)
-    })
+    const task = await poll
     if (task.status === 'success') {
       ElMessage.success(`${appName} 安装成功`)
     } else {
@@ -236,6 +247,9 @@ async function pollTaskStatus(taskId: string, appName: string) {
     }
   } catch (err: any) {
     ElMessage.error(`${appName} 安装失败: ${err.message}`)
+  } finally {
+    const idx = activePolls.indexOf(poll)
+    if (idx >= 0) activePolls.splice(idx, 1)
   }
 }
 

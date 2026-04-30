@@ -1,5 +1,7 @@
 from loguru import logger
 
+from core.input_validator import validate_latitude, validate_longitude
+
 
 class LocationManager:
     def __init__(self, device_manager):
@@ -28,6 +30,10 @@ class LocationManager:
         return f"{host}:{port}"
 
     async def mock_location(self, device_id: str, latitude: float, longitude: float) -> bool:
+        if not validate_latitude(latitude) or not validate_longitude(longitude):
+            logger.warning(f"mock_location: invalid coordinates: lat={latitude}, lng={longitude}")
+            return False
+
         serial = await self._get_serial(device_id)
         if not serial:
             return False

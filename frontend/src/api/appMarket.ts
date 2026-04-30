@@ -79,8 +79,10 @@ export const appMarketApi = {
   // 轮询安装状态直到完成
   async pollInstallTask(taskId: string, onProgress?: (task: InstallTask) => void, interval = 2000, timeout = 600000): Promise<InstallTask> {
     const startTime = Date.now()
-    return new Promise((resolve, reject) => {
+    let cancelled = false
+    const promise = new Promise<InstallTask>((resolve, reject) => {
       const check = async () => {
+        if (cancelled) return
         try {
           const resp = await appMarketApi.getInstallTask(taskId)
           const task = resp.data
@@ -101,7 +103,9 @@ export const appMarketApi = {
         }
       }
       check()
-    })
+    }) as Promise<InstallTask> & { cancel: () => void }
+    promise.cancel = () => { cancelled = true }
+    return promise
   },
 
   batchInstallApps(appIds: string[], deviceIds: string[]): Promise<ApiResponse<Record<string, Record<string, string>>>> {
