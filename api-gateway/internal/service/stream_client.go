@@ -122,13 +122,33 @@ func (c *StreamClient) GenerateSessionTokens(
 		err := c.deviceLock.LockDevice(lockCtx, deviceID, sessionID, ttl)
 		if err != nil {
 			if err == redispkg.ErrLockNotAcquired {
-				// 锁被占用：可能是同一用户刷新页面导致旧锁未释放
-				// 强制释放旧锁并重试
-				c.logger.Info("Device locked, force releasing stale lock",
-					zap.String("device_id", deviceID),
-					zap.String("user_id", userID),
-				)
-				_ = c.deviceLock.ForceUnlockDevice(ctx, deviceID)
+				locked, currentHolder, holderErr := c.deviceLock.IsDeviceLocked(ctx, deviceID)
+				if holderErr == nil && locked && currentHolder != "" {
+					ownerUserID, _ := c.deviceLock.GetLockOwner(ctx, deviceID)
+					if ownerUserID == userID {
+						c.logger.Info("Device locked by same user, force releasing stale lock",
+							zap.String("device_id", deviceID),
+							zap.String("user_id", userID),
+							zap.String("old_session", currentHolder),
+						)
+						_ = c.deviceLock.ForceUnlockDevice(ctx, deviceID)
+						_ = c.deviceLock.DeleteLockOwner(ctx, deviceID)
+					} else {
+						c.logger.Warn("Device locked by different user, cannot force release",
+							zap.String("device_id", deviceID),
+							zap.String("current_holder", currentHolder),
+							zap.String("owner_user_id", ownerUserID),
+							zap.String("requesting_user", userID),
+						)
+						return nil, appErrors.ErrDeviceBusy
+					}
+				} else {
+					c.logger.Info("Device locked but holder unknown, force releasing stale lock",
+						zap.String("device_id", deviceID),
+					)
+					_ = c.deviceLock.ForceUnlockDevice(ctx, deviceID)
+					_ = c.deviceLock.DeleteLockOwner(ctx, deviceID)
+				}
 
 				// 重试获取锁
 				retryCtx, retryCancel := context.WithTimeout(ctx, 2*time.Second)
@@ -137,14 +157,21 @@ func (c *StreamClient) GenerateSessionTokens(
 				if err != nil {
 					return nil, appErrors.ErrDeviceBusy
 				}
-				} else {
-					c.logger.Error("Failed to acquire device lock",
-						zap.String("device_id", deviceID),
-						zap.Error(err),
-					)
-					return nil, fmt.Errorf("failed to acquire device lock: %w", err)
-				}
+			} else {
+				c.logger.Error("Failed to acquire device lock",
+					zap.String("device_id", deviceID),
+					zap.Error(err),
+				)
+				return nil, fmt.Errorf("failed to acquire device lock: %w", err)
 			}
+		}
+
+		if setOwnerErr := c.deviceLock.SetLockOwner(ctx, deviceID, userID, ttl); setOwnerErr != nil {
+			c.logger.Warn("Failed to set lock owner",
+				zap.String("device_id", deviceID),
+				zap.Error(setOwnerErr),
+			)
+		}
 
 		c.logger.Info("Device lock acquired",
 			zap.String("device_id", deviceID),
@@ -277,6 +304,8 @@ func (c *StreamClient) ReleaseDeviceLock(ctx context.Context, deviceID, sessionI
 		)
 		return err
 	}
+
+	_ = c.deviceLock.DeleteLockOwner(ctx, deviceID)
 
 	c.logger.Info("Device lock released",
 		zap.String("device_id", deviceID),

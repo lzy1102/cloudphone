@@ -277,11 +277,17 @@ export class WebRTCDeviceClient {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.options.token}`,
+        'X-Request-ID': crypto.randomUUID?.() || Date.now().toString(),
       },
       body: JSON.stringify({
         device_id: this.options.deviceId,
       }),
     })
+
+    if (response.status === 401) {
+      window.location.href = '/login'
+      throw new Error('Unauthorized')
+    }
 
     if (!response.ok) {
       throw new Error(`Failed to get offer: ${response.status}`)
@@ -290,15 +296,13 @@ export class WebRTCDeviceClient {
     return response.json()
   }
 
-  /**
-   * 发送 answer 到服务器
-   */
   private async sendAnswer(answer: RTCSessionDescriptionInit): Promise<void> {
     const response = await fetch(`${this.options.apiUrl}/answer`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.options.token}`,
+        'X-Request-ID': crypto.randomUUID?.() || Date.now().toString(),
       },
       body: JSON.stringify({
         peer_id: this.peerId,
@@ -307,14 +311,16 @@ export class WebRTCDeviceClient {
       }),
     })
 
+    if (response.status === 401) {
+      window.location.href = '/login'
+      throw new Error('Unauthorized')
+    }
+
     if (!response.ok) {
       throw new Error(`Failed to send answer: ${response.status}`)
     }
   }
 
-  /**
-   * 发送 ICE 候选
-   */
   private async sendIceCandidate(candidate: RTCIceCandidateInit): Promise<void> {
     if (!this.peerId) return
 
@@ -324,6 +330,7 @@ export class WebRTCDeviceClient {
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${this.options.token}`,
+          'X-Request-ID': crypto.randomUUID?.() || Date.now().toString(),
         },
         body: JSON.stringify({
           peer_id: this.peerId,

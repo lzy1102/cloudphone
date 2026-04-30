@@ -73,9 +73,10 @@ var (
 	ErrNotFound           = &AppError{Code: 1003, Message: "资源不存在", HTTPStatus: http.StatusNotFound}
 	ErrBadRequest         = &AppError{Code: 1004, Message: "请求参数错误", HTTPStatus: http.StatusBadRequest}
 	ErrInternal           = &AppError{Code: 1005, Message: "服务器内部错误", HTTPStatus: http.StatusInternalServerError}
-	ErrConflict           = &AppError{Code: 1006, Message: "资源冲突", HTTPStatus: http.StatusConflict}
-	ErrTooManyRequest     = &AppError{Code: 1007, Message: "请求过于频繁", HTTPStatus: http.StatusTooManyRequests}
-	ErrServiceUnavailable = &AppError{Code: 1008, Message: "服务暂时不可用", HTTPStatus: http.StatusServiceUnavailable}
+	ErrNotImplemented     = &AppError{Code: 1006, Message: "功能尚未实现", HTTPStatus: http.StatusNotImplemented}
+	ErrConflict           = &AppError{Code: 1007, Message: "资源冲突", HTTPStatus: http.StatusConflict}
+	ErrTooManyRequest     = &AppError{Code: 1008, Message: "请求过于频繁", HTTPStatus: http.StatusTooManyRequests}
+	ErrServiceUnavailable = &AppError{Code: 1009, Message: "服务暂时不可用", HTTPStatus: http.StatusServiceUnavailable}
 )
 
 // 认证错误 2xxx

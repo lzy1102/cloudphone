@@ -88,11 +88,15 @@ export const useUserStore = defineStore('user', () => {
 
   // 更新用户资料
   async function updateProfile(data: { nickname?: string; avatar?: string; bio?: string }) {
-    if (user.value) {
-      user.value = { ...user.value, ...data }
+    try {
+      const resp = await authApi.updateProfile(data)
+      if (resp.data && user.value) {
+        user.value = { ...user.value, ...resp.data }
+      }
+    } catch (err) {
+      console.error('Failed to update profile:', err)
+      throw err
     }
-    // TODO: 调用 API 更新服务端数据
-    return Promise.resolve()
   }
 
   return {

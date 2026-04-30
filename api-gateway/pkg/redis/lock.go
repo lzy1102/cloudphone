@@ -637,11 +637,40 @@ func (d *DeviceLock) IsDeviceLocked(ctx context.Context, deviceID string) (bool,
 	return true, value, nil
 }
 
+// SetLockOwner 设置设备锁持有者的用户 ID
+func (d *DeviceLock) SetLockOwner(ctx context.Context, deviceID, userID string, ttl time.Duration) error {
+	key := "device:lock:owner:" + deviceID
+	return d.manager.client.Set(ctx, key, userID, ttl).Err()
+}
+
+// GetLockOwner 获取设备锁持有者的用户 ID
+func (d *DeviceLock) GetLockOwner(ctx context.Context, deviceID string) (string, error) {
+	key := "device:lock:owner:" + deviceID
+	value, err := d.manager.client.Get(ctx, key).Result()
+	if err == redis.Nil {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+// DeleteLockOwner 删除设备锁持有者记录
+func (d *DeviceLock) DeleteLockOwner(ctx context.Context, deviceID string) error {
+	key := "device:lock:owner:" + deviceID
+	return d.manager.client.Del(ctx, key).Err()
+}
+
 // RefreshDeviceLock 刷新设备锁
 func (d *DeviceLock) RefreshDeviceLock(ctx context.Context, deviceID, sessionID string, ttl time.Duration) error {
 	key := "device:lock:" + deviceID
 	lock := d.manager.NewLock(key, sessionID).SetTTL(ttl)
-	return lock.Refresh(ctx, ttl)
+	if err := lock.Refresh(ctx, ttl); err != nil {
+		return err
+	}
+	ownerKey := "device:lock:owner:" + deviceID
+	return d.manager.client.Expire(ctx, ownerKey, ttl).Err()
 }
 
 // generateWaiterID 生成唯一的等待者 ID

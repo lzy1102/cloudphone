@@ -46,6 +46,40 @@ func (s *AppMarketService) SetBucketName(name string) {
 	s.bucketName = name
 }
 
+// findDeviceAndValidate 查找设备并校验权限和状态
+func (s *AppMarketService) findDeviceAndValidate(ctx context.Context, deviceIDStr string, userID primitive.ObjectID) (*model.Device, agent.AgentClientInterface, error) {
+	device, err := s.deviceRepo.FindByDeviceIDAndUserID(ctx, deviceIDStr, userID)
+	if err != nil {
+		return nil, nil, apperrors.ErrDeviceNotFound
+	}
+	if device.Status != model.DeviceStatusRunning {
+		return nil, nil, apperrors.ErrDeviceNotRunning
+	}
+	if device.AgentID == "" {
+		return nil, nil, apperrors.ErrDeviceNotRunning
+	}
+	if s.agentMgr == nil {
+		return nil, nil, apperrors.ErrInternal
+	}
+	agentClient := s.agentMgr.Client()
+	if agentClient == nil {
+		return nil, nil, apperrors.ErrInternal
+	}
+	return device, agentClient, nil
+}
+
+// findFileAndValidate 查找文件并校验权限
+func (s *AppMarketService) findFileAndValidate(ctx context.Context, fileID, userID primitive.ObjectID) (*model.FileLibraryItem, error) {
+	item, err := s.fileRepo.FindByID(ctx, fileID)
+	if err != nil {
+		return nil, apperrors.ErrNotFound
+	}
+	if item.UserID != userID {
+		return nil, apperrors.ErrForbidden
+	}
+	return item, nil
+}
+
 // InstallAppRequest 安装应用请求
 type InstallAppRequest struct {
 	DeviceID string `json:"device_id" binding:"required"`
@@ -109,46 +143,21 @@ func (s *AppMarketService) InstallAppByDeviceID(ctx context.Context, userID prim
 		zap.String("fileID", fileID.Hex()),
 		zap.String("deviceIDStr", deviceIDStr))
 
-	// 1. 获取文件信息
-	item, err := s.fileRepo.FindByID(ctx, fileID)
+	item, err := s.findFileAndValidate(ctx, fileID, userID)
 	if err != nil {
-		logger.Error("[AppMarketService] InstallAppByDeviceID fileRepo.FindByID error",
-			zap.String("fileID", fileID.Hex()),
-			zap.Error(err))
-		return nil, apperrors.ErrNotFound
+		return nil, err
 	}
-	if item.UserID != userID {
-		logger.Warn("[AppMarketService] InstallAppByDeviceID permission denied",
-			zap.String("fileUserID", item.UserID.Hex()),
-			zap.String("requestUserID", userID.Hex()))
-		return nil, apperrors.ErrForbidden
-	}
-	logger.Info("[AppMarketService] InstallAppByDeviceID file found",
-		zap.String("fileID", fileID.Hex()),
+	logger.Info("[AppMarketService] file found",
 		zap.String("fileName", item.FileName),
 		zap.Int64("fileSize", item.FileSize))
 
-	// 2. 获取设备信息（通过 device_id 字符串）
-	logger.Info("[AppMarketService] InstallAppByDeviceID finding device by device_id string",
-		zap.String("deviceIDStr", deviceIDStr))
-	device, err := s.deviceRepo.FindByDeviceIDAndUserID(ctx, deviceIDStr, userID)
+	device, _, err := s.findDeviceAndValidate(ctx, deviceIDStr, userID)
 	if err != nil {
-		logger.Error("[AppMarketService] InstallAppByDeviceID deviceRepo.FindByDeviceIDAndUserID error",
-			zap.String("deviceIDStr", deviceIDStr),
-			zap.Error(err))
-		return nil, apperrors.ErrDeviceNotFound
+		return nil, err
 	}
-	if device.Status != "running" {
-		logger.Warn("[AppMarketService] InstallAppByDeviceID device not running",
-			zap.String("deviceIDStr", deviceIDStr),
-			zap.String("status", device.Status))
-		return nil, apperrors.ErrDeviceNotRunning
-	}
-	logger.Info("[AppMarketService] InstallAppByDeviceID device found",
-		zap.String("deviceIDStr", deviceIDStr),
-		zap.String("dbDeviceID", device.DeviceID),
-		zap.String("agentID", device.AgentID),
-		zap.String("status", device.Status))
+	logger.Info("[AppMarketService] device found",
+		zap.String("deviceID", device.DeviceID),
+		zap.String("agentID", device.AgentID))
 
 	return s.installToDevice(ctx, device, item)
 }
@@ -272,44 +281,19 @@ func (s *AppMarketService) UninstallAppByDeviceID(ctx context.Context, userID pr
 		zap.String("deviceIDStr", deviceIDStr),
 		zap.String("packageName", packageName))
 
-	logger.Info("[AppMarketService] UninstallAppByDeviceID finding device by device_id string",
-		zap.String("deviceIDStr", deviceIDStr))
-	device, err := s.deviceRepo.FindByDeviceIDAndUserID(ctx, deviceIDStr, userID)
+	device, agentClient, err := s.findDeviceAndValidate(ctx, deviceIDStr, userID)
 	if err != nil {
-		logger.Error("[AppMarketService] UninstallAppByDeviceID deviceRepo.FindByDeviceIDAndUserID error",
-			zap.String("deviceIDStr", deviceIDStr),
-			zap.Error(err))
-		return apperrors.ErrDeviceNotFound
+		return err
 	}
-	if device.Status != "running" {
-		logger.Warn("[AppMarketService] UninstallAppByDeviceID device not running",
-			zap.String("deviceIDStr", deviceIDStr),
-			zap.String("status", device.Status))
-		return apperrors.ErrDeviceNotRunning
-	}
-	logger.Info("[AppMarketService] UninstallAppByDeviceID device found",
-		zap.String("deviceIDStr", deviceIDStr),
-		zap.String("dbDeviceID", device.DeviceID),
+	logger.Info("[AppMarketService] device found",
+		zap.String("deviceID", device.DeviceID),
 		zap.String("agentID", device.AgentID))
 
-	agentID := device.AgentID
-	if agentID == "" {
-		logger.Error("[AppMarketService] UninstallAppByDeviceID device has no agent assigned",
-			zap.String("deviceIDStr", deviceIDStr))
-		return fmt.Errorf("device has no agent assigned")
-	}
-
-	agentClient := s.agentMgr.Client()
-	if agentClient == nil {
-		logger.Error("[AppMarketService] UninstallAppByDeviceID agent client not available")
-		return fmt.Errorf("agent client not available")
-	}
-
-	logger.Info("[AppMarketService] UninstallAppByDeviceID calling agent UninstallApp",
-		zap.String("agentID", agentID),
+	logger.Info("[AppMarketService] calling agent UninstallApp",
+		zap.String("agentID", device.AgentID),
 		zap.String("deviceID", device.DeviceID),
 		zap.String("packageName", packageName))
-	return agentClient.UninstallApp(ctx, agentID, device.DeviceID, packageName)
+	return agentClient.UninstallApp(ctx, device.AgentID, device.DeviceID, packageName)
 }
 
 // ListInstalledApps 列出已安装应用（使用 MongoDB ObjectID）
@@ -349,7 +333,7 @@ func (s *AppMarketService) ListInstalledApps(ctx context.Context, userID primiti
 	logger.Info("[AppMarketService] ListInstalledApps calling agent ListApps",
 		zap.String("agentID", agentID),
 		zap.String("deviceID", device.DeviceID))
-	resp, err := agentClient.ListApps(ctx, agentID, device.DeviceID)
+	resp, err := agentClient.ListApps(ctx, device.AgentID, device.DeviceID)
 	if err != nil {
 		logger.Error("[AppMarketService] ListInstalledApps agent ListApps error",
 			zap.String("agentID", agentID),
@@ -372,46 +356,21 @@ func (s *AppMarketService) ListInstalledAppsByDeviceID(ctx context.Context, user
 		zap.String("userID", userID.Hex()),
 		zap.String("deviceIDStr", deviceIDStr))
 
-	logger.Info("[AppMarketService] ListInstalledAppsByDeviceID finding device by device_id string",
-		zap.String("deviceIDStr", deviceIDStr))
-	device, err := s.deviceRepo.FindByDeviceIDAndUserID(ctx, deviceIDStr, userID)
+	device, agentClient, err := s.findDeviceAndValidate(ctx, deviceIDStr, userID)
 	if err != nil {
-		logger.Error("[AppMarketService] ListInstalledAppsByDeviceID deviceRepo.FindByDeviceIDAndUserID error",
-			zap.String("deviceIDStr", deviceIDStr),
-			zap.Error(err))
-		return nil, apperrors.ErrDeviceNotFound
+		return nil, err
 	}
-	if device.Status != "running" {
-		logger.Warn("[AppMarketService] ListInstalledAppsByDeviceID device not running",
-			zap.String("deviceIDStr", deviceIDStr),
-			zap.String("status", device.Status))
-		return nil, apperrors.ErrDeviceNotRunning
-	}
-	logger.Info("[AppMarketService] ListInstalledAppsByDeviceID device found",
-		zap.String("deviceIDStr", deviceIDStr),
-		zap.String("dbDeviceID", device.DeviceID),
+	logger.Info("[AppMarketService] device found",
+		zap.String("deviceID", device.DeviceID),
 		zap.String("agentID", device.AgentID))
 
-	agentID := device.AgentID
-	if agentID == "" {
-		logger.Error("[AppMarketService] ListInstalledAppsByDeviceID device has no agent assigned",
-			zap.String("deviceIDStr", deviceIDStr))
-		return nil, fmt.Errorf("device has no agent assigned")
-	}
-
-	agentClient := s.agentMgr.Client()
-	if agentClient == nil {
-		logger.Error("[AppMarketService] ListInstalledAppsByDeviceID agent client not available")
-		return nil, fmt.Errorf("agent client not available")
-	}
-
-	logger.Info("[AppMarketService] ListInstalledAppsByDeviceID calling agent ListApps",
-		zap.String("agentID", agentID),
+	logger.Info("[AppMarketService] calling agent ListApps",
+		zap.String("agentID", device.AgentID),
 		zap.String("deviceID", device.DeviceID))
-	resp, err := agentClient.ListApps(ctx, agentID, device.DeviceID)
+	resp, err := agentClient.ListApps(ctx, device.AgentID, device.DeviceID)
 	if err != nil {
 		logger.Error("[AppMarketService] ListInstalledAppsByDeviceID agent ListApps error",
-			zap.String("agentID", agentID),
+			zap.String("agentID", device.AgentID),
 			zap.String("deviceID", device.DeviceID),
 			zap.Error(err))
 		return nil, err

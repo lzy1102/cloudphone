@@ -139,7 +139,7 @@ type repositories struct {
 	recycleRepo     *repository.RecycleRepository
 	proxyRepo       *repository.ProxyRepository
 	automationRepo  *repository.AutomationRepository
-	fileLibraryRepo *repository.FileLibraryRepository
+	fileLibraryRepo repository.FileLibraryRepository
 	notificationRepo *repository.NotificationRepository
 	apiKeyRepo      *repository.APIKeyRepository
 	sessionRepo     *repository.SessionRepository
@@ -282,7 +282,7 @@ type services struct {
 	groupService       *service.GroupService
 	notificationService *service.NotificationService
 	apiKeyService      *service.APIKeyService
-	backupService      *service.BackupServiceSimple
+	backupService      *service.BackupService
 	recycleService     *service.RecycleService
 	billingService     *service.BillingService
 	automationService  *service.AutomationService

@@ -553,42 +553,29 @@ func (s *DeviceConnectionService) DeleteFile(ctx context.Context, deviceID, user
 
 // DownloadFile 下载文件
 func (s *DeviceConnectionService) DownloadFile(ctx context.Context, deviceID, userID primitive.ObjectID, filePath string) (string, error) {
-	// TODO: Implement file download
-	return "", nil
+	return "", apperrors.ErrNotImplemented
 }
 
-// StartRecording 开始录制
 func (s *DeviceConnectionService) StartRecording(ctx context.Context, id, userID primitive.ObjectID) error {
-	// TODO: Implement recording
-	return nil
+	return apperrors.ErrNotImplemented
 }
 
-// StopRecording 停止录制
 func (s *DeviceConnectionService) StopRecording(ctx context.Context, id, userID primitive.ObjectID) (string, error) {
-	// TODO: Implement recording
-	return "", nil
+	return "", apperrors.ErrNotImplemented
 }
 
-// GetRecordings 获取录制列表
 func (s *DeviceConnectionService) GetRecordings(ctx context.Context, id, userID primitive.ObjectID) ([]*model.Recording, error) {
-	// TODO: Implement recording
-	return nil, nil
+	return nil, apperrors.ErrNotImplemented
 }
 
-// CreateSchedule 创建定时任务
 func (s *DeviceConnectionService) CreateSchedule(ctx context.Context, deviceID, userID primitive.ObjectID, schedule *model.Schedule) error {
-	// TODO: Implement schedule
-	return nil
+	return apperrors.ErrNotImplemented
 }
 
-// GetSchedule 获取定时任务
 func (s *DeviceConnectionService) GetSchedule(ctx context.Context, deviceID primitive.ObjectID) (*model.Schedule, error) {
-	// TODO: Implement schedule
-	return nil, nil
+	return nil, apperrors.ErrNotImplemented
 }
 
-// DeleteSchedule 删除定时任务
 func (s *DeviceConnectionService) DeleteSchedule(ctx context.Context, deviceID primitive.ObjectID) error {
-	// TODO: Implement schedule
-	return nil
+	return apperrors.ErrNotImplemented
 }

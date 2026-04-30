@@ -115,6 +115,11 @@ export const authApi = {
     return request.get('/users/me')
   },
 
+  // 更新用户资料
+  updateProfile(data: { nickname?: string; avatar?: string; bio?: string }): Promise<ApiResponse<User>> {
+    return request.put('/users/me/profile', data)
+  },
+
   // 获取会话列表
   getSessions(): Promise<ApiResponse<Session[]>> {
     return request.get('/auth/sessions')
