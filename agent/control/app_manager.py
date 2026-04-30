@@ -11,36 +11,13 @@ from typing import Any, Dict, List, Optional
 from loguru import logger
 
 from core.input_validator import sanitize_package_name, sanitize_path, sanitize_remote_path_for_shell
+from control.base_manager import BaseManager
 
 
-class AppManager:
-    """应用管理器 - 安装/卸载/列表 APK"""
+class AppManager(BaseManager):
 
     def __init__(self, device_manager):
-        self._dm = device_manager
-
-    def _get_adb_client(self):
-        from container.adb_client import get_adb_client
-        return get_adb_client()
-
-    async def _get_serial(self, device_id: str) -> Optional[str]:
-        """获取设备 ADB serial"""
-        device = self._dm._devices.get(device_id)
-        if not device:
-            return None
-        port = device.adb_port
-        if not port:
-            return None
-
-        adb_client = self._get_adb_client()
-        host = "host.docker.internal"
-        connected = await adb_client.connect(host, port)
-        if not connected:
-            host = "localhost"
-            connected = await adb_client.connect(host, port)
-            if not connected:
-                return None
-        return f"{host}:{port}"
+        super().__init__(device_manager)
 
     def _extract_apk_from_archive(self, archive_path: str, extract_dir: str) -> List[str]:
         """

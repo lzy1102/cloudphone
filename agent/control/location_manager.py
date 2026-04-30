@@ -1,33 +1,12 @@
 from loguru import logger
 
 from core.input_validator import validate_latitude, validate_longitude
+from control.base_manager import BaseManager
 
 
-class LocationManager:
+class LocationManager(BaseManager):
     def __init__(self, device_manager):
-        self._dm = device_manager
-
-    def _get_adb_client(self):
-        from container.adb_client import get_adb_client
-        return get_adb_client()
-
-    async def _get_serial(self, device_id: str):
-        device = self._dm._devices.get(device_id)
-        if not device:
-            return None
-        port = device.adb_port
-        if not port:
-            return None
-
-        adb_client = self._get_adb_client()
-        host = "host.docker.internal"
-        connected = await adb_client.connect(host, port)
-        if not connected:
-            host = "localhost"
-            connected = await adb_client.connect(host, port)
-            if not connected:
-                return None
-        return f"{host}:{port}"
+        super().__init__(device_manager)
 
     async def mock_location(self, device_id: str, latitude: float, longitude: float) -> bool:
         if not validate_latitude(latitude) or not validate_longitude(longitude):

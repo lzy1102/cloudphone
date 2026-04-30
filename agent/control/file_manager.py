@@ -3,33 +3,12 @@ from typing import Any, Dict, Optional
 from loguru import logger
 
 from core.input_validator import sanitize_path, sanitize_remote_path_for_shell
+from control.base_manager import BaseManager
 
 
-class FileManager:
+class FileManager(BaseManager):
     def __init__(self, device_manager):
-        self._dm = device_manager
-
-    def _get_adb_client(self):
-        from container.adb_client import get_adb_client
-        return get_adb_client()
-
-    async def _get_serial(self, device_id: str) -> Optional[str]:
-        device = self._dm._devices.get(device_id)
-        if not device:
-            return None
-        port = device.adb_port
-        if not port:
-            return None
-
-        adb_client = self._get_adb_client()
-        host = "host.docker.internal"
-        connected = await adb_client.connect(host, port)
-        if not connected:
-            host = "localhost"
-            connected = await adb_client.connect(host, port)
-            if not connected:
-                return None
-        return f"{host}:{port}"
+        super().__init__(device_manager)
 
     async def push_file(self, device_id: str, local_path: str, remote_path: str) -> bool:
         device = self._dm._devices.get(device_id)
