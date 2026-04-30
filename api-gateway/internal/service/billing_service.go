@@ -35,14 +35,6 @@ func (s *BillingService) SetDB(db *mongo.Database) {
 	s.db = db
 }
 
-// NewBillingService 创建计费服务
-func NewBillingService(transactionRepo *repository.TransactionRepository, userRepo *repository.UserRepository) *BillingService {
-	return &BillingService{
-		transactionRepo: transactionRepo,
-		userRepo:        userRepo,
-	}
-}
-
 // GetBalance 获取用户余额
 func (s *BillingService) GetBalance(ctx context.Context, userID primitive.ObjectID) (*model.UserBalance, error) {
 	user, err := s.userRepo.FindByID(ctx, userID)

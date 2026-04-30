@@ -27,16 +27,40 @@ class NatsClient:
         self._subscriptions: list = []
 
     async def connect(self) -> None:
-        """连接 NATS"""
+        """连接 NATS（带自动重连）"""
         settings = get_settings()
+
+        async def disconnected_cb():
+            logger.warning("[NATS] Disconnected from server, will attempt reconnect...")
+
+        async def reconnected_cb():
+            logger.info("[NATS] Reconnected to server")
+            if self._nc:
+                self._js = self._nc.jetstream()
+                try:
+                    await self._ensure_streams()
+                except Exception as e:
+                    logger.warning(f"[NATS] Re-ensure streams failed: {e}")
+
+        async def closed_cb():
+            logger.warning("[NATS] Connection closed")
+
+        async def error_cb(e):
+            logger.error(f"[NATS] Error: {e}")
 
         self._nc = await nats.connect(
             servers=[settings.nats.url],
             name=f"{settings.nats.client_id}-{settings.agent_id}",
+            max_reconnects=-1,
+            reconnect_time_wait=2,
+            max_reconnect_attempts=None,
+            disconnected_cb=disconnected_cb,
+            reconnected_cb=reconnected_cb,
+            closed_cb=closed_cb,
+            error_cb=error_cb,
         )
         self._js = self._nc.jetstream()
 
-        # 确保流存在
         await self._ensure_streams()
 
         logger.info(f"Connected to NATS: {settings.nats.url}")

@@ -262,12 +262,13 @@ class AppManager:
             logger.info(f"[APP_INSTALL] Downloading {file_name} from URL...")
             import httpx
             async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.get(download_url)
-                if resp.status_code != 200:
-                    logger.error(f"[APP_INSTALL] Download failed: HTTP {resp.status_code}")
-                    return {"success": False, "error": f"Download failed: HTTP {resp.status_code}"}
-                with open(temp_file, "wb") as f:
-                    f.write(resp.content)
+                async with client.stream("GET", download_url) as resp:
+                    if resp.status_code != 200:
+                        logger.error(f"[APP_INSTALL] Download failed: HTTP {resp.status_code}")
+                        return {"success": False, "error": f"Download failed: HTTP {resp.status_code}"}
+                    with open(temp_file, "wb") as f:
+                        async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
+                            f.write(chunk)
 
             file_size = os.path.getsize(temp_file)
             logger.info(f"[APP_INSTALL] Downloaded {file_name}, size: {file_size / (1024*1024):.2f} MB")

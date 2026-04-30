@@ -585,16 +585,13 @@ class CommandHandler:
             tar_size = os.path.getsize(tar_path)
             logger.info(f"Uploading backup tar: {tar_path}, size: {tar_size / (1024*1024):.2f} MB")
 
-            # 读取文件内容到内存
-            with open(tar_path, "rb") as f:
-                tar_content = f.read()
-
             async with httpx.AsyncClient(timeout=timeout + 120) as client:
-                response = await client.put(
-                    upload_url,
-                    content=tar_content,
-                    headers=upload_headers or {"Content-Type": "application/octet-stream"},
-                )
+                with open(tar_path, "rb") as f:
+                    response = await client.put(
+                        upload_url,
+                        content=f,
+                        headers=upload_headers or {"Content-Type": "application/octet-stream"},
+                    )
 
                 if response.status_code not in [200, 204]:
                     return {
@@ -709,21 +706,20 @@ class CommandHandler:
             logger.info(f"Downloading backup from {download_url}")
 
             async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.get(download_url)
+                async with client.stream("GET", download_url) as response:
+                    if response.status_code != 200:
+                        return {
+                            "success": False,
+                            "error": f"Download failed: {response.status_code}",
+                        }
 
-                if response.status_code != 200:
-                    return {
-                        "success": False,
-                        "error": f"Download failed: {response.status_code}",
-                    }
+                    tar_size = 0
+                    with open(tar_path, "wb") as f:
+                        async for chunk in response.aiter_bytes(chunk_size=1024 * 1024):
+                            f.write(chunk)
+                            tar_size += len(chunk)
 
-                backup_data = response.content
-                tar_size = len(backup_data)
-                logger.info(f"Downloaded backup: {tar_size / (1024*1024):.2f} MB")
-
-                # 保存到临时文件
-                with open(tar_path, "wb") as f:
-                    f.write(backup_data)
+                    logger.info(f"Downloaded backup: {tar_size / (1024*1024):.2f} MB")
 
             # 2. 下载 manifest (如果有)
             manifest = {}
