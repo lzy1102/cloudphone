@@ -268,6 +268,12 @@ class AndroidContainerManager:
         self._gpu_supported: Optional[bool] = None
 
     @staticmethod
+    async def _run_subprocess(cmd: list, timeout: int = 30) -> subprocess.CompletedProcess:
+        return await asyncio.to_thread(
+            subprocess.run, cmd, capture_output=True, text=True, timeout=timeout
+        )
+
+    @staticmethod
     def check_kvm_support() -> bool:
         """检查系统是否支持 KVM 硬件加速
 
@@ -363,7 +369,7 @@ class AndroidContainerManager:
         """
         modules_text = ""
         try:
-            result = subprocess.run(
+            result = await self._run_subprocess(
                 ["lsmod"], capture_output=True, text=True, timeout=5
             )
             if result.returncode == 0:
@@ -449,7 +455,7 @@ class AndroidContainerManager:
             # 配置明确禁用 KVM
             self._kvm_supported = False
             # 通过 Docker socket 在宿主机上禁用 /dev/kvm
-            self._disable_kvm_on_host()
+            await self._disable_kvm_on_host()
             logger.info("KVM disabled by configuration (ANDROID_USE_KVM=false)")
         elif settings.android.kvm_auto_detect:
             # 自动检测 KVM 支持
@@ -482,18 +488,17 @@ class AndroidContainerManager:
         self._initialized = True
         logger.info(f"Android container manager initialized (KVM: {self._kvm_supported}, GPU: {self._gpu_supported})")
 
-    def _disable_kvm_on_host(self):
+    async def _disable_kvm_on_host(self):
         """通过 Docker socket 在宿主机上禁用 /dev/kvm，防止 --privileged 容器访问导致崩溃"""
         import subprocess
         try:
             # 使用 docker run --rm --privileged 在宿主机命名空间执行 chmod
             # 这会真正修改宿主机的 /dev/kvm 权限
-            result = subprocess.run(
+            result = await self._run_subprocess(
                 ["docker", "run", "--rm", "--privileged",
                  "--pid=host", "alpine:3.18",
                  "nsenter", "-t", "1", "-m", "-u", "-i", "-n",
-                 "chmod", "000", "/dev/kvm"],
-                capture_output=True, text=True, timeout=30
+                 "chmod", "000", "/dev/kvm"], timeout=30
             )
             if result.returncode == 0:
                 logger.info("Disabled /dev/kvm on host via Docker nsenter")
@@ -501,10 +506,9 @@ class AndroidContainerManager:
                 # alpine 镜像可能不存在，尝试直接用 chmod（在 privileged 容器中可能生效）
                 logger.warning(f"nsenter method failed: {result.stderr}, trying direct chmod")
                 try:
-                    result2 = subprocess.run(
-                        ["chmod", "000", "/dev/kvm"],
-                        capture_output=True, text=True, timeout=5
-                    )
+                    result2 = await self._run_subprocess(
+                ["chmod", "000", "/dev/kvm"], timeout=5
+            )
                     if result2.returncode == 0:
                         logger.info("Disabled /dev/kvm via direct chmod")
                     else:
@@ -520,10 +524,9 @@ class AndroidContainerManager:
 
         # 验证宿主机 /dev/kvm 是否真正被禁用
         try:
-            result = subprocess.run(
+            result = await self._run_subprocess(
                 ["docker", "run", "--rm", "--privileged", "--pid=host",
-                 "alpine:3.18", "ls", "-la", "/dev/kvm"],
-                capture_output=True, text=True, timeout=15
+                 "alpine:3.18", "ls", "-la", "/dev/kvm"], timeout=15
             )
             logger.info(f"[KVM_CHECK] Host /dev/kvm after nsenter: {result.stdout.strip()}")
         except Exception as e:
@@ -726,10 +729,9 @@ class AndroidContainerManager:
             if self._gpu_supported and gpu_mode in ("host", "auto"):
                 try:
                     import subprocess
-                    result = subprocess.run(
-                        ["docker", "exec", container_id, "chmod", "-R", "666", "/dev/dri"],
-                        capture_output=True, text=True, timeout=10
-                    )
+                    result = await self._run_subprocess(
+                ["docker", "exec", container_id, "chmod", "-R", "666", "/dev/dri"], timeout=10
+            )
                     if result.returncode == 0:
                         logger.info(f"Fixed GPU device permissions in container {container_id}")
                     else:
@@ -744,11 +746,10 @@ class AndroidContainerManager:
                 _adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
                 _adb_port = ports[PortType.ADB]
                 if os.path.exists(scrcpy_server_path):
-                    result = subprocess.run(
-                        ["docker", "exec", "agent-001", "adb", "-s", f"{_adb_host}:{_adb_port}",
-                         "push", scrcpy_server_path, "/data/local/tmp/scrcpy-server.jar"],
-                        capture_output=True, text=True, timeout=30
-                    )
+                    result = await self._run_subprocess(
+                ["docker", "exec", "agent-001", "adb", "-s", f"{_adb_host}:{_adb_port}",
+                         "push", scrcpy_server_path, "/data/local/tmp/scrcpy-server.jar"], timeout=30
+            )
                     if result.returncode == 0:
                         logger.info(f"Pushed scrcpy-server.jar to device {device_id}")
                     else:
