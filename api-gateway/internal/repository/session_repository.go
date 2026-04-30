@@ -73,7 +73,7 @@ func (r *SessionRepository) UpdateLastUsed(ctx context.Context, id primitive.Obj
 	result, err := r.collection.UpdateOne(ctx, bson.M{"_id": id}, bson.M{
 		"$set": bson.M{"last_used_at": time.Now()},
 	})
-	return err
+	return checkUpdateResult(result, err)
 }
 
 // Delete 删除会话

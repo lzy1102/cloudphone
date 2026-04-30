@@ -183,8 +183,8 @@ func (r *AutomationRepository) UpdateTaskStatus(ctx context.Context, id primitiv
 	case "completed", "failed", "cancelled":
 		update["$set"].(bson.M)["completed_at"] = now
 	}
-	result, err := r.taskRepo.UpdateByID(ctx, id, update)
-	return checkUpdateResult(result, err)
+	updateResult, err := r.taskRepo.UpdateByID(ctx, id, update)
+	return checkUpdateResult(updateResult, err)
 }
 
 func (r *AutomationRepository) CountRunningTasksByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error) {
