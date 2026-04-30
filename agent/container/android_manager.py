@@ -369,7 +369,7 @@ class AndroidContainerManager:
         """
         modules_text = ""
         try:
-            result = await self._run_subprocess(
+            result = subprocess.run(
                 ["lsmod"], capture_output=True, text=True, timeout=5
             )
             if result.returncode == 0:
@@ -730,8 +730,8 @@ class AndroidContainerManager:
                 try:
                     import subprocess
                     result = await self._run_subprocess(
-                ["docker", "exec", container_id, "chmod", "-R", "666", "/dev/dri"], timeout=10
-            )
+                        ["docker", "exec", container_id, "chmod", "-R", "666", "/dev/dri"], timeout=10
+                    )
                     if result.returncode == 0:
                         logger.info(f"Fixed GPU device permissions in container {container_id}")
                     else:
@@ -747,9 +747,9 @@ class AndroidContainerManager:
                 _adb_port = ports[PortType.ADB]
                 if os.path.exists(scrcpy_server_path):
                     result = await self._run_subprocess(
-                ["docker", "exec", "agent-001", "adb", "-s", f"{_adb_host}:{_adb_port}",
+                        ["docker", "exec", "agent-001", "adb", "-s", f"{_adb_host}:{_adb_port}",
                          "push", scrcpy_server_path, "/data/local/tmp/scrcpy-server.jar"], timeout=30
-            )
+                    )
                     if result.returncode == 0:
                         logger.info(f"Pushed scrcpy-server.jar to device {device_id}")
                     else:
