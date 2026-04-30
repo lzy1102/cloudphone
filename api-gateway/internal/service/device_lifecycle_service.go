@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
-	"github.com/cloudphone/api-gateway/internal/repository"
 	"github.com/cloudphone/api-gateway/pkg/agent"
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -15,20 +14,20 @@ import (
 
 // DeviceLifecycleService 设备生命周期服务（创建、启动、停止、删除、重启）
 type DeviceLifecycleService struct {
-	deviceRepo          *repository.DeviceRepository
-	userRepo            *repository.UserRepository
-	proxyRepo           *repository.ProxyRepository
-	agentMgr            *agent.Manager
+	deviceRepo          DeviceRepositoryInterface
+	userRepo            UserRepositoryInterface
+	proxyRepo           ProxyRepositoryInterface
+	agentMgr            AgentManagerInterface
 	agentService        *AgentService
 	defaultAndroidImage string
 }
 
 // NewDeviceLifecycleService 创建设备生命周期服务
 func NewDeviceLifecycleService(
-	deviceRepo *repository.DeviceRepository,
-	userRepo *repository.UserRepository,
-	proxyRepo *repository.ProxyRepository,
-	agentMgr *agent.Manager,
+	deviceRepo DeviceRepositoryInterface,
+	userRepo UserRepositoryInterface,
+	proxyRepo ProxyRepositoryInterface,
+	agentMgr AgentManagerInterface,
 ) *DeviceLifecycleService {
 	return &DeviceLifecycleService{
 		deviceRepo: deviceRepo,

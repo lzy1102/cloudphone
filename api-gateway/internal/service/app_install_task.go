@@ -263,7 +263,7 @@ type taskExecutor struct {
 // execute 执行任务的通用流程：生成下载URL -> 检查Agent -> 执行操作 -> 处理结果
 func (e *taskExecutor) execute(
 	prepareMsg string,
-	action func(ctx context.Context, agentClient *agent.Client, downloadURL string) error,
+	action func(ctx context.Context, agentClient agent.AgentClientInterface, downloadURL string) error,
 	onSuccess func(),
 	onError func(err error),
 ) {
@@ -318,7 +318,7 @@ func (s *AppMarketService) runInstallTask(task *BackgroundTask, taskMgr *Backgro
 	}
 
 	executor.execute("开始安装...",
-		func(ctx context.Context, agentClient *agent.Client, downloadURL string) error {
+		func(ctx context.Context, agentClient agent.AgentClientInterface, downloadURL string) error {
 			resp, err := agentClient.InstallApp(ctx, device.AgentID, &agent.AppInstallRequest{
 				DeviceID:    device.DeviceID,
 				DownloadURL: downloadURL,
@@ -406,7 +406,7 @@ func (s *FileLibraryService) runPushTask(task *BackgroundTask, taskMgr *Backgrou
 	var pushResultMap map[string]interface{}
 
 	executor.execute("开始推送...",
-		func(ctx context.Context, agentClient *agent.Client, downloadURL string) error {
+		func(ctx context.Context, agentClient agent.AgentClientInterface, downloadURL string) error {
 			result, err := agentClient.PushFile(ctx, device.AgentID, &agent.FilePushRequest{
 				DeviceID:    device.DeviceID,
 				DownloadURL: downloadURL,

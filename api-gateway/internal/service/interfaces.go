@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
 	"github.com/cloudphone/api-gateway/pkg/agent"
 	"github.com/cloudphone/api-gateway/pkg/storage"
+	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -100,3 +102,40 @@ type FileLibraryServiceInterface interface {
 }
 
 var _ FileLibraryServiceInterface = (*FileLibraryService)(nil)
+
+// DeviceRepositoryInterface 设备仓库接口
+type DeviceRepositoryInterface interface {
+	Create(ctx context.Context, device *model.Device) error
+	FindByID(ctx context.Context, id primitive.ObjectID) (*model.Device, error)
+	FindByIDAndUserID(ctx context.Context, id, userID primitive.ObjectID) (*model.Device, error)
+	FindByDeviceID(ctx context.Context, deviceID string) (*model.Device, error)
+	FindByDeviceIDAndUserID(ctx context.Context, deviceID string, userID primitive.ObjectID) (*model.Device, error)
+	Update(ctx context.Context, device *model.Device) error
+	Delete(ctx context.Context, id primitive.ObjectID) error
+	List(ctx context.Context, filter bson.M, page, pageSize int64) ([]*model.Device, int64, error)
+	CountByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error)
+	CountRunningByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error)
+}
+
+// AgentManagerInterface Agent 管理器接口
+type AgentManagerInterface interface {
+	SelectAgent() (*agent.AgentInfo, error)
+	Client() agent.AgentClientInterface
+}
+
+// StreamClientInterface Stream 客户端接口
+type StreamClientInterface interface {
+	GenerateSessionTokens(ctx context.Context, deviceID, userID, agentID string, expiry time.Duration) (*SessionTokens, error)
+	ReleaseDeviceLock(ctx context.Context, deviceID, sessionID string) error
+	RefreshDeviceLock(ctx context.Context, deviceID, sessionID string, ttl time.Duration) error
+}
+
+// UserRepositoryInterface 用户仓库接口
+type UserRepositoryInterface interface {
+	FindByID(ctx context.Context, id primitive.ObjectID) (*model.User, error)
+}
+
+// ProxyRepositoryInterface 代理仓库接口
+type ProxyRepositoryInterface interface {
+	UpdateUsageStatus(ctx context.Context, id primitive.ObjectID, isUsed bool, deviceID *primitive.ObjectID, deviceName string) error
+}

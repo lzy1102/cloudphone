@@ -10,6 +10,37 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+// AgentClientInterface Agent 客户端接口
+type AgentClientInterface interface {
+	SendCommand(ctx context.Context, agentID, command string, payload interface{}, response interface{}) error
+	CreateDevice(ctx context.Context, agentID string, req *DeviceRequest) (*DeviceResponse, error)
+	StartDevice(ctx context.Context, agentID, deviceID string) (*DeviceResponse, error)
+	StopDevice(ctx context.Context, agentID, deviceID string) (*DeviceResponse, error)
+	RestartDevice(ctx context.Context, agentID, deviceID string) (*DeviceResponse, error)
+	DeleteDevice(ctx context.Context, agentID, deviceID string) error
+	Tap(ctx context.Context, agentID, deviceID string, x, y int) error
+	Swipe(ctx context.Context, agentID, deviceID string, x1, y1, x2, y2, duration int) error
+	InputText(ctx context.Context, agentID, deviceID, text string) error
+	KeyEvent(ctx context.Context, agentID, deviceID string, keyCode int) error
+	GetScreenshot(ctx context.Context, agentID, deviceID string) (*ScreenshotResponse, error)
+	PickColor(ctx context.Context, agentID, deviceID string, x, y int) (*PickColorResponse, error)
+	PickColors(ctx context.Context, agentID, deviceID string, points []map[string]int) (*PickColorsResponse, error)
+	FindMultiColor(ctx context.Context, agentID, deviceID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*FindMultiColorResponse, error)
+	GetMetrics(ctx context.Context, agentID, deviceID string) (*MetricsResponse, error)
+	ConnectStream(ctx context.Context, agentID string, req *StreamConnectRequest) error
+	DisconnectStream(ctx context.Context, agentID, deviceID string) error
+	PushFile(ctx context.Context, agentID string, req *FilePushRequest) (map[string]interface{}, error)
+	ListFiles(ctx context.Context, agentID string, req *FileListRequest) (map[string]interface{}, error)
+	DeleteFile(ctx context.Context, agentID string, req *FileDeleteRequest) (map[string]interface{}, error)
+	SetClipboard(ctx context.Context, agentID, deviceID, text string, paste bool) error
+	GetClipboard(ctx context.Context, agentID, deviceID string) error
+	RotateDevice(ctx context.Context, agentID, deviceID string) error
+	MockLocation(ctx context.Context, agentID, deviceID string, latitude, longitude float64) error
+	InstallApp(ctx context.Context, agentID string, req *AppInstallRequest) (*AppInstallResponse, error)
+	UninstallApp(ctx context.Context, agentID, deviceID, packageName string) error
+	ListApps(ctx context.Context, agentID, deviceID string) (map[string]interface{}, error)
+}
+
 // Client Agent 客户端
 type Client struct {
 	nc     *nats.Conn
@@ -664,6 +695,6 @@ func (m *Manager) UpdateAgentHeartbeat(agentID string, deviceCount, runningCount
 }
 
 // Client returns the underlying client
-func (m *Manager) Client() *Client {
+func (m *Manager) Client() AgentClientInterface {
 	return m.client
 }

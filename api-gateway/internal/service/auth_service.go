@@ -108,7 +108,6 @@ func (s *AuthService) Register(ctx context.Context, req *RegisterRequest) (*mode
 		Usage:            &model.UserUsage{},
 		Balance:          &model.UserBalance{},
 		Profile:          &model.UserProfile{},
-		Sessions:         []model.Session{},
 	}
 
 	if err := s.userRepo.Create(ctx, user); err != nil {

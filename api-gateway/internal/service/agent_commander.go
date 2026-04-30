@@ -4,17 +4,15 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/cloudphone/api-gateway/internal/repository"
-	"github.com/cloudphone/api-gateway/pkg/agent"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 type AgentCommanderImpl struct {
-	agentMgr   *agent.Manager
-	deviceRepo *repository.DeviceRepository
+	agentMgr   AgentManagerInterface
+	deviceRepo DeviceRepositoryInterface
 }
 
-func NewAgentCommander(agentMgr *agent.Manager, deviceRepo *repository.DeviceRepository) *AgentCommanderImpl {
+func NewAgentCommander(agentMgr AgentManagerInterface, deviceRepo DeviceRepositoryInterface) *AgentCommanderImpl {
 	return &AgentCommanderImpl{
 		agentMgr:   agentMgr,
 		deviceRepo: deviceRepo,

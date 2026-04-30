@@ -9,6 +9,7 @@ import (
 	"github.com/cloudphone/api-gateway/pkg/agent"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -64,7 +65,7 @@ func (m *MockDeviceRepositoryForConnection) Delete(ctx context.Context, id primi
 	return args.Error(0)
 }
 
-func (m *MockDeviceRepositoryForConnection) List(ctx context.Context, filter interface{}, page, pageSize int64) ([]*model.Device, int64, error) {
+func (m *MockDeviceRepositoryForConnection) List(ctx context.Context, filter bson.M, page, pageSize int64) ([]*model.Device, int64, error) {
 	args := m.Called(ctx, filter, page, pageSize)
 	if args.Get(0) == nil {
 		return nil, 0, args.Error(2)
@@ -118,17 +119,59 @@ func (m *MockAgentManagerForConnection) SelectAgent() (*agent.AgentInfo, error) 
 	return args.Get(0).(*agent.AgentInfo), args.Error(1)
 }
 
-func (m *MockAgentManagerForConnection) Client() *agent.Client {
+func (m *MockAgentManagerForConnection) Client() agent.AgentClientInterface {
 	args := m.Called()
 	if args.Get(0) == nil {
 		return nil
 	}
-	return args.Get(0).(*agent.Client)
+	return args.Get(0).(agent.AgentClientInterface)
 }
 
 // MockAgentClientForConnection 模拟 Agent 客户端
 type MockAgentClientForConnection struct {
 	mock.Mock
+}
+
+func (m *MockAgentClientForConnection) SendCommand(ctx context.Context, agentID, command string, payload interface{}, response interface{}) error {
+	args := m.Called(ctx, agentID, command, payload, response)
+	return args.Error(0)
+}
+
+func (m *MockAgentClientForConnection) CreateDevice(ctx context.Context, agentID string, req *agent.DeviceRequest) (*agent.DeviceResponse, error) {
+	args := m.Called(ctx, agentID, req)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*agent.DeviceResponse), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) StartDevice(ctx context.Context, agentID, deviceID string) (*agent.DeviceResponse, error) {
+	args := m.Called(ctx, agentID, deviceID)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*agent.DeviceResponse), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) StopDevice(ctx context.Context, agentID, deviceID string) (*agent.DeviceResponse, error) {
+	args := m.Called(ctx, agentID, deviceID)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*agent.DeviceResponse), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) RestartDevice(ctx context.Context, agentID, deviceID string) (*agent.DeviceResponse, error) {
+	args := m.Called(ctx, agentID, deviceID)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*agent.DeviceResponse), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) DeleteDevice(ctx context.Context, agentID, deviceID string) error {
+	args := m.Called(ctx, agentID, deviceID)
+	return args.Error(0)
 }
 
 func (m *MockAgentClientForConnection) ConnectStream(ctx context.Context, agentID string, req *agent.StreamConnectRequest) error {
@@ -183,6 +226,87 @@ func (m *MockAgentClientForConnection) PickColor(ctx context.Context, agentID, d
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*agent.PickColorResponse), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) PickColors(ctx context.Context, agentID, deviceID string, points []map[string]int) (*agent.PickColorsResponse, error) {
+	args := m.Called(ctx, agentID, deviceID, points)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*agent.PickColorsResponse), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) FindMultiColor(ctx context.Context, agentID, deviceID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*agent.FindMultiColorResponse, error) {
+	args := m.Called(ctx, agentID, deviceID, firstColor, offsetColors, region, threshold, colorTolerance)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*agent.FindMultiColorResponse), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) PushFile(ctx context.Context, agentID string, req *agent.FilePushRequest) (map[string]interface{}, error) {
+	args := m.Called(ctx, agentID, req)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(map[string]interface{}), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) ListFiles(ctx context.Context, agentID string, req *agent.FileListRequest) (map[string]interface{}, error) {
+	args := m.Called(ctx, agentID, req)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(map[string]interface{}), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) DeleteFile(ctx context.Context, agentID string, req *agent.FileDeleteRequest) (map[string]interface{}, error) {
+	args := m.Called(ctx, agentID, req)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(map[string]interface{}), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) SetClipboard(ctx context.Context, agentID, deviceID, text string, paste bool) error {
+	args := m.Called(ctx, agentID, deviceID, text, paste)
+	return args.Error(0)
+}
+
+func (m *MockAgentClientForConnection) GetClipboard(ctx context.Context, agentID, deviceID string) error {
+	args := m.Called(ctx, agentID, deviceID)
+	return args.Error(0)
+}
+
+func (m *MockAgentClientForConnection) RotateDevice(ctx context.Context, agentID, deviceID string) error {
+	args := m.Called(ctx, agentID, deviceID)
+	return args.Error(0)
+}
+
+func (m *MockAgentClientForConnection) MockLocation(ctx context.Context, agentID, deviceID string, latitude, longitude float64) error {
+	args := m.Called(ctx, agentID, deviceID, latitude, longitude)
+	return args.Error(0)
+}
+
+func (m *MockAgentClientForConnection) InstallApp(ctx context.Context, agentID string, req *agent.AppInstallRequest) (*agent.AppInstallResponse, error) {
+	args := m.Called(ctx, agentID, req)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*agent.AppInstallResponse), args.Error(1)
+}
+
+func (m *MockAgentClientForConnection) UninstallApp(ctx context.Context, agentID, deviceID, packageName string) error {
+	args := m.Called(ctx, agentID, deviceID, packageName)
+	return args.Error(0)
+}
+
+func (m *MockAgentClientForConnection) ListApps(ctx context.Context, agentID, deviceID string) (map[string]interface{}, error) {
+	args := m.Called(ctx, agentID, deviceID)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(map[string]interface{}), args.Error(1)
 }
 
 func TestDeviceConnectionService_ConnectDevice(t *testing.T) {
@@ -444,15 +568,13 @@ func TestDeviceConnectionService_PickColor(t *testing.T) {
 	mockAgentMgr.On("Client").Return(mockAgentClient)
 	mockAgentClient.On("PickColor", mock.Anything, "agent-001", "device-001", 100, 200).Return(&agent.PickColorResponse{
 		Success: true,
-		Color:   "#FF5733",
-		X:       100,
-		Y:       200,
+		Color:   &agent.ColorInfo{Hex: "#FF5733", RGB: []int{255, 87, 51}, X: 100, Y: 200},
 	}, nil)
 
 	result, err := svc.PickColor(context.Background(), deviceID, userID, 100, 200)
 
 	assert.NoError(t, err)
-	assert.Equal(t, "#FF5733", result.Color)
+	assert.Equal(t, "#FF5733", result.Color.Hex)
 	mockDeviceRepo.AssertExpectations(t)
 }
 

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
-	"github.com/cloudphone/api-gateway/internal/repository"
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -14,11 +13,11 @@ import (
 
 // DeviceQueryService 设备查询服务（查询、列表、更新、标签/分组管理）
 type DeviceQueryService struct {
-	deviceRepo *repository.DeviceRepository
+	deviceRepo DeviceRepositoryInterface
 }
 
 // NewDeviceQueryService 创建设备查询服务
-func NewDeviceQueryService(deviceRepo *repository.DeviceRepository) *DeviceQueryService {
+func NewDeviceQueryService(deviceRepo DeviceRepositoryInterface) *DeviceQueryService {
 	return &DeviceQueryService{deviceRepo: deviceRepo}
 }
 

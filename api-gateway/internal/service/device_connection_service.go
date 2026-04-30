@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/model"
-	"github.com/cloudphone/api-gateway/internal/repository"
 	"github.com/cloudphone/api-gateway/pkg/agent"
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
 	"github.com/cloudphone/api-gateway/pkg/storage"
@@ -18,17 +17,17 @@ import (
 
 // DeviceConnectionService 设备连接服务（推流、输入控制、截图、取色、文件操作）
 type DeviceConnectionService struct {
-	deviceRepo   *repository.DeviceRepository
-	agentMgr     *agent.Manager
-	streamClient *StreamClient
+	deviceRepo   DeviceRepositoryInterface
+	agentMgr     AgentManagerInterface
+	streamClient StreamClientInterface
 	storage      storage.Storage
 }
 
 // NewDeviceConnectionService 创建设备连接服务
 func NewDeviceConnectionService(
-	deviceRepo *repository.DeviceRepository,
-	agentMgr *agent.Manager,
-	streamClient *StreamClient,
+	deviceRepo DeviceRepositoryInterface,
+	agentMgr AgentManagerInterface,
+	streamClient StreamClientInterface,
 ) *DeviceConnectionService {
 	return &DeviceConnectionService{
 		deviceRepo:   deviceRepo,
@@ -38,7 +37,7 @@ func NewDeviceConnectionService(
 }
 
 // SetStreamClient 设置 Stream 客户端
-func (s *DeviceConnectionService) SetStreamClient(client *StreamClient) {
+func (s *DeviceConnectionService) SetStreamClient(client StreamClientInterface) {
 	s.streamClient = client
 }
 

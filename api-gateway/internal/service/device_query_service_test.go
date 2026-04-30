@@ -7,6 +7,7 @@ import (
 	"github.com/cloudphone/api-gateway/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -62,7 +63,7 @@ func (m *MockDeviceRepositoryForQuery) Delete(ctx context.Context, id primitive.
 	return args.Error(0)
 }
 
-func (m *MockDeviceRepositoryForQuery) List(ctx context.Context, filter interface{}, page, pageSize int64) ([]*model.Device, int64, error) {
+func (m *MockDeviceRepositoryForQuery) List(ctx context.Context, filter bson.M, page, pageSize int64) ([]*model.Device, int64, error) {
 	args := m.Called(ctx, filter, page, pageSize)
 	if args.Get(0) == nil {
 		return nil, 0, args.Error(2)
