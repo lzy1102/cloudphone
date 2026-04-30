@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import Cookie from 'js-cookie'
 import { authApi, type User } from '@/api'
+import { appConfig } from '@/config'
 
 export const useUserStore = defineStore('user', () => {
   // 状态
@@ -30,7 +31,7 @@ export const useUserStore = defineStore('user', () => {
 
     // 保存 Token
     token.value = access_token
-    Cookie.set('token', access_token, { expires: 7 })
+    Cookie.set(appConfig.cookie.tokenName, access_token, { expires: appConfig.cookie.tokenExpires })
 
     // 保存用户信息
     user.value = userData
@@ -49,7 +50,7 @@ export const useUserStore = defineStore('user', () => {
     // 清除状态
     token.value = null
     user.value = null
-    Cookie.remove('token')
+    Cookie.remove(appConfig.cookie.tokenName)
   }
 
   // 获取用户信息
@@ -61,7 +62,7 @@ export const useUserStore = defineStore('user', () => {
 
   // 检查登录状态
   async function checkAuth() {
-    const savedToken = Cookie.get('token')
+    const savedToken = Cookie.get(appConfig.cookie.tokenName)
     if (!savedToken) {
       return false
     }
@@ -74,7 +75,7 @@ export const useUserStore = defineStore('user', () => {
     } catch (e) {
       token.value = null
       user.value = null
-      Cookie.remove('token')
+      Cookie.remove(appConfig.cookie.tokenName)
       return false
     }
   }

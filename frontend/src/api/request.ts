@@ -3,11 +3,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import NProgress from 'nprogress'
 import Cookie from 'js-cookie'
 import router from '@/router'
+import { appConfig } from '@/config'
 
-// 创建 axios 实例
 const service: AxiosInstance = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '/api/v1',
-  timeout: 30000,
+  baseURL: appConfig.api.baseURL,
+  timeout: appConfig.api.timeout,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -22,7 +22,7 @@ service.interceptors.request.use(
       delete config.headers['Content-Type']
     }
 
-    const token = Cookie.get('token')
+    const token = Cookie.get(appConfig.cookie.tokenName)
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -61,7 +61,7 @@ service.interceptors.response.use(
       switch (response.status) {
         case 401:
           // 未授权，跳转登录
-          Cookie.remove('token')
+          Cookie.remove(appConfig.cookie.tokenName)
           ElMessageBox.confirm('登录已过期，请重新登录', '提示', {
             confirmButtonText: '重新登录',
             cancelButtonText: '取消',

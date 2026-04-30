@@ -116,14 +116,14 @@ func (r *ProxyRepository) Update(ctx context.Context, proxy *model.Proxy) error 
 		},
 	}
 
-	_, err := r.collection.UpdateByID(ctx, proxy.ID, update)
-	return err
+	result, err := r.collection.UpdateByID(ctx, proxy.ID, update)
+	return checkUpdateResult(result, err)
 }
 
 // Delete 删除代理
 func (r *ProxyRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // DeleteByUserID 删除用户的所有代理
@@ -143,8 +143,8 @@ func (r *ProxyRepository) UpdateUsageStatus(ctx context.Context, id primitive.Ob
 		},
 	}
 
-	_, err := r.collection.UpdateByID(ctx, id, update)
-	return err
+	result, err := r.collection.UpdateByID(ctx, id, update)
+	return checkUpdateResult(result, err)
 }
 
 // FindUnusedByUserID 查找用户未使用的代理

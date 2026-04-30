@@ -1,4 +1,5 @@
 import { request, ApiResponse, PageResponse } from './request'
+import { appConfig } from '@/config'
 
 // 类型定义
 export type DevicePlatform = 'android' | 'ios'
@@ -37,6 +38,40 @@ export interface DeviceGroup {
   name: string
   parent_id?: string
   created_at: string
+}
+
+export interface DeviceGroupTreeNode {
+  id: string
+  name: string
+  parent_id?: string
+  children?: DeviceGroupTreeNode[]
+  device_count?: number
+  created_at: string
+}
+
+export interface RecordingInfo {
+  id: string
+  device_id: string
+  file_name: string
+  file_size: number
+  duration: number
+  created_at: string
+  url?: string
+}
+
+export interface DeviceFileInfo {
+  name: string
+  path: string
+  is_dir: boolean
+  size: number
+  modified: string
+  permissions?: string
+}
+
+export interface FileUploadResult {
+  path: string
+  size: number
+  message: string
 }
 
 export interface DeviceMetrics {
@@ -205,7 +240,7 @@ export const deviceApi = {
 
   // 获取截图
   getScreenshotUrl(deviceId: string): string {
-    return `/api/v1/devices/${deviceId}/screenshot?t=${Date.now()}`
+    return `${appConfig.api.baseURL}/devices/${deviceId}/screenshot?t=${Date.now()}`
   },
 
   // 开始录制
@@ -219,7 +254,7 @@ export const deviceApi = {
   },
 
   // 获取录制列表
-  getRecordings(deviceId: string): Promise<ApiResponse<any[]>> {
+  getRecordings(deviceId: string): Promise<ApiResponse<RecordingInfo[]>> {
     return request.get(`/devices/${deviceId}/recordings`)
   },
 
@@ -262,19 +297,19 @@ export const deviceApi = {
   },
 
   // 列出文件
-  listFiles(deviceId: string, dir: string): Promise<ApiResponse<any[]>> {
+  listFiles(deviceId: string, dir: string): Promise<ApiResponse<DeviceFileInfo[]>> {
     return request.get(`/devices/${deviceId}/files`, { params: { dir } })
   },
 
   // 上传文件到设备
-  uploadFileToDevice(deviceId: string, file: File, remotePath?: string): Promise<ApiResponse<any>> {
+  uploadFileToDevice(deviceId: string, file: File, remotePath?: string): Promise<ApiResponse<FileUploadResult>> {
     const formData = new FormData()
     formData.append('file', file)
     if (remotePath) {
       formData.append('path', remotePath)
     }
     return request.post(`/devices/${deviceId}/files/upload`, formData, {
-      timeout: 600000,
+      timeout: appConfig.api.uploadTimeout,
     })
   },
 
@@ -333,7 +368,7 @@ export const deviceGroupApi = {
   },
 
   // 获取分组树
-  getTree(): Promise<ApiResponse<any[]>> {
+  getTree(): Promise<ApiResponse<DeviceGroupTreeNode[]>> {
     return request.get('/device-groups/tree')
   },
 

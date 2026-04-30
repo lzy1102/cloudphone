@@ -4,6 +4,7 @@
  */
 
 import { TouchEvent, KeyEvent, TextEvent, ScrollEvent } from './websocket'
+import { appConfig } from '@/config'
 
 // 消息类型
 export enum WebRTCMessageType {
@@ -28,20 +29,7 @@ export interface WebRTCConfig {
 }
 
 // 默认 ICE 服务器配置（优先使用中国服务器）
-const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
-  // === 中国 STUN 服务器 ===
-  { urls: 'stun:stun.miwifi.com:3478' },           // 小米/阿里云
-  { urls: 'stun:stun.messenger.mia.com:3478' },    // 网易
-  { urls: 'stun:stun.callwithus.com:3478' },       // 中国电信
-  // === 全球 STUN 服务器 (回退) ===
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun3.l.google.com:19302' },
-  { urls: 'stun:stun4.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-  { urls: 'stun:global.stun.twilio.com:3478' },
-]
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = appConfig.webrtc.iceServers
 
 // 客户端选项
 export interface WebRTCClientOptions {
@@ -103,8 +91,8 @@ export class WebRTCDeviceClient {
 
   constructor(options: WebRTCClientOptions) {
     this.options = {
-      apiUrl: '/api/webrtc',
-      connectionTimeout: 10000,
+      apiUrl: appConfig.api.webrtcURL,
+      connectionTimeout: appConfig.webrtc.connectionTimeout,
       iceServers: DEFAULT_ICE_SERVERS,
       ...options,
     }
@@ -372,7 +360,7 @@ export class WebRTCDeviceClient {
       setTimeout(() => {
         this.pc?.removeEventListener('icegatheringstatechange', checkState)
         resolve()
-      }, 5000)
+      }, appConfig.webrtc.iceGatheringTimeout)
     })
   }
 
@@ -412,7 +400,7 @@ export class WebRTCDeviceClient {
     }
 
     // 每 30 秒发送心跳
-    this.statsInterval = setInterval(sendPing, 30000)
+    this.statsInterval = setInterval(sendPing, appConfig.webrtc.heartbeatInterval)
   }
 
   /**
@@ -460,7 +448,7 @@ export class WebRTCDeviceClient {
       } catch (error) {
         console.error('[WebRTC] Failed to get stats:', error)
       }
-    }, 1000)
+    }, appConfig.webrtc.statsInterval)
   }
 
   /**

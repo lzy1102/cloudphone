@@ -105,8 +105,8 @@ func (r *RecycleRepository) FindExpired(ctx context.Context) ([]*model.RecycleIt
 
 // Delete 删除回收站记录
 func (r *RecycleRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // DeleteByID 根据 ID 删除回收站记录

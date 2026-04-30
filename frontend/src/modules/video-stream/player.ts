@@ -3,6 +3,7 @@ import { FrameDecoder } from '@/utils/frameDecoder'
 import { UnifiedDeviceClient, createUnifiedDeviceClient } from '@/utils/deviceConnection'
 import { buildSecureWsUrl } from '@/utils/wsSecurity'
 import type { VideoFrame } from '@/utils/websocket'
+import { appConfig } from '@/config'
 
 type EventCallback = (...args: any[]) => void
 
@@ -241,8 +242,8 @@ export class VideoStreamPlayer {
     }
 
     this._decoder = new FrameDecoder(this._canvas, {
-      targetLatency: 30,
-      maxLatency: 50,
+      targetLatency: appConfig.decoder.targetLatency,
+      maxLatency: appConfig.decoder.maxLatency,
       enableDropping: true,
       monitorStats: true,
     })
@@ -311,7 +312,7 @@ export class VideoStreamPlayer {
         videoHeight: this._videoHeight,
       }
       this.emit('stats', stats)
-    }, 1000)
+    }, appConfig.webrtc.statsInterval)
   }
 
   private _stopStatsLoop(): void {

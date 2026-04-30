@@ -65,14 +65,14 @@ func (r *DeviceRepository) Update(ctx context.Context, device *model.Device) err
 	filter := bson.M{"_id": device.ID}
 	update := bson.M{"$set": device}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Delete 删除设备
 func (r *DeviceRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // DeleteByUserID 删除用户的所有设备
@@ -176,8 +176,8 @@ func (r *DeviceRepository) UpdateStatus(ctx context.Context, id primitive.Object
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // UpdateAgentInfo 更新 Agent 信息
@@ -190,8 +190,8 @@ func (r *DeviceRepository) UpdateAgentInfo(ctx context.Context, id primitive.Obj
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // AddTag 添加标签
@@ -202,8 +202,8 @@ func (r *DeviceRepository) AddTag(ctx context.Context, id primitive.ObjectID, ta
 		"$set":      bson.M{"updated_at": time.Now()},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // RemoveTag 移除标签
@@ -214,8 +214,8 @@ func (r *DeviceRepository) RemoveTag(ctx context.Context, id primitive.ObjectID,
 		"$set":  bson.M{"updated_at": time.Now()},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // MoveToGroup 移动到分组
@@ -228,8 +228,8 @@ func (r *DeviceRepository) MoveToGroup(ctx context.Context, id primitive.ObjectI
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // BatchUpdateStatus 批量更新状态
@@ -312,14 +312,14 @@ func (r *DeviceRepository) UpdateGroup(ctx context.Context, group *model.DeviceG
 	filter := bson.M{"_id": group.ID}
 	update := bson.M{"$set": group}
 
-	_, err := r.collection.Database().Collection(database.CollectionDeviceGroups).UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.Database().Collection(database.CollectionDeviceGroups).UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // DeleteGroup 删除分组
 func (r *DeviceRepository) DeleteGroup(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.Database().Collection(database.CollectionDeviceGroups).DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.Database().Collection(database.CollectionDeviceGroups).DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // CountByGroupID 统计分组下的设备数量

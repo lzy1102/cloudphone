@@ -4,6 +4,7 @@
  */
 
 import { VideoFrame } from './websocket'
+import { appConfig } from '@/config'
 
 /**
  * 延迟统计
@@ -46,11 +47,11 @@ export interface FrameDecoderConfig {
  * 默认配置
  */
 const DEFAULT_CONFIG: FrameDecoderConfig = {
-  targetLatency: 30,
-  maxLatency: 50,
+  targetLatency: appConfig.decoder.targetLatency,
+  maxLatency: appConfig.decoder.maxLatency,
   enableDropping: true,
   monitorStats: true,
-  maxBufferSize: 4,
+  maxBufferSize: appConfig.decoder.maxBufferSize,
   usePerformanceNow: true,
   enableFrameBuffer: false,  // 暂时禁用，等待进一步测试
 }

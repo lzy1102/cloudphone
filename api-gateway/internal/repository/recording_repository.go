@@ -109,14 +109,14 @@ func (r *RecordingRepository) Update(ctx context.Context, recording *model.Recor
 	filter := bson.M{"_id": recording.ID}
 	update := bson.M{"$set": recording}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Delete 删除录制
 func (r *RecordingRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // DeleteByDeviceID 删除设备的所有录制

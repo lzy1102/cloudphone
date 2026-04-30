@@ -68,8 +68,8 @@ func (r *FileRepository) CountByDeviceID(ctx context.Context, deviceID primitive
 
 // Delete 删除文件
 func (r *FileRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // DeleteByDeviceID 删除设备的所有文件

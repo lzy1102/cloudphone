@@ -77,6 +77,33 @@ export interface QuotaPurchaseResponse {
   cost_minutes: number
 }
 
+export interface BillingSession {
+  id: string
+  user_id: string
+  device_id: string
+  start_time: string
+  end_time?: string
+  duration_minutes: number
+  cost_minutes: number
+  status: 'active' | 'completed' | 'interrupted'
+}
+
+export interface SubUser {
+  id: string
+  username: string
+  email: string
+  status: 'active' | 'suspended'
+  balance_minutes: number
+  created_at: string
+}
+
+export interface SubUserCreateResult {
+  id: string
+  username: string
+  email: string
+  message: string
+}
+
 // API 方法
 export const billingApi = {
   // 获取余额
@@ -108,7 +135,7 @@ export const billingApi = {
   getSessions(params: {
     page?: number
     page_size?: number
-  }): Promise<ApiResponse<PageResponse<any>>> {
+  }): Promise<ApiResponse<PageResponse<BillingSession>>> {
     return request.get('/billing/sessions', { params })
   },
 
@@ -146,7 +173,7 @@ export const resellerApi = {
   },
 
   // 获取子用户
-  getSubUsers(): Promise<ApiResponse<any[]>> {
+  getSubUsers(): Promise<ApiResponse<SubUser[]>> {
     return request.get('/reseller/users')
   },
 
@@ -155,7 +182,7 @@ export const resellerApi = {
     username: string
     email: string
     password: string
-  }): Promise<ApiResponse<any>> {
+  }): Promise<ApiResponse<SubUserCreateResult>> {
     return request.post('/reseller/users', data)
   },
 }

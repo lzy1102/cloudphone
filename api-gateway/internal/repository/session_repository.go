@@ -70,7 +70,7 @@ func (r *SessionRepository) FindByUserID(ctx context.Context, userID primitive.O
 
 // UpdateLastUsed 更新最后使用时间
 func (r *SessionRepository) UpdateLastUsed(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.UpdateOne(ctx, bson.M{"_id": id}, bson.M{
+	result, err := r.collection.UpdateOne(ctx, bson.M{"_id": id}, bson.M{
 		"$set": bson.M{"last_used_at": time.Now()},
 	})
 	return err
@@ -78,8 +78,8 @@ func (r *SessionRepository) UpdateLastUsed(ctx context.Context, id primitive.Obj
 
 // Delete 删除会话
 func (r *SessionRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // DeleteByUserID 删除用户的所有会话

@@ -88,8 +88,8 @@ func (r *NotificationRepository) MarkAsRead(ctx context.Context, id primitive.Ob
 	filter := bson.M{"_id": id}
 	update := bson.M{"$set": bson.M{"is_read": true}}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // MarkAllAsReadByUserID 标记用户所有通知为已读
@@ -103,8 +103,8 @@ func (r *NotificationRepository) MarkAllAsReadByUserID(ctx context.Context, user
 
 // Delete 删除通知
 func (r *NotificationRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // DeleteOldByUserID 删除用户的旧通知

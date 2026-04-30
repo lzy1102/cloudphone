@@ -65,14 +65,14 @@ func (r *BackupRepository) Update(ctx context.Context, backup *model.Backup) err
 	filter := bson.M{"_id": backup.ID}
 	update := bson.M{"$set": backup}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Delete 删除备份
 func (r *BackupRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // List 列出备份
@@ -145,8 +145,8 @@ func (r *BackupRepository) UpdateStatus(ctx context.Context, id primitive.Object
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // UpdateStorageInfo 更新存储信息
@@ -161,8 +161,8 @@ func (r *BackupRepository) UpdateStorageInfo(ctx context.Context, id primitive.O
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // CountByUserID 统计用户备份数量
@@ -267,8 +267,8 @@ func (r *BackupRepository) UpdateType(ctx context.Context, id primitive.ObjectID
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // UpdateTypeAndStoragePath 更新备份类型和存储路径
@@ -282,8 +282,8 @@ func (r *BackupRepository) UpdateTypeAndStoragePath(ctx context.Context, id prim
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // FindByBackupID 根据 BackupID 查找备份
@@ -308,6 +308,6 @@ func (r *BackupRepository) UpdateStatusAndInfo(ctx context.Context, backupID str
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }

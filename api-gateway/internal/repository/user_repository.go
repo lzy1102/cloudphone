@@ -73,14 +73,14 @@ func (r *UserRepository) Update(ctx context.Context, user *model.User) error {
 	filter := bson.M{"_id": user.ID}
 	update := bson.M{"$set": user}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Delete 删除用户
 func (r *UserRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // List 列出用户
@@ -135,8 +135,8 @@ func (r *UserRepository) UpdateBalance(ctx context.Context, id primitive.ObjectI
 		"$set": bson.M{"updated_at": time.Now()},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // UpdatePassword 更新密码
@@ -149,8 +149,8 @@ func (r *UserRepository) UpdatePassword(ctx context.Context, id primitive.Object
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // UpdateEmailVerified 更新邮箱验证状态
@@ -163,8 +163,8 @@ func (r *UserRepository) UpdateEmailVerified(ctx context.Context, id primitive.O
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // AddSession 添加会话
@@ -178,8 +178,8 @@ func (r *UserRepository) AddSession(ctx context.Context, userID primitive.Object
 		"$set":  bson.M{"updated_at": time.Now()},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // RemoveSession 移除会话
@@ -190,8 +190,8 @@ func (r *UserRepository) RemoveSession(ctx context.Context, userID, sessionID pr
 		"$set":  bson.M{"updated_at": time.Now()},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // RemoveAllSessions 移除所有会话（登出所有设备）
@@ -204,8 +204,8 @@ func (r *UserRepository) RemoveAllSessions(ctx context.Context, userID primitive
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Enable2FA 启用双因素认证
@@ -219,8 +219,8 @@ func (r *UserRepository) Enable2FA(ctx context.Context, userID primitive.ObjectI
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Disable2FA 禁用双因素认证
@@ -234,8 +234,8 @@ func (r *UserRepository) Disable2FA(ctx context.Context, userID primitive.Object
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // UpdateLastLogin 更新最后登录时间
@@ -249,8 +249,8 @@ func (r *UserRepository) UpdateLastLogin(ctx context.Context, userID primitive.O
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Suspend 暂停用户
@@ -265,8 +265,8 @@ func (r *UserRepository) Suspend(ctx context.Context, id primitive.ObjectID, rea
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Activate 激活用户
@@ -280,8 +280,8 @@ func (r *UserRepository) Activate(ctx context.Context, id primitive.ObjectID) er
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // UpdateRole 更新用户角色
@@ -294,8 +294,8 @@ func (r *UserRepository) UpdateRole(ctx context.Context, id primitive.ObjectID, 
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // UpdateQuota 更新用户配额
@@ -308,8 +308,8 @@ func (r *UserRepository) UpdateQuota(ctx context.Context, id primitive.ObjectID,
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // VerifyEmail 验证邮箱
@@ -323,8 +323,8 @@ func (r *UserRepository) VerifyEmail(ctx context.Context, id primitive.ObjectID)
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // SetEmailVerifyToken 设置邮箱验证 Token
@@ -337,8 +337,8 @@ func (r *UserRepository) SetEmailVerifyToken(ctx context.Context, id primitive.O
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // FindByEmailVerifyToken 通过邮箱验证 Token 查找用户
@@ -362,8 +362,8 @@ func (r *UserRepository) SetPasswordResetToken(ctx context.Context, id primitive
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // FindByPasswordResetToken 通过密码重置 Token 查找用户
@@ -387,8 +387,8 @@ func (r *UserRepository) ClearPasswordResetToken(ctx context.Context, id primiti
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Set2FASecret 设置 2FA 密钥（不启用）
@@ -401,8 +401,8 @@ func (r *UserRepository) Set2FASecret(ctx context.Context, id primitive.ObjectID
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // UpdateNotificationSettings 更新通知设置
@@ -415,8 +415,8 @@ func (r *UserRepository) UpdateNotificationSettings(ctx context.Context, id prim
 		},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Collection 返回 MongoDB 集合（用于种子数据初始化）
@@ -432,8 +432,8 @@ func (r *UserRepository) IncrementStorageUsage(ctx context.Context, userID primi
 		"$set": bson.M{"updated_at": time.Now()},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // DecrementStorageUsage 减少存储使用量
@@ -444,8 +444,8 @@ func (r *UserRepository) DecrementStorageUsage(ctx context.Context, userID primi
 		"$set": bson.M{"updated_at": time.Now()},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // IncrementQuota 增加用户配额
@@ -467,6 +467,6 @@ func (r *UserRepository) IncrementQuota(ctx context.Context, userID primitive.Ob
 		"$set":  bson.M{"updated_at": time.Now()},
 	}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }

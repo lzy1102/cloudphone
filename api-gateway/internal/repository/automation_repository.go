@@ -104,13 +104,13 @@ func (r *AutomationRepository) UpdateScript(ctx context.Context, id primitive.Ob
 			"updated_at":  script.UpdatedAt,
 		},
 	}
-	_, err := r.scriptRepo.UpdateByID(ctx, id, update)
-	return err
+	result, err := r.scriptRepo.UpdateByID(ctx, id, update)
+	return checkUpdateResult(result, err)
 }
 
 func (r *AutomationRepository) DeleteScript(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.scriptRepo.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.scriptRepo.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 func (r *AutomationRepository) CountScriptsByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error) {
@@ -183,8 +183,8 @@ func (r *AutomationRepository) UpdateTaskStatus(ctx context.Context, id primitiv
 	case "completed", "failed", "cancelled":
 		update["$set"].(bson.M)["completed_at"] = now
 	}
-	_, err := r.taskRepo.UpdateByID(ctx, id, update)
-	return err
+	result, err := r.taskRepo.UpdateByID(ctx, id, update)
+	return checkUpdateResult(result, err)
 }
 
 func (r *AutomationRepository) CountRunningTasksByUserID(ctx context.Context, userID primitive.ObjectID) (int64, error) {
@@ -195,8 +195,8 @@ func (r *AutomationRepository) CountRunningTasksByUserID(ctx context.Context, us
 }
 
 func (r *AutomationRepository) DeleteTask(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.taskRepo.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.taskRepo.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // ==================== Schedule CRUD ====================
@@ -278,8 +278,8 @@ func (r *AutomationRepository) UpdateSchedule(ctx context.Context, id primitive.
 			"updated_at": schedule.UpdatedAt,
 		},
 	}
-	_, err := r.scheduleRepo.UpdateByID(ctx, id, update)
-	return err
+	result, err := r.scheduleRepo.UpdateByID(ctx, id, update)
+	return checkUpdateResult(result, err)
 }
 
 func (r *AutomationRepository) UpdateScheduleEnabled(ctx context.Context, id primitive.ObjectID, enabled bool) error {
@@ -289,8 +289,8 @@ func (r *AutomationRepository) UpdateScheduleEnabled(ctx context.Context, id pri
 			"updated_at": time.Now(),
 		},
 	}
-	_, err := r.scheduleRepo.UpdateByID(ctx, id, update)
-	return err
+	result, err := r.scheduleRepo.UpdateByID(ctx, id, update)
+	return checkUpdateResult(result, err)
 }
 
 func (r *AutomationRepository) UpdateScheduleLastRun(ctx context.Context, id primitive.ObjectID, nextRun time.Time) error {
@@ -301,13 +301,13 @@ func (r *AutomationRepository) UpdateScheduleLastRun(ctx context.Context, id pri
 			"updated_at":  time.Now(),
 		},
 	}
-	_, err := r.scheduleRepo.UpdateByID(ctx, id, update)
-	return err
+	result, err := r.scheduleRepo.UpdateByID(ctx, id, update)
+	return checkUpdateResult(result, err)
 }
 
 func (r *AutomationRepository) DeleteSchedule(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.scheduleRepo.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.scheduleRepo.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 func (r *AutomationRepository) DeleteSchedulesByDeviceID(ctx context.Context, deviceID primitive.ObjectID) error {

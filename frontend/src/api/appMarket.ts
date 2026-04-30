@@ -1,4 +1,5 @@
 import { request, ApiResponse, PageResponse } from './request'
+import { appConfig } from '@/config'
 
 export interface AppInfo {
   id: string
@@ -77,7 +78,7 @@ export const appMarketApi = {
   },
 
   // 轮询安装状态直到完成
-  async pollInstallTask(taskId: string, onProgress?: (task: InstallTask) => void, interval = 2000, timeout = 600000): Promise<InstallTask> {
+  async pollInstallTask(taskId: string, onProgress?: (task: InstallTask) => void, interval = appConfig.api.pollInterval, timeout = appConfig.api.pollTimeout): Promise<InstallTask> {
     const startTime = Date.now()
     let cancelled = false
     const promise = new Promise<InstallTask>((resolve, reject) => {

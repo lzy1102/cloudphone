@@ -83,14 +83,14 @@ func (r *APIKeyRepository) Update(ctx context.Context, apiKey *model.APIKey) err
 	filter := bson.M{"_id": apiKey.ID}
 	update := bson.M{"$set": apiKey}
 
-	_, err := r.collection.UpdateOne(ctx, filter, update)
-	return err
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
 }
 
 // Delete 删除 API Key
 func (r *APIKeyRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }
 
 // DeleteByUserID 删除用户的所有 API Keys

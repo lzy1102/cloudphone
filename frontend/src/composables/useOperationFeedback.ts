@@ -1,5 +1,6 @@
 import { ref, Ref } from 'vue'
 import { ElMessage, ElLoading, ElMessageBox } from 'element-plus'
+import { appConfig } from '@/config'
 
 interface OperationState {
   loading: boolean
@@ -83,7 +84,7 @@ export function useOperationFeedback() {
     // 显示成功消息
     ElMessage.success({
       message,
-      duration: 2000
+      duration: appConfig.feedback.successDuration
     })
   }
 
@@ -101,7 +102,7 @@ export function useOperationFeedback() {
     // 显示错误消息
     ElMessage.error({
       message: state?.solution ? `${message}: ${state.solution}` : message,
-      duration: 3000
+      duration: appConfig.feedback.errorDuration
     })
   }
 
@@ -173,7 +174,7 @@ export function useOperationFeedback() {
       title = '操作',
       successMessage = `${title}成功`,
       errorMessage = `${title}失败`,
-      timeout = 30000,
+      timeout = appConfig.feedback.operationTimeout,
       showProgress = false
     } = options
 
@@ -182,7 +183,7 @@ export function useOperationFeedback() {
     // 确保在200ms内显示反馈
     const feedbackTimeout = setTimeout(() => {
       showGlobalLoading(`${title}中...`)
-    }, 100) // 提前100ms显示，确保不超过200ms
+    }, appConfig.feedback.loadingDelay)
 
     try {
       // 设置操作超时
@@ -197,7 +198,7 @@ export function useOperationFeedback() {
       completeOperation(id, successMessage)
       
       // 延迟清除操作状态
-      setTimeout(() => clearOperation(id), 3000)
+      setTimeout(() => clearOperation(id), appConfig.feedback.successClearDelay)
       
       return result
     } catch (error) {
@@ -206,7 +207,7 @@ export function useOperationFeedback() {
       failOperation(id, error, errorMessage)
       
       // 延迟清除操作状态
-      setTimeout(() => clearOperation(id), 5000)
+      setTimeout(() => clearOperation(id), appConfig.feedback.errorClearDelay)
       
       return null
     }

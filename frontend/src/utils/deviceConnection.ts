@@ -5,6 +5,7 @@
 
 import { DeviceWebSocketClient, createDeviceClient, VideoFrame, TouchEvent, KeyEvent, TextEvent, ScrollEvent } from './websocket'
 import { WebRTCDeviceClient, createWebRTCClient, isWebRTCSupported, ConnectionStats as WebRTCStats } from './webrtc'
+import { appConfig } from '@/config'
 
 // 协议类型
 export type Protocol = 'webrtc' | 'websocket' | 'auto'
@@ -63,7 +64,7 @@ export class UnifiedDeviceClient {
   constructor(options: DeviceConnectionOptions) {
     this.options = {
       protocol: 'auto',
-      webrtcTimeout: 8000,
+      webrtcTimeout: appConfig.device.webrtcTimeout,
       preferWebRTC: true,
       ...options,
     }
@@ -215,7 +216,7 @@ export class UnifiedDeviceClient {
       if (!wsUrl) {
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
         const wsHost = window.location.host
-        wsUrl = `${wsProtocol}//${wsHost}/ws/device/${this.options.deviceId}`
+        wsUrl = `${wsProtocol}//${wsHost}${appConfig.api.wsBasePath}${this.options.deviceId}`
       }
 
       this.wsClient = createDeviceClient({

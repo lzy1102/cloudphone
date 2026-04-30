@@ -1,4 +1,5 @@
 import { request, ApiResponse, PageResponse } from './request'
+import { appConfig } from '@/config'
 
 export interface FileLibraryItem {
   id: string
@@ -35,7 +36,7 @@ export const fileLibraryApi = {
     const formData = new FormData()
     formData.append('file', file)
     return request.post('/files/upload', formData, {
-      timeout: 600000,
+      timeout: appConfig.api.uploadTimeout,
       onUploadProgress: onUploadProgress
         ? (progressEvent: any) => {
             const progress = progressEvent.total
@@ -67,7 +68,7 @@ export const fileLibraryApi = {
   ): Promise<ApiResponse<{ task_id: string; status: string; message: string }>> {
     return request.post(`/files/${id}/push`, {
       device_id: deviceId,
-      remote_path: remotePath || '/sdcard/Download/',
+      remote_path: remotePath || appConfig.device.defaultPushPath,
     })
   },
 
@@ -82,7 +83,7 @@ export const fileLibraryApi = {
   },
 
   // 轮询推送任务状态直到完成
-  async pollPushTask(taskId: string, onProgress?: (task: PushTask) => void, interval = 2000, timeout = 600000): Promise<PushTask> {
+  async pollPushTask(taskId: string, onProgress?: (task: PushTask) => void, interval = appConfig.api.pollInterval, timeout = appConfig.api.pollTimeout): Promise<PushTask> {
     const startTime = Date.now()
     let cancelled = false
     const promise = new Promise<PushTask>((resolve, reject) => {

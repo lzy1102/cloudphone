@@ -77,6 +77,6 @@ func (r *fileLibraryRepository) List(ctx context.Context, filter bson.M, page, p
 }
 
 func (r *fileLibraryRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
-	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
-	return err
+	result, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return checkDeleteResult(result, err)
 }

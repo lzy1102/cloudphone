@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, RouteRecordRaw } from 'vue-router'
 import NProgress from 'nprogress'
 import Cookie from 'js-cookie'
 import { useUserStore } from '@/stores/user'
+import { appConfig } from '@/config'
 
 // 路由配置
 export const constantRoutes: RouteRecordRaw[] = [
@@ -175,7 +176,7 @@ router.beforeEach(async (to, _from, next) => {
   document.title = `${to.meta.title || ''} - 云手机`
 
   // 检查登录状态
-  const token = Cookie.get('token')
+  const token = Cookie.get(appConfig.cookie.tokenName)
 
   if (!token) {
     // 未登录

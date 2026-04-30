@@ -2,6 +2,8 @@
  * WebSocket 客户端 - 用于设备流传输
  */
 
+import { appConfig } from '@/config'
+
 export enum MessageType {
   CONNECT = 'connect',
   DISCONNECT = 'disconnect',
@@ -90,8 +92,8 @@ export class DeviceWebSocketClient {
 
   constructor(options: WebSocketClientOptions) {
     this.options = {
-      reconnectInterval: 3000,
-      maxReconnectAttempts: 5,
+      reconnectInterval: appConfig.websocket.reconnectInterval,
+      maxReconnectAttempts: appConfig.websocket.maxReconnectAttempts,
       enableExponentialBackoff: true,
       fastReconnect: true,
       ...options,
@@ -341,7 +343,7 @@ export class DeviceWebSocketClient {
         this.send(MessageType.PING, {})
         this.lastPingTime = Date.now()
       }
-    }, 10000)
+    }, appConfig.websocket.heartbeatInterval)
   }
 
   /**
@@ -373,7 +375,7 @@ export class DeviceWebSocketClient {
     } else {
       console.log('[WebSocket] Page visible again, checking connection...')
       const timeSinceLastPing = Date.now() - this.lastPingTime
-      if (this.wasHidden && timeSinceLastPing > 30000) {
+      if (this.wasHidden && timeSinceLastPing > appConfig.websocket.pageHiddenTimeout) {
         console.log(`[WebSocket] Was hidden for ${timeSinceLastPing}ms, checking connection`)
         if (this.ws?.readyState === WebSocket.OPEN) {
           this.send(MessageType.PING, {})
@@ -422,11 +424,10 @@ export class DeviceWebSocketClient {
     this.clearReconnectTimer()
 
     // 计算重连延迟
-    let delay = this.options.reconnectInterval || 3000
+    let delay = this.options.reconnectInterval || appConfig.websocket.reconnectInterval
 
     if (this.options.enableExponentialBackoff) {
-      // 指数退避：延迟 = 基础延迟 * 2^(重连次数-1)
-      delay = Math.min(delay * Math.pow(2, this.reconnectAttempts - 1), 30000) // 最大 30 秒
+      delay = Math.min(delay * Math.pow(2, this.reconnectAttempts - 1), appConfig.websocket.maxBackoffDelay)
     }
 
     // 快速重连：首次断线立即重连
