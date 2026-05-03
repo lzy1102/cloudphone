@@ -287,7 +287,11 @@ def _create_block_handlers(device_manager) -> Dict[str, Callable]:
         offset_colors = params.get("offset_colors", "")
         region = params.get("region")
         threshold = params.get("threshold", 0.9)
-        pos = await matcher.find_multi_color(device_id, first_color, offset_colors, region, threshold)
+        ref_w, ref_h = 0, 0
+        dev = await device_manager.get_device(device_id)
+        if dev and dev.config:
+            ref_w, ref_h = dev.config.width, dev.config.height
+        pos = await matcher.find_multi_color(device_id, first_color, offset_colors, region, threshold, ref_width=ref_w, ref_height=ref_h)
         if pos is None:
             raise ValueError("Multi-color pattern not found on screen")
         return pos
@@ -299,8 +303,12 @@ def _create_block_handlers(device_manager) -> Dict[str, Callable]:
         threshold = params.get("threshold", 0.9)
         timeout = params.get("timeout", 0)
         interval = params.get("interval", 0.5)
+        ref_w, ref_h = 0, 0
+        dev = await device_manager.get_device(device_id)
+        if dev and dev.config:
+            ref_w, ref_h = dev.config.width, dev.config.height
         pos = await matcher.find_multi_color_loop(
-            device_id, first_color, offset_colors, region, threshold, timeout, interval
+            device_id, first_color, offset_colors, region, threshold, timeout, interval, ref_width=ref_w, ref_height=ref_h
         )
         if pos is None:
             raise TimeoutError("Multi-color pattern not found within timeout")
@@ -313,11 +321,46 @@ def _create_block_handlers(device_manager) -> Dict[str, Callable]:
         threshold = params.get("threshold", 0.9)
         timeout = params.get("timeout", 10.0)
         interval = params.get("interval", 0.5)
+        ref_w, ref_h = 0, 0
+        dev = await device_manager.get_device(device_id)
+        if dev and dev.config:
+            ref_w, ref_h = dev.config.width, dev.config.height
         found = await matcher.find_multi_color_and_tap(
-            device_id, first_color, offset_colors, region, threshold, timeout, interval
+            device_id, first_color, offset_colors, region, threshold, timeout, interval, ref_width=ref_w, ref_height=ref_h
         )
         if not found:
             raise TimeoutError(f"Multi-color pattern not found within {timeout}s, cannot tap")
+
+    async def cmp_color_ex(device_id: str, params: Dict) -> Optional[Tuple[int, int]]:
+        color_str = params.get("color_str", "")
+        sim = params.get("sim", 0.9)
+        region = params.get("region")
+        ref_w, ref_h = 0, 0
+        dev = await device_manager.get_device(device_id)
+        if dev and dev.config:
+            ref_w, ref_h = dev.config.width, dev.config.height
+        pos = await matcher.cmp_color_ex(device_id, color_str, sim=sim, region=region, ref_width=ref_w, ref_height=ref_h)
+        if pos is None:
+            raise ValueError("cmpColorEx pattern not found on screen")
+        return pos
+
+    async def tap_cmp_color_ex(device_id: str, params: Dict) -> None:
+        color_str = params.get("color_str", "")
+        sim = params.get("sim", 0.9)
+        region = params.get("region")
+        timeout = params.get("timeout", 10.0)
+        interval = params.get("interval", 0.5)
+        ref_w, ref_h = 0, 0
+        dev = await device_manager.get_device(device_id)
+        if dev and dev.config:
+            ref_w, ref_h = dev.config.width, dev.config.height
+        pos = await matcher.cmp_color_ex(device_id, color_str, sim=sim, region=region, ref_width=ref_w, ref_height=ref_h)
+        if pos is not None:
+            input_ctrl = await device_manager.get_input_controller(device_id)
+            if input_ctrl:
+                await input_ctrl.tap(pos[0], pos[1])
+        else:
+            raise TimeoutError(f"cmpColorEx pattern not found within {timeout}s, cannot tap")
 
     return {
         "tap": tap,
@@ -332,6 +375,8 @@ def _create_block_handlers(device_manager) -> Dict[str, Callable]:
         "find_multi_color": find_multi_color,
         "find_multi_color_loop": find_multi_color_loop,
         "tap_multi_color": tap_multi_color,
+        "cmp_color_ex": cmp_color_ex,
+        "tap_cmp_color_ex": tap_cmp_color_ex,
     }
 
 
@@ -447,6 +492,23 @@ async def tap_multi_color(first_color, offset_colors, region=None, threshold=0.9
     found = await _image_matcher.find_multi_color_and_tap(_device_id, first_color, offset_colors, region, threshold, timeout, interval)
     if not found:
         raise TimeoutError(f"Multi-color pattern not found within {{timeout}}s, cannot tap")
+
+async def cmp_color_ex(color_str, sim=0.9, region=None):
+    await _init_api()
+    pos = await _image_matcher.cmp_color_ex(_device_id, color_str, sim=sim, region=region)
+    if pos is None:
+        raise ValueError("cmpColorEx pattern not found on screen")
+    return pos
+
+async def tap_cmp_color_ex(color_str, sim=0.9, region=None, timeout=10.0, interval=0.5):
+    await _init_api()
+    pos = await _image_matcher.cmp_color_ex(_device_id, color_str, sim=sim, region=region)
+    if pos is not None:
+        input_ctrl = await _device_manager.get_input_controller(_device_id)
+        if input_ctrl:
+            await input_ctrl.tap(pos[0], pos[1])
+    else:
+        raise TimeoutError(f"cmpColorEx pattern not found within {{timeout}}s, cannot tap")
 
 async def main():
 {body}

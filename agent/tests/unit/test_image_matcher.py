@@ -503,3 +503,84 @@ def test_screenshot_cache():
     matcher._screenshot_cache["dev2"] = (0.0, np.zeros((100, 100, 3), dtype=np.uint8))
     matcher.invalidate_screenshot_cache()
     assert len(matcher._screenshot_cache) == 0
+
+
+@pytest.mark.asyncio
+async def test_pick_color_with_ref_resolution_scaling():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[50, 100] = (0, 0, 255)
+
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.pick_color("device-1", 200, 100, ref_width=600, ref_height=400)
+    assert result is not None
+    assert result["x"] == 100
+    assert result["y"] == 50
+    assert result["hex"] == "ff0000"
+
+
+@pytest.mark.asyncio
+async def test_pick_color_no_scaling_when_ref_matches():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[50, 100] = (0, 0, 255)
+
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.pick_color("device-1", 100, 50, ref_width=300, ref_height=200)
+    assert result is not None
+    assert result["x"] == 100
+    assert result["y"] == 50
+
+
+@pytest.mark.asyncio
+async def test_pick_color_no_scaling_when_ref_zero():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[50, 100] = (0, 0, 255)
+
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.pick_color("device-1", 100, 50, ref_width=0, ref_height=0)
+    assert result is not None
+    assert result["x"] == 100
+    assert result["y"] == 50
+
+
+@pytest.mark.asyncio
+async def test_pick_colors_with_ref_resolution_scaling():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[50, 100] = (0, 0, 255)
+    img[50, 120] = (0, 255, 0)
+
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.pick_colors("device-1", [(200, 100), (240, 100)], ref_width=600, ref_height=400)
+    assert result is not None
+    assert len(result["points"]) == 2
+    assert result["points"][0]["x"] == 100
+    assert result["points"][0]["y"] == 50
+    assert result["points"][1]["x"] == 120
+    assert result["points"][1]["y"] == 50
+
+
+@pytest.mark.asyncio
+async def test_find_multi_color_with_region_scaling():
+    img = np.zeros((200, 300, 3), dtype=np.uint8)
+    img[:] = (100, 100, 100)
+    img[50, 100] = (0, 0, 255)
+    img[50, 110] = (0, 255, 0)
+
+    dm = MockDeviceManager(screenshot=img)
+    matcher = ImageMatcher(dm)
+
+    result = await matcher.find_multi_color(
+        "device-1", "ff0000", "10|0|00ff00",
+        region=(0, 0, 600, 400),
+        threshold=0.9,
+        ref_width=600, ref_height=400,
+    )
+    assert result is not None
+    assert result == (100, 50)

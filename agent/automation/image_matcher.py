@@ -98,36 +98,25 @@ class ImageMatcher:
         color_tolerance: int = _DEFAULT_COLOR_TOLERANCE,
         similarity: int = _DEFAULT_SIMILARITY,
         find_all: bool = False,
+        ref_width: int = 0,
+        ref_height: int = 0,
     ) -> Optional[Tuple[int, int]]:
-        """
-        多点找色 - 在屏幕区域中查找颜色组合（向量化算法）
-
-        Args:
-            device_id: 设备 ID
-            first_color: 第一个颜色 (hex: "ffffff")
-            offset_colors: 偏移颜色字符串，格式: "dx1|dy1|color1|dx2|dy2|color2|..."
-            region: 搜索区域 (x, y, width, height)，None 表示全屏
-            threshold: 匹配阈值 (0.0-1.0)，偏移点匹配比例达到此值视为成功
-            color_tolerance: 颜色容差 (0-255)，每个 BGR 通道允许的偏差，默认 10
-            similarity: 步进采样 (1=逐像素, 2=每2像素采样, N=每N像素采样)，默认 1
-            find_all: True 返回所有匹配位置，False 返回第一个
-
-        Returns:
-            find_all=False: (x, y) 或 None
-            find_all=True: [(x1,y1), (x2,y2), ...] 或 []
-
-        Example:
-            await matcher.find_multi_color(
-                device_id,
-                "ffffff",
-                "-7|-15|a7a8a8|-31|-4|ffffff",
-                region=(0, 0, 1080, 1920),
-                color_tolerance=15,
-            )
-        """
         screenshot = await self._take_screenshot(device_id)
         if screenshot is None:
             return [] if find_all else None
+
+        h, w = screenshot.shape[:2]
+
+        if ref_width > 0 and ref_height > 0 and (ref_width != w or ref_height != h) and region:
+            sx = w / ref_width
+            sy = h / ref_height
+            region = (
+                int(region[0] * sx),
+                int(region[1] * sy),
+                int(region[2] * sx),
+                int(region[3] * sy),
+            )
+            logger.debug(f"find_multi_color: scaled region to {region} for screenshot {w}x{h}")
 
         return self._find_multi_color_in_image(
             screenshot, first_color, offset_colors, region, threshold,
@@ -145,30 +134,15 @@ class ImageMatcher:
         interval: float = 0.5,
         color_tolerance: int = _DEFAULT_COLOR_TOLERANCE,
         similarity: int = _DEFAULT_SIMILARITY,
+        ref_width: int = 0,
+        ref_height: int = 0,
     ) -> Optional[Tuple[int, int]]:
-        """
-        多点找色循环 - 持续查找直到找到或超时
-
-        Args:
-            device_id: 设备 ID
-            first_color: 第一个颜色
-            offset_colors: 偏移颜色字符串
-            region: 搜索区域
-            threshold: 匹配阈值
-            timeout: 超时时间（秒），0 表示无限循环
-            interval: 每次查找间隔（秒）
-            color_tolerance: 颜色容差
-            similarity: 步进采样
-
-        Returns:
-            匹配位置的 (x, y) 或 None
-        """
         start_time = time.monotonic()
 
         while True:
             pos = await self.find_multi_color(
                 device_id, first_color, offset_colors, region, threshold,
-                color_tolerance, similarity,
+                color_tolerance, similarity, ref_width=ref_width, ref_height=ref_height,
             )
             if pos:
                 return pos
@@ -190,18 +164,14 @@ class ImageMatcher:
         interval: float = 0.5,
         color_tolerance: int = _DEFAULT_COLOR_TOLERANCE,
         similarity: int = _DEFAULT_SIMILARITY,
+        ref_width: int = 0,
+        ref_height: int = 0,
     ) -> bool:
-        """
-        多点找色并点击 - 持续查找直到找到并点击
-
-        Returns:
-            True 如果找到并点击成功
-        """
         start_time = time.monotonic()
         while (time.monotonic() - start_time) < timeout:
             pos = await self.find_multi_color(
                 device_id, first_color, offset_colors, region, threshold,
-                color_tolerance, similarity,
+                color_tolerance, similarity, ref_width=ref_width, ref_height=ref_height,
             )
             if pos:
                 await self._device_manager.tap(device_id, pos[0], pos[1])
@@ -212,29 +182,75 @@ class ImageMatcher:
         logger.warning(f"find_multi_color_and_tap: not found within {timeout}s")
         return False
 
+    async def cmp_color_ex(
+        self,
+        device_id: str,
+        color_str: str,
+        sim: float = 0.9,
+        region: Optional[Tuple[int, int, int, int]] = None,
+        color_tolerance: int = _DEFAULT_COLOR_TOLERANCE,
+        ref_width: int = 0,
+        ref_height: int = 0,
+    ) -> Optional[Tuple[int, int]]:
+        points = self._parse_cmp_color_str(color_str)
+        if not points:
+            logger.error(f"cmp_color_ex: invalid color_str: {color_str}")
+            return None
+
+        first_x, first_y, first_bgr_hex = points[0]
+        first_rgb_hex = first_bgr_hex[4:6] + first_bgr_hex[2:4] + first_bgr_hex[0:2]
+
+        offset_parts = []
+        for px, py, bgr_hex in points[1:]:
+            rgb_hex = bgr_hex[4:6] + bgr_hex[2:4] + bgr_hex[0:2]
+            dx = px - first_x
+            dy = py - first_y
+            offset_parts.append(f"{dx}|{dy}|{rgb_hex}")
+
+        offset_colors = "|".join(offset_parts)
+
+        return await self.find_multi_color(
+            device_id, first_rgb_hex, offset_colors, region, sim,
+            color_tolerance=color_tolerance, ref_width=ref_width, ref_height=ref_height,
+        )
+
+    def _parse_cmp_color_str(self, color_str: str) -> List[Tuple[int, int, str]]:
+        result = []
+        for part in color_str.split(','):
+            part = part.strip()
+            fields = part.split('|')
+            if len(fields) != 3:
+                continue
+            try:
+                x = int(fields[0])
+                y = int(fields[1])
+                color = fields[2].strip().lower()
+                if not re.match(r'^[0-9a-f]{6}$', color):
+                    continue
+                result.append((x, y, color))
+            except ValueError:
+                continue
+        return result
+
     async def pick_color(
         self,
         device_id: str,
         x: int,
         y: int,
+        ref_width: int = 0,
+        ref_height: int = 0,
     ) -> Optional[Dict[str, any]]:
-        """
-        取色 - 获取屏幕指定位置的像素颜色
-
-        Args:
-            device_id: 设备 ID
-            x: X 坐标
-            y: Y 坐标
-
-        Returns:
-            {"hex": "aabbcc", "rgb": [170, 187, 204], "bgr": [204, 187, 170], "x": x, "y": y}
-            或 None
-        """
         screenshot = await self._take_screenshot(device_id)
         if screenshot is None:
             return None
 
         h, w = screenshot.shape[:2]
+
+        if ref_width > 0 and ref_height > 0 and (ref_width != w or ref_height != h):
+            x = int(x * w / ref_width)
+            y = int(y * h / ref_height)
+            logger.debug(f"pick_color: scaled coords from ref {ref_width}x{ref_height} to screenshot {w}x{h}: ({x}, {y})")
+
         if x < 0 or y < 0 or x >= w or y >= h:
             logger.warning(f"pick_color: ({x}, {y}) out of bounds ({w}x{h})")
             return None
@@ -254,24 +270,9 @@ class ImageMatcher:
         self,
         device_id: str,
         points: List[Tuple[int, int]],
+        ref_width: int = 0,
+        ref_height: int = 0,
     ) -> Dict[str, any]:
-        """
-        多点取色 - 获取屏幕多个位置的像素颜色，并生成 offset_colors 格式
-
-        Args:
-            device_id: 设备 ID
-            points: 坐标列表 [(x1,y1), (x2,y2), ...]，第一个点为基准点
-
-        Returns:
-            {
-                "first_color": "aabbcc",
-                "offset_colors": "dx1|dy1|hex1|dx2|dy2|hex2|...",
-                "points": [
-                    {"x": x, "y": y, "hex": "aabbcc", "rgb": [r,g,b], "dx": 0, "dy": 0},
-                    ...
-                ]
-            }
-        """
         if not points:
             return {}
 
@@ -280,11 +281,24 @@ class ImageMatcher:
             return {}
 
         h, w = screenshot.shape[:2]
-        base_x, base_y = points[0]
+
+        scale_x = w / ref_width if ref_width > 0 and ref_width != w else 1.0
+        scale_y = h / ref_height if ref_height > 0 and ref_height != h else 1.0
+
+        if scale_x != 1.0 or scale_y != 1.0:
+            logger.debug(f"pick_colors: scaling coords from ref {ref_width}x{ref_height} to screenshot {w}x{h}")
+
+        scaled_points = []
+        for px, py in points:
+            sx = int(px * scale_x)
+            sy = int(py * scale_y)
+            scaled_points.append((sx, sy))
+
+        base_x, base_y = scaled_points[0]
         result_points = []
         offset_parts = []
 
-        for i, (px, py) in enumerate(points):
+        for i, (px, py) in enumerate(scaled_points):
             if px < 0 or py < 0 or px >= w or py >= h:
                 logger.warning(f"pick_colors: ({px}, {py}) out of bounds ({w}x{h})")
                 continue

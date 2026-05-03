@@ -22,6 +22,8 @@ class CommandHandler:
         self._bus = message_bus
         from control.app_manager import AppManager
         self._app_manager = AppManager(device_manager)
+        from automation.image_matcher import ImageMatcher
+        self._image_matcher = ImageMatcher(device_manager)
 
     async def handle(self, msg: Msg) -> None:
         """处理命令"""
@@ -916,9 +918,12 @@ class CommandHandler:
             return {"success": False, "error": "device_id, x, y are required"}
 
         try:
-            from automation.image_matcher import ImageMatcher
-            matcher = ImageMatcher(self.device_manager)
-            result = await matcher.pick_color(device_id, int(x), int(y))
+            ref_w, ref_h = 0, 0
+            device = await self.device_manager.get_device(device_id)
+            if device and device.config:
+                ref_w, ref_h = device.config.width, device.config.height
+
+            result = await self._image_matcher.pick_color(device_id, int(x), int(y), ref_w, ref_h)
             if result is None:
                 logger.warning(f"pick_color returned None for device={device_id} x={x} y={y}")
                 return {"success": False, "error": "Failed to pick color"}
@@ -937,10 +942,13 @@ class CommandHandler:
             return {"success": False, "error": "device_id and points are required"}
 
         try:
-            from automation.image_matcher import ImageMatcher
-            matcher = ImageMatcher(self.device_manager)
+            ref_w, ref_h = 0, 0
+            device = await self.device_manager.get_device(device_id)
+            if device and device.config:
+                ref_w, ref_h = device.config.width, device.config.height
+
             coord_list = [(int(p.get("x", 0)), int(p.get("y", 0))) for p in points]
-            result = await matcher.pick_colors(device_id, coord_list)
+            result = await self._image_matcher.pick_colors(device_id, coord_list, ref_w, ref_h)
             if not result:
                 return {"success": False, "error": "Failed to pick colors"}
             return {"success": True, "data": result}
@@ -963,13 +971,17 @@ class CommandHandler:
             return {"success": False, "error": "device_id, first_color, offset_colors are required"}
 
         try:
-            from automation.image_matcher import ImageMatcher
-            matcher = ImageMatcher(self.device_manager)
-            result = await matcher.find_multi_color(
+            ref_w, ref_h = 0, 0
+            device = await self.device_manager.get_device(device_id)
+            if device and device.config:
+                ref_w, ref_h = device.config.width, device.config.height
+
+            result = await self._image_matcher.find_multi_color(
                 device_id, first_color, offset_colors,
                 region=region, threshold=threshold,
                 color_tolerance=color_tolerance, similarity=similarity,
                 find_all=find_all,
+                ref_width=ref_w, ref_height=ref_h,
             )
             if result is None or (isinstance(result, list) and not result):
                 return {"success": True, "found": False}
@@ -978,4 +990,33 @@ class CommandHandler:
             return {"success": True, "found": True, "x": result[0], "y": result[1]}
         except Exception as e:
             logger.error(f"find_multi_color failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def _handle_device_cmp_color_ex(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """多点比色 - 懒人精灵 cmpColorEx 兼容接口"""
+        device_id = data.get("device_id")
+        color_str = data.get("color_str", "")
+        sim = data.get("sim", 0.9)
+        region = data.get("region")
+        color_tolerance = data.get("color_tolerance", 10)
+
+        if not device_id or not color_str:
+            return {"success": False, "error": "device_id and color_str are required"}
+
+        try:
+            ref_w, ref_h = 0, 0
+            device = await self.device_manager.get_device(device_id)
+            if device and device.config:
+                ref_w, ref_h = device.config.width, device.config.height
+
+            result = await self._image_matcher.cmp_color_ex(
+                device_id, color_str, sim=sim,
+                region=region, color_tolerance=color_tolerance,
+                ref_width=ref_w, ref_height=ref_h,
+            )
+            if result is None:
+                return {"success": True, "found": False}
+            return {"success": True, "found": True, "x": result[0], "y": result[1]}
+        except Exception as e:
+            logger.error(f"cmp_color_ex failed: {e}")
             return {"success": False, "error": str(e)}

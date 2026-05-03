@@ -108,6 +108,7 @@ export interface PickColorResult {
   color: {
     hex: string
     rgb: [number, number, number]
+    bgr: [number, number, number]
     x: number
     y: number
   }
@@ -289,6 +290,7 @@ export const deviceApi = {
     duration?: number
     text?: string
     key_code?: number
+    coord_system?: 'normalized' | 'pixel'
   }): Promise<ApiResponse<{
     results: Record<string, string>
     errors: Record<string, string>
@@ -337,6 +339,15 @@ export const deviceApi = {
     color_tolerance?: number
   }): Promise<ApiResponse<FindMultiColorResult>> {
     return request.post(`/devices/${deviceId}/find-multi-color`, data)
+  },
+
+  cmpColorEx(deviceId: string, data: {
+    color_str: string
+    sim?: number
+    region?: number[]
+    color_tolerance?: number
+  }): Promise<ApiResponse<FindMultiColorResult>> {
+    return request.post(`/devices/${deviceId}/cmp-color-ex`, data)
   },
 
   // 设置剪贴板

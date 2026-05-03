@@ -93,14 +93,17 @@
               @disconnect="handleStreamDisconnect"
               @error="handleStreamError"
               @screenshot="handleScreenshot"
-            />
-            <ColorPickerOverlay
-              :active="colorPickerActive"
-              :device-id="deviceId"
-              :device-width="device?.config?.width || 720"
-              :device-height="device?.config?.height || 1280"
-              @save-script="handleSaveScript"
-            />
+            >
+              <template #overlay>
+                <ColorPickerOverlay
+                  :active="colorPickerActive"
+                  :device-id="deviceId"
+                  :device-width="device?.config?.width || 720"
+                  :device-height="device?.config?.height || 1280"
+                  @save-script="handleSaveScript"
+                />
+              </template>
+            </DeviceStreamPlayer>
           </div>
           <div v-else class="stream-placeholder">
             <el-icon :size="64" color="#909399"><VideoCamera /></el-icon>

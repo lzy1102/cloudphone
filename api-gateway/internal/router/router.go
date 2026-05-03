@@ -115,6 +115,7 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				devices.POST("/:id/pick-color", handlers.Device.PickColor)
 				devices.POST("/:id/pick-colors", handlers.Device.PickColors)
 				devices.POST("/:id/find-multi-color", handlers.Device.FindMultiColor)
+			devices.POST("/:id/cmp-color-ex", handlers.Device.CmpColorEx)
 				devices.POST("/:id/recording/start", handlers.Device.StartRecording)
 				devices.POST("/:id/recording/stop", handlers.Device.StopRecording)
 				devices.GET("/:id/recordings", handlers.Device.GetRecordings)

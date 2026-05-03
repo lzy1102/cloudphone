@@ -85,51 +85,53 @@
       <p>设备已断开</p>
       <el-button type="primary" @click="reconnect">重新连接</el-button>
     </div>
+
+    <slot name="overlay"></slot>
     </div>
 
     <!-- 控制栏 (视频下方，不遮挡视频) -->
     <div class="control-bar" v-show="connected">
-      <el-tooltip content="返回键" placement="top">
+      <el-tooltip content="返回键" placement="right">
         <el-button circle size="small" @click="sendBackKey">
           <el-icon><ArrowLeft /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="主页键" placement="top">
+      <el-tooltip content="主页键" placement="right">
         <el-button circle size="small" @click="sendHomeKey">
           <el-icon><HomeFilled /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="菜单键" placement="top">
+      <el-tooltip content="菜单键" placement="right">
         <el-button circle size="small" @click="sendMenuKey">
           <el-icon><Menu /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="截图" placement="top">
+      <el-tooltip content="截图" placement="right">
         <el-button circle size="small" @click="takeScreenshot">
           <el-icon><Camera /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="旋转屏幕" placement="top">
+      <el-tooltip content="旋转屏幕" placement="right">
         <el-button circle size="small" @click="rotateScreen">
           <el-icon><RefreshRight /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="粘贴到设备" placement="top">
+      <el-tooltip content="粘贴到设备" placement="right">
         <el-button circle size="small" @click="pasteToClipboard">
           <el-icon><CopyDocument /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="模拟定位" placement="top">
+      <el-tooltip content="模拟定位" placement="right">
         <el-button circle size="small" @click="showLocationDialog">
           <el-icon><Location /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="音量+" placement="top">
+      <el-tooltip content="音量+" placement="right">
         <el-button circle size="small" @click="sendVolumeUp">
           <el-icon><Microphone /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="音量-" placement="top">
+      <el-tooltip content="音量-" placement="right">
         <el-button circle size="small" @click="sendVolumeDown">
           <el-icon><Mute /></el-icon>
         </el-button>
@@ -943,12 +945,11 @@ defineExpose({
   overflow: visible;
   user-select: none;
   width: 100%;
-  max-width: 270px;
   margin: 0 auto;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
 }
 .device-player:focus {
   outline: 2px solid #409eff;
@@ -956,8 +957,10 @@ defineExpose({
 }
 .video-wrapper {
   position: relative;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   aspect-ratio: 9 / 16;
+  max-width: 360px;
   background: #000;
   border-radius: 8px;
   overflow: hidden;
@@ -1162,12 +1165,14 @@ defineExpose({
 }
 .control-bar {
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
-  padding: 4px 8px;
-  width: 100%;
-  gap: 8px;
-  flex-wrap: wrap;
+  padding: 8px 4px;
+  gap: 6px;
+  background: rgba(30, 30, 30, 0.95);
+  border-radius: 0 8px 8px 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
 }
 .stats-overlay {
   display: none;

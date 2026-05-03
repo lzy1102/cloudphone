@@ -26,6 +26,7 @@ type AgentClientInterface interface {
 	PickColor(ctx context.Context, agentID, deviceID string, x, y int) (*PickColorResponse, error)
 	PickColors(ctx context.Context, agentID, deviceID string, points []map[string]int) (*PickColorsResponse, error)
 	FindMultiColor(ctx context.Context, agentID, deviceID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*FindMultiColorResponse, error)
+	CmpColorEx(ctx context.Context, agentID, deviceID, colorStr string, region []int, sim float64, colorTolerance int) (*FindMultiColorResponse, error)
 	GetMetrics(ctx context.Context, agentID, deviceID string) (*MetricsResponse, error)
 	ConnectStream(ctx context.Context, agentID string, req *StreamConnectRequest) error
 	DisconnectStream(ctx context.Context, agentID, deviceID string) error
@@ -188,18 +189,12 @@ type PickColorPoint struct {
 
 // FindMultiColorResponse 多点找色响应
 type FindMultiColorResponse struct {
-	Success   bool       `json:"success"`
-	Found     bool       `json:"found"`
-	X         int        `json:"x,omitempty"`
-	Y         int        `json:"y,omitempty"`
-	Positions []Position `json:"positions,omitempty"`
-	Error     string     `json:"error,omitempty"`
-}
-
-// Position 坐标位置
-type Position struct {
-	X int `json:"0"`
-	Y int `json:"1"`
+	Success   bool     `json:"success"`
+	Found     bool     `json:"found"`
+	X         int      `json:"x,omitempty"`
+	Y         int      `json:"y,omitempty"`
+	Positions [][2]int `json:"positions,omitempty"`
+	Error     string   `json:"error,omitempty"`
 }
 
 // MetricsResponse 指标响应
@@ -401,6 +396,25 @@ func (c *Client) FindMultiColor(ctx context.Context, agentID, deviceID, firstCol
 	}
 	var resp FindMultiColorResponse
 	err := c.SendCommand(ctx, agentID, "device.find_multi_color", payload, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// CmpColorEx 多点比色 - 懒人精灵 cmpColorEx 兼容接口
+func (c *Client) CmpColorEx(ctx context.Context, agentID, deviceID, colorStr string, region []int, sim float64, colorTolerance int) (*FindMultiColorResponse, error) {
+	payload := map[string]interface{}{
+		"device_id":       deviceID,
+		"color_str":       colorStr,
+		"sim":             sim,
+		"color_tolerance": colorTolerance,
+	}
+	if len(region) == 4 {
+		payload["region"] = region
+	}
+	var resp FindMultiColorResponse
+	err := c.SendCommand(ctx, agentID, "device.cmp_color_ex", payload, &resp)
 	if err != nil {
 		return nil, err
 	}

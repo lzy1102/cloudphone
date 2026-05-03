@@ -528,28 +528,71 @@ func (h *DeviceHandler) FindMultiColor(c *gin.Context) {
 	}
 
 	var req struct {
-		FirstColor     string  `json:"first_color" binding:"required"`
-		OffsetColors   string  `json:"offset_colors" binding:"required"`
-		Region         []int   `json:"region"`
-		Threshold      float64 `json:"threshold"`
-		ColorTolerance int     `json:"color_tolerance"`
+		FirstColor     string   `json:"first_color" binding:"required"`
+		OffsetColors   string   `json:"offset_colors" binding:"required"`
+		Region         []int    `json:"region"`
+		Threshold      *float64 `json:"threshold"`
+		ColorTolerance *int     `json:"color_tolerance"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "参数错误: "+err.Error())
 		return
 	}
 
-	if req.Threshold == 0 {
-		req.Threshold = 0.9
+	threshold := 0.9
+	if req.Threshold != nil {
+		threshold = *req.Threshold
 	}
-	if req.ColorTolerance == 0 {
-		req.ColorTolerance = 10
+	colorTolerance := 10
+	if req.ColorTolerance != nil {
+		colorTolerance = *req.ColorTolerance
 	}
 
 	result, err := h.deviceService.FindMultiColor(
 		c.Request.Context(), id, userID,
 		req.FirstColor, req.OffsetColors, req.Region,
-		req.Threshold, req.ColorTolerance,
+		threshold, colorTolerance,
+	)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, result)
+}
+
+// CmpColorEx 多点比色 - 懒人精灵 cmpColorEx 兼容接口
+func (h *DeviceHandler) CmpColorEx(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	var req struct {
+		ColorStr       string   `json:"color_str" binding:"required"`
+		Sim            *float64 `json:"sim"`
+		Region         []int    `json:"region"`
+		ColorTolerance *int     `json:"color_tolerance"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	sim := 0.9
+	if req.Sim != nil {
+		sim = *req.Sim
+	}
+	colorTolerance := 10
+	if req.ColorTolerance != nil {
+		colorTolerance = *req.ColorTolerance
+	}
+
+	result, err := h.deviceService.CmpColorEx(
+		c.Request.Context(), id, userID,
+		req.ColorStr, req.Region, sim, colorTolerance,
 	)
 	if err != nil {
 		response.Error(c, err)

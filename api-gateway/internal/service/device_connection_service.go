@@ -180,7 +180,16 @@ func (s *DeviceConnectionService) PickColor(ctx context.Context, id, userID prim
 		return nil, apperrors.ErrDeviceNotRunning
 	}
 
-	return s.agentMgr.Client().PickColor(ctx, device.AgentID, device.DeviceID, x, y)
+	resp, err := s.agentMgr.Client().PickColor(ctx, device.AgentID, device.DeviceID, x, y)
+	if err != nil {
+		return nil, apperrors.ErrAgentUnavailable
+	}
+
+	if !resp.Success {
+		return nil, fmt.Errorf("pick color failed: %s", resp.Error)
+	}
+
+	return resp, nil
 }
 
 // PickColors 多点取色
@@ -194,7 +203,16 @@ func (s *DeviceConnectionService) PickColors(ctx context.Context, id, userID pri
 		return nil, apperrors.ErrDeviceNotRunning
 	}
 
-	return s.agentMgr.Client().PickColors(ctx, device.AgentID, device.DeviceID, points)
+	resp, err := s.agentMgr.Client().PickColors(ctx, device.AgentID, device.DeviceID, points)
+	if err != nil {
+		return nil, apperrors.ErrAgentUnavailable
+	}
+
+	if !resp.Success {
+		return nil, fmt.Errorf("pick colors failed: %s", resp.Error)
+	}
+
+	return resp, nil
 }
 
 // FindMultiColor 多点找色
@@ -208,7 +226,39 @@ func (s *DeviceConnectionService) FindMultiColor(ctx context.Context, id, userID
 		return nil, apperrors.ErrDeviceNotRunning
 	}
 
-	return s.agentMgr.Client().FindMultiColor(ctx, device.AgentID, device.DeviceID, firstColor, offsetColors, region, threshold, colorTolerance)
+	resp, err := s.agentMgr.Client().FindMultiColor(ctx, device.AgentID, device.DeviceID, firstColor, offsetColors, region, threshold, colorTolerance)
+	if err != nil {
+		return nil, apperrors.ErrAgentUnavailable
+	}
+
+	if !resp.Success {
+		return nil, fmt.Errorf("find multi color failed: %s", resp.Error)
+	}
+
+	return resp, nil
+}
+
+// CmpColorEx 多点比色 - 懒人精灵 cmpColorEx 兼容接口
+func (s *DeviceConnectionService) CmpColorEx(ctx context.Context, id, userID primitive.ObjectID, colorStr string, region []int, sim float64, colorTolerance int) (*agent.FindMultiColorResponse, error) {
+	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
+	if err != nil {
+		return nil, apperrors.ErrDeviceNotFound
+	}
+
+	if device.Status != model.DeviceStatusRunning {
+		return nil, apperrors.ErrDeviceNotRunning
+	}
+
+	resp, err := s.agentMgr.Client().CmpColorEx(ctx, device.AgentID, device.DeviceID, colorStr, region, sim, colorTolerance)
+	if err != nil {
+		return nil, apperrors.ErrAgentUnavailable
+	}
+
+	if !resp.Success {
+		return nil, fmt.Errorf("cmp color ex failed: %s", resp.Error)
+	}
+
+	return resp, nil
 }
 
 // Tap 点击设备
@@ -278,6 +328,7 @@ type BatchControlRequest struct {
 	Duration    int      `json:"duration,omitempty"`
 	Text        string   `json:"text,omitempty"`
 	KeyCode     int      `json:"key_code,omitempty"`
+	CoordSystem string   `json:"coord_system,omitempty"`
 }
 
 // BatchControlResponse 批量控制响应
@@ -312,11 +363,21 @@ func (s *DeviceConnectionService) BatchControl(ctx context.Context, userID primi
 			continue
 		}
 
+		x, y, x2, y2 := req.X, req.Y, req.X2, req.Y2
+		if req.CoordSystem == "normalized" {
+			if device.Config != nil && device.Config.Width > 0 && device.Config.Height > 0 {
+				x = int(float64(req.X) * float64(device.Config.Width) / 10000)
+				y = int(float64(req.Y) * float64(device.Config.Height) / 10000)
+				x2 = int(float64(req.X2) * float64(device.Config.Width) / 10000)
+				y2 = int(float64(req.Y2) * float64(device.Config.Height) / 10000)
+			}
+		}
+
 		switch req.ControlType {
 		case "touch":
-			err = s.agentMgr.Client().Tap(ctx, device.AgentID, device.DeviceID, req.X, req.Y)
+			err = s.agentMgr.Client().Tap(ctx, device.AgentID, device.DeviceID, x, y)
 		case "swipe":
-			err = s.agentMgr.Client().Swipe(ctx, device.AgentID, device.DeviceID, req.X, req.Y, req.X2, req.Y2, req.Duration)
+			err = s.agentMgr.Client().Swipe(ctx, device.AgentID, device.DeviceID, x, y, x2, y2, req.Duration)
 		case "key":
 			err = s.agentMgr.Client().KeyEvent(ctx, device.AgentID, device.DeviceID, req.KeyCode)
 		case "text":
