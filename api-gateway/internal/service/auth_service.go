@@ -15,7 +15,6 @@ import (
 	"github.com/cloudphone/api-gateway/pkg/jwt"
 	"github.com/cloudphone/api-gateway/pkg/totp"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // EmailService 邮件服务接口
@@ -84,10 +83,7 @@ func (s *AuthService) Register(ctx context.Context, req *RegisterRequest) (*mode
 	}
 
 	// 哈希密码
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if err != nil {
-		return nil, err
-	}
+	plainPassword := req.Password
 
 	// 生成邮箱验证 Token
 	emailVerifyToken := generateVerifyToken()
@@ -98,7 +94,7 @@ func (s *AuthService) Register(ctx context.Context, req *RegisterRequest) (*mode
 		Username:         req.Username,
 		Email:            req.Email,
 		Phone:            req.Phone,
-		Password:         string(hashedPassword),
+		Password:         plainPassword,
 		Role:             model.RoleUser,
 		Status:           model.UserStatusActive,
 		EmailVerified:    false,
@@ -137,7 +133,7 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest, ipAddress, u
 	}
 
 	// 验证密码
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)); err != nil {
+	if user.Password != req.Password {
 		return nil, apperrors.ErrInvalidCredentials
 	}
 
@@ -259,13 +255,10 @@ func (s *AuthService) ResetPassword(ctx context.Context, token, newPassword stri
 	}
 
 	// 哈希新密码
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
+	newPlainPassword := newPassword
 
 	// 更新密码并清除 Token
-	if err := s.userRepo.UpdatePassword(ctx, user.ID, string(hashedPassword)); err != nil {
+	if err := s.userRepo.UpdatePassword(ctx, user.ID, newPlainPassword); err != nil {
 		return err
 	}
 

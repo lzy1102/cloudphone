@@ -145,10 +145,31 @@ function goRegister() {
 
 .login-box {
   width: 400px;
+  max-width: 90vw;
   padding: 40px;
   background: #fff;
   border-radius: 10px;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+}
+
+@media (max-width: 480px) {
+  .login-box {
+    padding: 24px 20px;
+    border-radius: 8px;
+  }
+
+  .login-header {
+    margin-bottom: 20px;
+
+    .logo {
+      width: 48px;
+      height: 48px;
+    }
+
+    h1 {
+      font-size: 20px;
+    }
+  }
 }
 
 .login-header {

@@ -34,6 +34,7 @@ type DeviceQueryServiceInterface interface {
 	ListDevices(ctx context.Context, userID primitive.ObjectID, req *ListDevicesRequest) ([]*model.Device, int64, error)
 	GetDeviceByDeviceID(ctx context.Context, deviceID string) (*model.Device, error)
 	UpdateDeviceStatus(ctx context.Context, deviceID string, status string) error
+	UpdateDeviceStatusWithContainer(ctx context.Context, deviceID, status, containerID string, adbPort, streamPort int) error
 	BatchMoveToGroup(ctx context.Context, userID primitive.ObjectID, deviceIDs []primitive.ObjectID, groupID primitive.ObjectID) error
 	BatchAddTags(ctx context.Context, userID primitive.ObjectID, deviceIDs []primitive.ObjectID, tags []string) error
 	Clone(ctx context.Context, id, userID primitive.ObjectID, name string) (*model.Device, error)
@@ -95,10 +96,15 @@ var _ AppMarketServiceInterface = (*AppMarketService)(nil)
 type FileLibraryServiceInterface interface {
 	Upload(ctx context.Context, userID primitive.ObjectID, fileReader io.Reader, filename string, fileSize int64) (*model.FileLibraryItem, error)
 	List(ctx context.Context, userID primitive.ObjectID, req *ListFileLibraryRequest) ([]*model.FileLibraryItem, int64, error)
+	ListAll(ctx context.Context, req *ListFileLibraryRequest) ([]*model.FileLibraryItem, int64, error)
 	Delete(ctx context.Context, userID primitive.ObjectID, id primitive.ObjectID) error
+	DeleteAny(ctx context.Context, id primitive.ObjectID) error
 	FindByIDForUser(ctx context.Context, userID primitive.ObjectID, id primitive.ObjectID) (*model.FileLibraryItem, error)
 	PushToDevice(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceID primitive.ObjectID, remotePath string) (map[string]interface{}, error)
 	AsyncPushFile(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceIDStr string, remotePath string, taskMgr *BackgroundTaskManager) (*BackgroundTask, error)
+	UpdateCategory(ctx context.Context, userID primitive.ObjectID, id primitive.ObjectID, category string) error
+	UpdateCategoryAny(ctx context.Context, id primitive.ObjectID, category string) error
+	UpdateFileType(ctx context.Context, id primitive.ObjectID, fileType string) error
 }
 
 var _ FileLibraryServiceInterface = (*FileLibraryService)(nil)

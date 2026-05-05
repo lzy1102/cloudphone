@@ -125,6 +125,25 @@ func (s *DeviceQueryService) UpdateDeviceStatus(ctx context.Context, deviceID st
 	return s.deviceRepo.Update(ctx, device)
 }
 
+func (s *DeviceQueryService) UpdateDeviceStatusWithContainer(ctx context.Context, deviceID, status, containerID string, adbPort, streamPort int) error {
+	device, err := s.deviceRepo.FindByDeviceID(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	device.Status = status
+	if containerID != "" {
+		device.ContainerID = containerID
+	}
+	if adbPort > 0 {
+		device.ADBPort = adbPort
+	}
+	if streamPort > 0 {
+		device.StreamPort = streamPort
+	}
+	device.UpdatedAt = time.Now()
+	return s.deviceRepo.Update(ctx, device)
+}
+
 // BatchMoveToGroup 批量移动到分组
 func (s *DeviceQueryService) BatchMoveToGroup(ctx context.Context, userID primitive.ObjectID, deviceIDs []primitive.ObjectID, groupID primitive.ObjectID) error {
 	for _, id := range deviceIDs {

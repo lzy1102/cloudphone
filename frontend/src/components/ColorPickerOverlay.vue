@@ -57,11 +57,10 @@
       <span>{{ !picker.regionStart.value ? '点击设置选区左上角' : '点击设置选区右下角 · Esc取消' }}</span>
     </div>
 
-    <div v-if="picker.pickedPoints.value.length > 0" class="picked-points-panel"
-      :style="{ left: picker.panelX.value + 'px', top: picker.panelY.value + 'px' }"
-      @mousedown.stop="picker.startDrag">
+    <Teleport to="#color-picker-panel-target">
+    <div v-if="picker.pickedPoints.value.length > 0" class="picked-points-panel">
       <div class="panel-header">
-        <span class="drag-handle">⣿ 取色结果 ({{ picker.pickedPoints.value.length }})</span>
+        <span>取色结果 ({{ picker.pickedPoints.value.length }})</span>
         <el-button size="small" text type="danger" @click.stop="picker.clearPoints">
           <el-icon><Delete /></el-icon>
         </el-button>
@@ -160,6 +159,7 @@
         <el-button size="small" type="success" @click.stop="saveAsScript">保存为脚本</el-button>
       </div>
     </div>
+    </Teleport>
   </div>
 </template>
 
@@ -474,9 +474,8 @@ function saveAsScript() {
 }
 
 .picked-points-panel {
-  position: absolute;
-  width: 340px;
-  max-height: 85%;
+  width: 100%;
+  max-height: 70vh;
   background: rgba(255, 255, 255, 0.95);
   border-radius: 8px;
   box-shadow: 0 2px 12px rgba(0,0,0,0.15);
@@ -484,6 +483,7 @@ function saveAsScript() {
   z-index: 12;
   pointer-events: auto;
   user-select: none;
+  margin-bottom: 16px;
 }
 
 .panel-header {
@@ -494,13 +494,6 @@ function saveAsScript() {
   border-bottom: 1px solid #eee;
   font-weight: bold;
   font-size: 13px;
-  cursor: move;
-}
-
-.drag-handle {
-  cursor: move;
-  color: #909399;
-  letter-spacing: 1px;
 }
 
 .points-list {

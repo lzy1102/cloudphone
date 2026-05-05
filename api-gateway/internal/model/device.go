@@ -178,10 +178,10 @@ type ProxyTestResult struct {
 
 // AppCategory 应用分类
 type AppCategory struct {
-	ID   primitive.ObjectID `bson:"_id,omitempty" json:"id"`
-	Name string             `bson:"name" json:"name"`
-	Icon string             `bson:"icon" json:"icon"`
-	Sort int                `bson:"sort" json:"sort"`
+	ID   string `bson:"_id" json:"id"`
+	Name string `bson:"name" json:"name"`
+	Icon string `bson:"icon" json:"icon"`
+	Sort int    `bson:"sort" json:"sort"`
 }
 
 // App 应用
@@ -294,6 +294,8 @@ func (d *Device) ToBSON() bson.M {
 		"agent_id":       d.AgentID,
 		"agent_url":      d.AgentURL,
 		"container_id":   d.ContainerID,
+		"adb_port":       d.ADBPort,
+		"stream_port":    d.StreamPort,
 		"notes":          d.Notes,
 		"last_active_at": d.LastActive,
 		"created_at":     d.CreatedAt,

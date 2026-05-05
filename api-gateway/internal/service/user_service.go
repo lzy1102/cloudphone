@@ -9,7 +9,6 @@ import (
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // UserService 用户服务
@@ -53,17 +52,12 @@ func (s *UserService) ChangePassword(ctx context.Context, userID primitive.Objec
 	}
 
 	// 验证旧密码
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(oldPassword)); err != nil {
+	if user.Password != oldPassword {
 		return apperrors.ErrInvalidPassword
 	}
 
-	// 哈希新密码
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-
-	return s.userRepo.UpdatePassword(ctx, userID, string(hashedPassword))
+	// 更新密码
+	return s.userRepo.UpdatePassword(ctx, userID, newPassword)
 }
 
 // GetUsage 获取用户使用量
@@ -181,10 +175,7 @@ func (s *UserService) CreateSubUser(ctx context.Context, parentID primitive.Obje
 	}
 
 	// 哈希密码
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if err != nil {
-		return nil, err
-	}
+	plainPassword := req.Password
 
 	// 创建子用户
 	user := &model.User{
@@ -192,7 +183,7 @@ func (s *UserService) CreateSubUser(ctx context.Context, parentID primitive.Obje
 		Username:      req.Username,
 		Email:         req.Email,
 		Phone:         req.Phone,
-		Password:      string(hashedPassword),
+		Password:      plainPassword,
 		Role:          model.RoleUser,
 		Status:        model.UserStatusActive,
 		EmailVerified: false,

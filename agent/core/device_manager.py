@@ -286,12 +286,13 @@ class DeviceManager:
                 DeviceStatus.CREATING.value,
             )
 
-            asyncio.create_task(self._create_container(device))
+            auto_start = data.get("auto_start", False)
+            asyncio.create_task(self._create_container(device, auto_start=auto_start))
 
             logger.info(f"Device creating: {device.device_id}")
             return device
 
-    async def _create_container(self, device: Device) -> None:
+    async def _create_container(self, device: Device, auto_start: bool = False) -> None:
         try:
             settings = get_settings()
 
@@ -343,6 +344,13 @@ class DeviceManager:
             )
 
             logger.info(f"Container created for device: {device.device_id}")
+
+            if auto_start:
+                try:
+                    await self.start_device(device.device_id)
+                    logger.info(f"Auto-started device: {device.device_id}")
+                except Exception as start_err:
+                    logger.error(f"Auto-start failed for device {device.device_id}: {start_err}")
 
         except Exception as e:
             device.status = DeviceStatus.ERROR

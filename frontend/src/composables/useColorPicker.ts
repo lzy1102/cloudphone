@@ -1,4 +1,4 @@
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { deviceApi } from '@/api/device'
 import { getObjectFitContentRect } from '@/utils/coords'
@@ -81,12 +81,6 @@ export function useColorPicker(options: ColorPickerOptions) {
   const regionEnd = ref<{ screenX: number; screenY: number; deviceX: number; deviceY: number } | null>(null)
   const region = ref<RegionSelection | null>(null)
   const regionPreviewStyle = ref<Record<string, string>>({})
-
-  const panelX = ref(8)
-  const panelY = ref(8)
-  const dragging = ref(false)
-  const dragOffsetX = ref(0)
-  const dragOffsetY = ref(0)
 
   const cursorStyle = computed(() => ({
     left: `${cursorX.value}px`,
@@ -218,7 +212,20 @@ ${regionStr}        None,
       naturalW = imgRef.naturalWidth || deviceWidth
       naturalH = imgRef.naturalHeight || deviceHeight
     } else {
-      targetEl = overlay.parentElement?.querySelector('video, canvas') as HTMLElement | null
+      const parentEl = overlay.parentElement
+      if (parentEl) {
+        const allEls = parentEl.querySelectorAll('video, canvas')
+        for (let i = 0; i < allEls.length; i++) {
+          const el = allEls[i] as HTMLElement
+          if (el.offsetWidth > 0 || el.offsetHeight > 0 || (el instanceof HTMLCanvasElement && el.width > 0)) {
+            targetEl = el
+            break
+          }
+        }
+        if (!targetEl && allEls.length > 0) {
+          targetEl = allEls[allEls.length - 1] as HTMLElement
+        }
+      }
     }
 
     let contentX: number, contentY: number, contentW: number, contentH: number
@@ -254,9 +261,32 @@ ${regionStr}        None,
 
   function captureFrame() {
     const overlay = getOverlayEl()
-    const videoEl = overlay?.parentElement?.querySelector('video, canvas') as HTMLElement | null
     const deviceWidth = getDeviceWidth()
     const deviceHeight = getDeviceHeight()
+
+    if (!overlay) {
+      ElMessage.error('未找到取色器覆盖层')
+      return
+    }
+
+    const parentEl = overlay.parentElement
+    if (!parentEl) {
+      ElMessage.error('未找到父容器')
+      return
+    }
+
+    let videoEl: HTMLElement | null = null
+    const allVideoEls = parentEl.querySelectorAll('video, canvas')
+    for (let i = 0; i < allVideoEls.length; i++) {
+      const el = allVideoEls[i] as HTMLElement
+      if (el.offsetWidth > 0 || el.offsetHeight > 0 || (el instanceof HTMLCanvasElement && el.width > 0)) {
+        videoEl = el
+        break
+      }
+    }
+    if (!videoEl && allVideoEls.length > 0) {
+      videoEl = allVideoEls[allVideoEls.length - 1] as HTMLElement
+    }
 
     if (!videoEl) {
       ElMessage.error('未找到视频元素')
@@ -596,37 +626,6 @@ ${regionStr}        None,
     }
   }
 
-  function startDrag(e: MouseEvent) {
-    const target = e.target as HTMLElement
-    if (target.closest('.panel-header') && !target.closest('button') && !target.closest('.el-button')) {
-      dragging.value = true
-      const panel = target.closest('.picked-points-panel') as HTMLElement
-      if (panel) {
-        const rect = panel.getBoundingClientRect()
-        dragOffsetX.value = e.clientX - rect.left
-        dragOffsetY.value = e.clientY - rect.top
-      }
-      e.preventDefault()
-    }
-  }
-
-  function onDrag(e: MouseEvent) {
-    if (!dragging.value) return
-    const overlay = getOverlayEl()
-    if (!overlay) return
-    const rect = overlay.getBoundingClientRect()
-    let newX = e.clientX - rect.left - dragOffsetX.value
-    let newY = e.clientY - rect.top - dragOffsetY.value
-    newX = Math.max(0, Math.min(newX, rect.width - 260))
-    newY = Math.max(0, Math.min(newY, rect.height - 100))
-    panelX.value = newX
-    panelY.value = newY
-  }
-
-  function stopDrag() {
-    dragging.value = false
-  }
-
   watch(() => getActive(), (newVal) => {
     if (newVal) {
       captureFrame()
@@ -639,16 +638,6 @@ ${regionStr}        None,
       regionEnd.value = null
       regionPreviewStyle.value = {}
     }
-  })
-
-  onMounted(() => {
-    window.addEventListener('mousemove', onDrag)
-    window.addEventListener('mouseup', stopDrag)
-  })
-
-  onUnmounted(() => {
-    window.removeEventListener('mousemove', onDrag)
-    window.removeEventListener('mouseup', stopDrag)
   })
 
   return {
@@ -671,8 +660,6 @@ ${regionStr}        None,
     magnifier,
     magnifierPixelSize: MAGNIFIER_PIXEL_SIZE,
     magnifierGridSize: MAGNIFIER_SIZE,
-    panelX,
-    panelY,
     selectingRegion,
     region,
     regionPreviewStyle,
@@ -701,7 +688,6 @@ ${regionStr}        None,
     handleContextMenu,
     handleMouseMove,
     handleKeyDown,
-    startDrag,
     startRegionSelect,
     cancelRegionSelect,
     confirmRegion,

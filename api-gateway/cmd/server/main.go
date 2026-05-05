@@ -50,6 +50,8 @@ type app struct {
 	streamClient   *service.StreamClient
 	natsClient     *mq.NATSClient
 	streamLB       *loadbalancer.StreamLoadBalancer
+	deviceService  *service.DeviceService
+	categoryRepo   repository.AppCategoryRepository
 }
 
 func main() {
@@ -78,6 +80,8 @@ func main() {
 
 	repos := a.initRepositories()
 	services := a.initServices(repos)
+	a.deviceService = services.deviceService
+	a.categoryRepo = repos.appCategoryRepo
 	handlers := a.initHandlers(services)
 
 	ginEngine := a.createEngine(handlers, a.jwtService, services.wsHub, services.deviceService)
@@ -140,6 +144,7 @@ type repositories struct {
 	proxyRepo       *repository.ProxyRepository
 	automationRepo  *repository.AutomationRepository
 	fileLibraryRepo repository.FileLibraryRepository
+	appCategoryRepo repository.AppCategoryRepository
 	notificationRepo *repository.NotificationRepository
 	apiKeyRepo      *repository.APIKeyRepository
 	sessionRepo     *repository.SessionRepository
@@ -156,6 +161,7 @@ func (a *app) initRepositories() *repositories {
 		proxyRepo:       repository.NewProxyRepository(a.db),
 		automationRepo:  repository.NewAutomationRepository(a.db),
 		fileLibraryRepo: repository.NewFileLibraryRepository(a.db),
+		appCategoryRepo: repository.NewAppCategoryRepository(a.db),
 		notificationRepo: repository.NewNotificationRepository(a.db),
 		apiKeyRepo:      repository.NewAPIKeyRepository(a.db),
 		sessionRepo:     repository.NewSessionRepository(a.db),
@@ -235,6 +241,20 @@ func (a *app) initNATSSubscription() {
 		_ = sub.Unsubscribe()
 	}()
 
+	go func() {
+		subject := "device.*.status"
+		sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
+			a.handleDeviceStatusNATS(msg)
+		})
+		if err != nil {
+			a.log.Error("Failed to subscribe to device status", zap.Error(err))
+			return
+		}
+		a.log.Info("Subscribed to device status updates", zap.String("subject", subject))
+		<-ctx.Done()
+		_ = sub.Unsubscribe()
+	}()
+
 	_ = cancel
 }
 
@@ -271,6 +291,57 @@ func (a *app) handleSessionRequest(msg *nats.Msg) {
 		"expires_at":  tokens.ExpiresAt,
 	})
 	msg.Respond(reply)
+}
+
+func (a *app) handleDeviceStatusNATS(msg *nats.Msg) {
+	var data struct {
+		DeviceID    string  `json:"device_id"`
+		AgentID     string  `json:"agent_id"`
+		Status      string  `json:"status"`
+		ContainerID string  `json:"container_id"`
+		AdbPort     float64 `json:"adb_port"`
+		StreamPort  float64 `json:"stream_port"`
+		Error       string  `json:"error"`
+		Timestamp   string  `json:"timestamp"`
+	}
+	if err := json.Unmarshal(msg.Data, &data); err != nil {
+		a.log.Error("Failed to unmarshal device status", zap.Error(err))
+		return
+	}
+
+	if data.DeviceID == "" || data.Status == "" {
+		return
+	}
+
+	ctx := context.Background()
+
+	device, err := a.deviceService.GetDeviceByDeviceID(ctx, data.DeviceID)
+	if err != nil || device == nil {
+		return
+	}
+
+	adbPort := int(data.AdbPort)
+	streamPort := int(data.StreamPort)
+
+	if data.ContainerID != "" || adbPort > 0 || streamPort > 0 {
+		if err := a.deviceService.UpdateDeviceStatusWithContainer(ctx, data.DeviceID, data.Status, data.ContainerID, adbPort, streamPort); err != nil {
+			a.log.Error("Failed to update device status with container", zap.Error(err))
+			return
+		}
+	} else {
+		if err := a.deviceService.UpdateDeviceStatus(ctx, data.DeviceID, data.Status); err != nil {
+			a.log.Error("Failed to update device status", zap.Error(err))
+			return
+		}
+	}
+
+	a.log.Info("Device status updated via NATS",
+		zap.String("device_id", data.DeviceID),
+		zap.String("status", data.Status),
+		zap.String("container_id", data.ContainerID),
+		zap.Int("adb_port", adbPort),
+		zap.Int("stream_port", streamPort),
+	)
 }
 
 type services struct {
@@ -377,7 +448,7 @@ func (a *app) initHandlers(s *services) *router.Handlers {
 		Proxy:         handler.NewProxyHandler(s.proxyService),
 		Automation:    handler.NewAutomationHandler(s.automationService, s.deviceService),
 		FileLibrary:   handler.NewFileLibraryHandler(s.fileLibraryService, s.backgroundTaskMgr),
-		AppMarket:     handler.NewAppMarketHandler(s.appMarketService, s.fileLibraryService, s.backgroundTaskMgr),
+		AppMarket:     handler.NewAppMarketHandler(s.appMarketService, s.fileLibraryService, s.backgroundTaskMgr, a.categoryRepo),
 		Notification:  handler.NewNotificationHandler(s.notificationService),
 		APIKey:        handler.NewAPIKeyHandler(s.apiKeyService),
 		Security:      handler.NewSecurityHandler(nil),

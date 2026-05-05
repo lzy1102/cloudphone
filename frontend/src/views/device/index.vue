@@ -184,7 +184,9 @@
         <el-form-item label="内存" prop="ram">
           <el-select v-model="createForm.ram" style="width: 100%">
             <el-option label="2 GB" :value="2" />
+            <el-option label="3 GB" :value="3" />
             <el-option label="4 GB" :value="4" />
+            <el-option label="6 GB" :value="6" />
             <el-option label="8 GB" :value="8" />
           </el-select>
         </el-form-item>
@@ -304,6 +306,7 @@ const searchHistory = ref<string[]>([])
 
 // 搜索防抖定时器
 let searchTimer: number | null = null
+let creatingPollTimer: number | null = null
 
 // 搜索建议
 const searchSuggestions = ref<{ value: string, label: string }[]>([])
@@ -369,6 +372,28 @@ async function fetchDevices() {
     })
     devices.value = res.data.items || []
     pagination.total = res.data.total || 0
+
+    const hasCreating = devices.value.some(d => d.status === 'creating')
+    if (hasCreating && !creatingPollTimer) {
+      creatingPollTimer = window.setInterval(() => {
+        if (devices.value.some(d => d.status === 'creating')) {
+          deviceApi.list({
+            page: pagination.page,
+            page_size: pagination.pageSize,
+          }).then(res => {
+            devices.value = res.data.items || []
+            pagination.total = res.data.total || 0
+            if (!devices.value.some(d => d.status === 'creating')) {
+              clearInterval(creatingPollTimer)
+              creatingPollTimer = null
+            }
+          })
+        } else {
+          clearInterval(creatingPollTimer)
+          creatingPollTimer = null
+        }
+      }, 5000)
+    }
   } catch (error) {
     ElMessage.error('获取设备列表失败')
   } finally {
@@ -563,16 +588,16 @@ async function createDevice() {
 
     const result = await executeWithFeedback('create-device', () => deviceApi.create(request), {
       title: '创建设备',
-      successMessage: createForm.auto_start ? '设备创建并启动成功' : '设备创建成功',
+      successMessage: '设备创建请求已提交',
       errorMessage: '创建设备失败'
     })
 
     if (result) {
-      if (result.auto_start_error) {
-        ElMessage.warning(`设备已创建，但自动启动失败：${result.auto_start_error}`)
-      }
       createDialogVisible.value = false
       fetchDevices()
+      if (result.status === 'creating') {
+        ElMessage.info({ message: '设备正在创建中，请稍候...', duration: 5000 })
+      }
     }
   } finally {
     creating.value = false
@@ -786,6 +811,10 @@ onUnmounted(() => {
   if (searchTimer) {
     clearTimeout(searchTimer)
     searchTimer = null
+  }
+  if (creatingPollTimer) {
+    clearInterval(creatingPollTimer)
+    creatingPollTimer = null
   }
 })
 </script>

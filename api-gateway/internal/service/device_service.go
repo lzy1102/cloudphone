@@ -116,6 +116,10 @@ func (s *DeviceService) UpdateDeviceStatus(ctx context.Context, deviceID string,
 	return s.query.UpdateDeviceStatus(ctx, deviceID, status)
 }
 
+func (s *DeviceService) UpdateDeviceStatusWithContainer(ctx context.Context, deviceID, status, containerID string, adbPort, streamPort int) error {
+	return s.query.UpdateDeviceStatusWithContainer(ctx, deviceID, status, containerID, adbPort, streamPort)
+}
+
 func (s *DeviceService) BatchMoveToGroup(ctx context.Context, userID primitive.ObjectID, deviceIDs []primitive.ObjectID, groupID primitive.ObjectID) error {
 	return s.query.BatchMoveToGroup(ctx, userID, deviceIDs, groupID)
 }
@@ -160,6 +164,10 @@ func (s *DeviceService) PickColors(ctx context.Context, id, userID primitive.Obj
 
 func (s *DeviceService) FindMultiColor(ctx context.Context, id, userID primitive.ObjectID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*agent.FindMultiColorResponse, error) {
 	return s.connection.FindMultiColor(ctx, id, userID, firstColor, offsetColors, region, threshold, colorTolerance)
+}
+
+func (s *DeviceService) CmpColorEx(ctx context.Context, id, userID primitive.ObjectID, colorStr string, region []int, sim float64, colorTolerance int) (*agent.FindMultiColorResponse, error) {
+	return s.connection.CmpColorEx(ctx, id, userID, colorStr, region, sim, colorTolerance)
 }
 
 func (s *DeviceService) Tap(ctx context.Context, id, userID primitive.ObjectID, x, y int) error {

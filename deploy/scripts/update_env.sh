@@ -1,0 +1,24 @@
+#!/bin/bash
+set -e
+
+ENV_FILE="/opt/cloudphone/.env"
+BACKUP_FILE="/opt/cloudphone/.env.backup.$(date +%Y%m%d%H%M%S)"
+
+cp "$ENV_FILE" "$BACKUP_FILE"
+echo "Backup saved to $BACKUP_FILE"
+
+NEW_MONGO_PASS='*yX7rt78S2m7rzsxw4E#MYA#'
+NEW_REDIS_PASS='Fb%bVWpcJlb2A*RjVL@&Q4pg'
+NEW_NATS_PASS='qR#fN4SmZWSv#b9@8cMBJ%X6'
+NEW_MINIO_PASS='yTpgb4Qm3V4#@VSMpnS7!XsF'
+NEW_JWT_SECRET='rE0X7*1I7vnfP#%1SdhG4GMoMwuIDppoHB#T1Uu0PH7U@T@O'
+
+sed -i "s|^MONGO_PASSWORD=.*|MONGO_PASSWORD=${NEW_MONGO_PASS}|" "$ENV_FILE"
+sed -i "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=${NEW_REDIS_PASS}|" "$ENV_FILE"
+sed -i "s|^NATS_PASSWORD=.*|NATS_PASSWORD=${NEW_NATS_PASS}|" "$ENV_FILE"
+sed -i "s|^NATS_URL=.*|NATS_URL=nats://admin:${NEW_NATS_PASS}@nats:4222|" "$ENV_FILE"
+sed -i "s|^MINIO_ROOT_PASSWORD=.*|MINIO_ROOT_PASSWORD=${NEW_MINIO_PASS}|" "$ENV_FILE"
+sed -i "s|^JWT_SECRET=.*|JWT_SECRET=${NEW_JWT_SECRET}|" "$ENV_FILE"
+
+echo "=== Updated .env file ==="
+grep -E 'MONGO_PASSWORD|REDIS_PASSWORD|NATS_PASSWORD|NATS_URL|MINIO_ROOT_PASSWORD|JWT_SECRET' "$ENV_FILE"

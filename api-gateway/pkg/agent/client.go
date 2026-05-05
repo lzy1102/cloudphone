@@ -105,11 +105,12 @@ type AgentInfo struct {
 
 // DeviceRequest 设备请求
 type DeviceRequest struct {
-	DeviceID string                 `json:"device_id"`
-	UserID   string                 `json:"user_id"`
-	Name     string                 `json:"name"`
-	Platform string                 `json:"platform,omitempty"` // android, ios
-	Config   map[string]interface{} `json:"config"`
+	DeviceID  string                 `json:"device_id"`
+	UserID    string                 `json:"user_id"`
+	Name      string                 `json:"name"`
+	Platform  string                 `json:"platform,omitempty"`
+	AutoStart bool                   `json:"auto_start"`
+	Config    map[string]interface{} `json:"config"`
 }
 
 // DeviceResponse 设备响应

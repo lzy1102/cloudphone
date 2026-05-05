@@ -9,5 +9,7 @@ type FileLibraryItem struct {
 	ObjectName string             `json:"object_name" bson:"object_name"`
 	FileSize   int64              `json:"file_size" bson:"file_size"`
 	BucketName string             `json:"bucket_name" bson:"bucket_name"`
+	Category   string             `json:"category" bson:"category"`
+	FileType   string             `json:"file_type" bson:"file_type"`
 	CreatedAt  primitive.DateTime `json:"created_at" bson:"created_at"`
 }

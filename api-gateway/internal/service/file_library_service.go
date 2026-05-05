@@ -52,6 +52,7 @@ type ListFileLibraryRequest struct {
 	Page     int64  `form:"page"`
 	PageSize int64  `form:"page_size"`
 	Keyword  string `form:"keyword"`
+	Category string `form:"category"`
 }
 
 func (s *FileLibraryService) Upload(ctx context.Context, userID primitive.ObjectID, file io.Reader, filename string, fileSize int64) (*model.FileLibraryItem, error) {
@@ -110,6 +111,22 @@ func (s *FileLibraryService) List(ctx context.Context, userID primitive.ObjectID
 	return s.fileRepo.List(ctx, filter, req.Page, req.PageSize)
 }
 
+func (s *FileLibraryService) ListAll(ctx context.Context, req *ListFileLibraryRequest) ([]*model.FileLibraryItem, int64, error) {
+	conditions := []bson.M{
+		{"file_type": "app"},
+		{"file_name": bson.M{"$regex": "\\.(apk|zip|xapk)$", "$options": "i"}},
+	}
+	if req.Keyword != "" {
+		conditions = append(conditions, bson.M{"file_name": bson.M{"$regex": req.Keyword, "$options": "i"}})
+	}
+	if req.Category != "" && req.Category != "all" {
+		conditions = append(conditions, bson.M{"category": req.Category})
+	}
+
+	filter := bson.M{"$and": conditions}
+	return s.fileRepo.ListAll(ctx, filter, req.Page, req.PageSize)
+}
+
 func (s *FileLibraryService) Delete(ctx context.Context, userID primitive.ObjectID, id primitive.ObjectID) error {
 	item, err := s.fileRepo.FindByID(ctx, id)
 	if err != nil {
@@ -117,6 +134,19 @@ func (s *FileLibraryService) Delete(ctx context.Context, userID primitive.Object
 	}
 	if item.UserID != userID {
 		return apperrors.ErrForbidden
+	}
+
+	if s.storage != nil {
+		s.storage.DeleteObject(ctx, item.BucketName, item.ObjectName)
+	}
+
+	return s.fileRepo.Delete(ctx, id)
+}
+
+func (s *FileLibraryService) DeleteAny(ctx context.Context, id primitive.ObjectID) error {
+	item, err := s.fileRepo.FindByID(ctx, id)
+	if err != nil {
+		return apperrors.ErrNotFound
 	}
 
 	if s.storage != nil {
@@ -135,6 +165,29 @@ func (s *FileLibraryService) FindByIDForUser(ctx context.Context, userID primiti
 		return nil, apperrors.ErrForbidden
 	}
 	return item, nil
+}
+
+func (s *FileLibraryService) UpdateCategory(ctx context.Context, userID primitive.ObjectID, id primitive.ObjectID, category string) error {
+	item, err := s.fileRepo.FindByID(ctx, id)
+	if err != nil {
+		return apperrors.ErrNotFound
+	}
+	if item.UserID != userID {
+		return apperrors.ErrForbidden
+	}
+	return s.fileRepo.UpdateCategory(ctx, id, category)
+}
+
+func (s *FileLibraryService) UpdateCategoryAny(ctx context.Context, id primitive.ObjectID, category string) error {
+	_, err := s.fileRepo.FindByID(ctx, id)
+	if err != nil {
+		return apperrors.ErrNotFound
+	}
+	return s.fileRepo.UpdateCategory(ctx, id, category)
+}
+
+func (s *FileLibraryService) UpdateFileType(ctx context.Context, id primitive.ObjectID, fileType string) error {
+	return s.fileRepo.UpdateFileType(ctx, id, fileType)
 }
 
 func (s *FileLibraryService) PushToDevice(ctx context.Context, userID primitive.ObjectID, fileID primitive.ObjectID, deviceID primitive.ObjectID, remotePath string) (map[string]interface{}, error) {

@@ -51,9 +51,7 @@ class NatsClient:
         self._nc = await nats.connect(
             servers=[settings.nats.url],
             name=f"{settings.nats.client_id}-{settings.agent_id}",
-            max_reconnects=-1,
             reconnect_time_wait=2,
-            max_reconnect_attempts=None,
             disconnected_cb=disconnected_cb,
             reconnected_cb=reconnected_cb,
             closed_cb=closed_cb,

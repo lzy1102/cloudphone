@@ -1,5 +1,5 @@
 <template>
-  <div class="device-player" ref="containerRef" tabindex="0" @wheel.prevent="handleZoomWheel" @keydown="handleKeyDown" @keyup="handleKeyUp" @mousedown="focusPlayer">
+  <div class="device-player" :class="{ 'is-mobile': isMobile }" ref="containerRef" tabindex="0" @wheel.prevent="handleZoomWheel" @keydown="handleKeyDown" @keyup="handleKeyUp" @mousedown="focusPlayer">
     <div class="video-wrapper" ref="videoWrapperRef">
     <div class="zoom-container">
     <!-- 视频元素 (WebRTC) -->
@@ -90,48 +90,48 @@
     </div>
 
     <!-- 控制栏 (视频下方，不遮挡视频) -->
-    <div class="control-bar" v-show="connected">
-      <el-tooltip content="返回键" placement="right">
+    <div class="control-bar" :class="{ 'mobile-control-bar': isMobile }" v-show="connected">
+      <el-tooltip :content="isMobile ? '' : '返回键'" :placement="isMobile ? 'top' : 'right'">
         <el-button circle size="small" @click="sendBackKey">
           <el-icon><ArrowLeft /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="主页键" placement="right">
+      <el-tooltip :content="isMobile ? '' : '主页键'" :placement="isMobile ? 'top' : 'right'">
         <el-button circle size="small" @click="sendHomeKey">
           <el-icon><HomeFilled /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="菜单键" placement="right">
+      <el-tooltip :content="isMobile ? '' : '菜单键'" :placement="isMobile ? 'top' : 'right'">
         <el-button circle size="small" @click="sendMenuKey">
           <el-icon><Menu /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="截图" placement="right">
+      <el-tooltip :content="isMobile ? '' : '截图'" :placement="isMobile ? 'top' : 'right'">
         <el-button circle size="small" @click="takeScreenshot">
           <el-icon><Camera /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="旋转屏幕" placement="right">
+      <el-tooltip :content="isMobile ? '' : '旋转屏幕'" :placement="isMobile ? 'top' : 'right'">
         <el-button circle size="small" @click="rotateScreen">
           <el-icon><RefreshRight /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="粘贴到设备" placement="right">
+      <el-tooltip :content="isMobile ? '' : '粘贴到设备'" :placement="isMobile ? 'top' : 'right'">
         <el-button circle size="small" @click="pasteToClipboard">
           <el-icon><CopyDocument /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="模拟定位" placement="right">
+      <el-tooltip :content="isMobile ? '' : '模拟定位'" :placement="isMobile ? 'top' : 'right'">
         <el-button circle size="small" @click="showLocationDialog">
           <el-icon><Location /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="音量+" placement="right">
+      <el-tooltip :content="isMobile ? '' : '音量+'" :placement="isMobile ? 'top' : 'right'">
         <el-button circle size="small" @click="sendVolumeUp">
           <el-icon><Microphone /></el-icon>
         </el-button>
       </el-tooltip>
-      <el-tooltip content="音量-" placement="right">
+      <el-tooltip :content="isMobile ? '' : '音量-'" :placement="isMobile ? 'top' : 'right'">
         <el-button circle size="small" @click="sendVolumeDown">
           <el-icon><Mute /></el-icon>
         </el-button>
@@ -187,6 +187,7 @@ import { VideoPause, ArrowLeft, HomeFilled, Menu, Camera, Microphone, Mute, Refr
 import { VideoStreamPlayer } from '@/modules/video-stream'
 import type { StreamSession as StreamSessionType, ConnectionState, StreamStats, DebugInfo } from '@/modules/video-stream'
 import { useUserStore } from '@/stores/user'
+import { useMobile } from '@/composables/useMobile'
 import { deviceApi, StreamSession } from '@/api/device'
 import { codeToAndroid } from '@/utils/keyCodeMap'
 import { screenToDeviceWithObjectFit, getObjectFitContentRect } from '@/utils/coords'
@@ -227,6 +228,7 @@ const emit = defineEmits<{
 
 // Stores
 const userStore = useUserStore()
+const { isMobile } = useMobile()
 
 // Refs
 const containerRef = ref<HTMLDivElement>()
@@ -940,7 +942,6 @@ defineExpose({
 <style scoped>
 .device-player {
   position: relative;
-  background: #000;
   border-radius: 8px;
   overflow: visible;
   user-select: none;
@@ -948,7 +949,7 @@ defineExpose({
   margin: 0 auto;
   display: flex;
   flex-direction: row;
-  align-items: stretch;
+  align-items: flex-start;
   gap: 0;
 }
 .device-player:focus {
@@ -957,10 +958,8 @@ defineExpose({
 }
 .video-wrapper {
   position: relative;
-  flex: 1;
-  min-width: 0;
   aspect-ratio: 9 / 16;
-  max-width: 360px;
+  height: min(calc(100vh - 160px), 640px);
   background: #000;
   border-radius: 8px;
   overflow: hidden;
@@ -1166,13 +1165,38 @@ defineExpose({
 .control-bar {
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: space-between;
   align-items: center;
   padding: 8px 4px;
-  gap: 6px;
+  gap: 4px;
   background: rgba(30, 30, 30, 0.95);
   border-radius: 0 8px 8px 0;
   border-left: 1px solid rgba(255, 255, 255, 0.08);
+  align-self: stretch;
+}
+.mobile-control-bar {
+  flex-direction: row;
+  border-radius: 0 0 8px 8px;
+  border-left: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 6px 8px;
+  gap: 4px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+
+  .el-button {
+    flex-shrink: 0;
+  }
+}
+.device-player.is-mobile {
+  flex-direction: column;
+  align-items: center;
+
+  .video-wrapper {
+    width: 100%;
+    height: auto;
+    max-height: calc(100vh - 200px);
+  }
 }
 .stats-overlay {
   display: none;

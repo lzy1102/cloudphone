@@ -146,10 +146,11 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 
 	// 发送创建命令到 Agent
 	agentReq := &agent.DeviceRequest{
-		DeviceID: device.DeviceID,
-		UserID:   userID.Hex(),
-		Name:     req.Name,
-		Platform: platform,
+		DeviceID:   device.DeviceID,
+		UserID:     userID.Hex(),
+		Name:       req.Name,
+		Platform:   platform,
+		AutoStart:  req.AutoStart,
 		Config: map[string]interface{}{
 			"cpu":     req.Config.CPU,
 			"memory":  req.Config.Memory,
@@ -206,34 +207,27 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 		return nil, fmt.Errorf("agent error: %s", agentResp.Error)
 	}
 
-	// 更新设备信息
-	device.ContainerID = agentResp.ContainerID
-	device.ADBPort = agentResp.ADBPort
-	device.StreamPort = agentResp.StreamPort
-	device.Status = model.DeviceStatusStopped
+	if agentResp.ContainerID != "" {
+		device.ContainerID = agentResp.ContainerID
+		device.ADBPort = agentResp.ADBPort
+		device.StreamPort = agentResp.StreamPort
+	}
+
+	if agentResp.Status == "creating" {
+		device.Status = model.DeviceStatusCreating
+	} else {
+		device.Status = model.DeviceStatusStopped
+	}
 	device.UpdatedAt = time.Now()
 
 	if err := s.deviceRepo.Update(ctx, device); err != nil {
 		return nil, err
 	}
 
-	// 更新代理使用状态
 	if req.Proxy != nil && req.Proxy.Enabled && req.Proxy.ProxyID != "" {
 		proxyOID, err := primitive.ObjectIDFromHex(req.Proxy.ProxyID)
 		if err == nil && s.proxyRepo != nil {
 			_ = s.proxyRepo.UpdateUsageStatus(ctx, proxyOID, true, &device.ID, device.Name)
-		}
-	}
-
-	// 自动启动设备
-	if req.AutoStart {
-		if err := s.startDeviceInternal(ctx, device, user); err != nil {
-			appErr := apperrors.GetAppError(err)
-			device.AutoStartError = appErr.Message
-		} else {
-			device.Status = model.DeviceStatusRunning
-			now := time.Now()
-			device.StartedAt = &now
 		}
 	}
 

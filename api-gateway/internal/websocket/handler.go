@@ -409,7 +409,6 @@ func (h *Handler) handleScrollEvent(client *Client, device *model.Device, msg Me
 
 // handleDeviceStatus 处理设备状态变更
 func (h *Handler) handleDeviceStatus(agent *AgentConnection, msg AgentMessage) {
-	// 更新设备状态
 	ctx := context.Background()
 
 	status, ok := msg.Data["status"].(string)
@@ -422,13 +421,26 @@ func (h *Handler) handleDeviceStatus(agent *AgentConnection, msg AgentMessage) {
 		return
 	}
 
-	// 查找设备
 	devices, _ := h.deviceService.GetDeviceByDeviceID(ctx, deviceID)
 	if devices == nil {
 		return
 	}
 
-	h.deviceService.UpdateDeviceStatus(ctx, deviceID, status)
+	containerID, _ := msg.Data["container_id"].(string)
+	adbPort := 0
+	streamPort := 0
+	if v, ok := msg.Data["adb_port"].(float64); ok {
+		adbPort = int(v)
+	}
+	if v, ok := msg.Data["stream_port"].(float64); ok {
+		streamPort = int(v)
+	}
+
+	if containerID != "" || adbPort > 0 || streamPort > 0 {
+		h.deviceService.UpdateDeviceStatusWithContainer(ctx, deviceID, status, containerID, adbPort, streamPort)
+	} else {
+		h.deviceService.UpdateDeviceStatus(ctx, deviceID, status)
+	}
 
 	h.log.Info("Device status updated",
 		zap.String("device_id", deviceID),

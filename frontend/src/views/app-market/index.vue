@@ -2,17 +2,23 @@
   <div class="app-market-page">
     <div class="page-header">
       <h2>应用商店</h2>
-      <el-input
-        v-model="searchKeyword"
-        placeholder="搜索应用..."
-        style="width: 300px"
-        clearable
-        @keyup.enter="handleSearch"
-      >
-        <template #prefix>
-          <el-icon><Search /></el-icon>
-        </template>
-      </el-input>
+      <div class="header-actions">
+        <el-input
+          v-model="searchKeyword"
+          placeholder="搜索应用..."
+          style="width: 300px"
+          clearable
+          @keyup.enter="handleSearch"
+        >
+          <template #prefix>
+            <el-icon><Search /></el-icon>
+          </template>
+        </el-input>
+        <el-button type="primary" @click="showUploadDialog = true">
+          <el-icon><Upload /></el-icon>
+          上传应用
+        </el-button>
+      </div>
     </div>
 
     <div class="category-bar" v-if="categories.length > 0">
@@ -43,11 +49,22 @@
           <div class="app-name">{{ app.name }}</div>
           <div class="app-desc">{{ app.description || '暂无描述' }}</div>
           <div class="app-meta">
+            <el-tag
+              size="small"
+              :type="getCategoryTagType(app.category)"
+              class="category-label"
+              @click="showCategoryPicker(app)"
+            >{{ getCategoryName(app.category) }}</el-tag>
             <span v-if="app.version">v{{ app.version }}</span>
             <span v-if="app.size">{{ formatSize(app.size) }}</span>
           </div>
         </div>
-        <el-button size="small" type="primary" @click="handleInstall(app)">安装</el-button>
+        <div class="app-actions">
+          <el-button size="small" type="primary" @click="handleInstall(app)">安装</el-button>
+          <el-button size="small" type="danger" plain @click="handleDeleteApp(app)">
+            <el-icon><Delete /></el-icon>
+          </el-button>
+        </div>
       </div>
     </div>
 
@@ -100,9 +117,35 @@
         <div>拖拽 APK / ZIP / XAPK 到此处，或 <em>点击上传</em></div>
         <div class="upload-tip">支持单 APK、分包 ZIP / XAPK</div>
       </el-upload>
+      <div style="margin-top: 16px;">
+        <span style="font-size: 14px; color: #606266; margin-right: 8px;">分类：</span>
+        <el-select v-model="uploadCategory" placeholder="选择分类" style="width: 200px;">
+          <el-option
+            v-for="cat in categories.filter(c => c.id !== 'all')"
+            :key="cat.id"
+            :label="cat.name"
+            :value="cat.id"
+          />
+        </el-select>
+      </div>
       <template #footer>
         <el-button @click="showUploadDialog = false">取消</el-button>
         <el-button type="primary" @click="handleUpload" :loading="uploading" :disabled="!uploadFile">上传</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="categoryPickerVisible" title="修改分类" width="360px">
+      <el-select v-model="editingCategory" placeholder="选择分类" style="width: 100%;">
+        <el-option
+          v-for="cat in categories.filter(c => c.id !== 'all')"
+          :key="cat.id"
+          :label="cat.name"
+          :value="cat.id"
+        />
+      </el-select>
+      <template #footer>
+        <el-button @click="categoryPickerVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmCategoryChange" :loading="changingCategory">确定</el-button>
       </template>
     </el-dialog>
   </div>
@@ -110,8 +153,8 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
-import { Search, Box, Upload } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { Search, Box, Upload, Delete } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { appMarketApi, type AppInfo, type AppCategory } from '@/api/appMarket'
 import { deviceApi, type Device } from '@/api/device'
 
@@ -133,6 +176,12 @@ const devices = ref<Device[]>([])
 const showUploadDialog = ref(false)
 const uploading = ref(false)
 const uploadFile = ref<File | null>(null)
+const uploadCategory = ref('other')
+
+const categoryPickerVisible = ref(false)
+const changingCategory = ref(false)
+const editingApp = ref<AppInfo | null>(null)
+const editingCategory = ref('')
 
 const runningDevices = computed(() => {
   const list = devices.value.filter((d) => d.status === 'running')
@@ -144,6 +193,47 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return bytes + ' B'
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
+}
+
+function getCategoryName(catId: string): string {
+  const cat = categories.value.find(c => c.id === catId)
+  return cat ? cat.name : (catId || '未分类')
+}
+
+const categoryTagTypes: Record<string, string> = {
+  game: 'danger',
+  social: '',
+  tool: 'warning',
+  media: 'success',
+  finance: '',
+  shopping: 'warning',
+  education: 'info',
+  other: 'info',
+}
+
+function getCategoryTagType(catId: string): string {
+  return categoryTagTypes[catId] || 'info'
+}
+
+function showCategoryPicker(app: AppInfo) {
+  editingApp.value = app
+  editingCategory.value = app.category || 'other'
+  categoryPickerVisible.value = true
+}
+
+async function confirmCategoryChange() {
+  if (!editingApp.value) return
+  changingCategory.value = true
+  try {
+    await appMarketApi.updateAppCategory(editingApp.value.id, editingCategory.value)
+    editingApp.value.category = editingCategory.value
+    categoryPickerVisible.value = false
+    ElMessage.success('分类已更新')
+  } catch {
+    ElMessage.error('更新分类失败')
+  } finally {
+    changingCategory.value = false
+  }
 }
 
 async function fetchCategories() {
@@ -263,15 +353,38 @@ async function handleUpload() {
   try {
     const formData = new FormData()
     formData.append('file', uploadFile.value)
+    if (uploadCategory.value) {
+      formData.append('category', uploadCategory.value)
+    }
     await appMarketApi.uploadApp(formData)
     ElMessage.success('上传成功')
     showUploadDialog.value = false
     uploadFile.value = null
+    uploadCategory.value = 'other'
     fetchApps()
   } catch {
     ElMessage.error('上传失败')
   } finally {
     uploading.value = false
+  }
+}
+
+async function handleDeleteApp(app: AppInfo) {
+  try {
+    await ElMessageBox.confirm(`确定要删除应用「${app.name}」吗？`, '删除确认', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    await appMarketApi.deleteApp(app.id)
+    ElMessage.success('删除成功')
+    fetchApps()
+  } catch {
+    ElMessage.error('删除失败')
   }
 }
 
@@ -297,6 +410,12 @@ onMounted(() => {
 .page-header h2 {
   margin: 0;
   font-size: 20px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .category-bar {
@@ -380,6 +499,18 @@ onMounted(() => {
   color: #c0c4cc;
   display: flex;
   gap: 8px;
+  align-items: center;
+}
+
+.category-label {
+  cursor: pointer;
+}
+
+.app-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .pagination {

@@ -246,13 +246,14 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				apps.GET("/categories", handlers.AppMarket.GetAppCategories)
 				apps.GET("", handlers.AppMarket.ListApps)
 				apps.GET("/:id", handlers.AppMarket.GetApp)
+				apps.PUT("/:id/category", handlers.AppMarket.UpdateAppCategory)
+			apps.DELETE("/:id", handlers.AppMarket.DeleteApp)
 				apps.POST("/:id/install", handlers.AppMarket.InstallApp)
 				apps.POST("/batch/install", handlers.AppMarket.BatchInstallApps)
 				apps.GET("/installed", handlers.AppMarket.GetInstalledApps)
 				apps.DELETE("/installed/:id", handlers.AppMarket.UninstallApp)
 				apps.POST("/upload", handlers.AppMarket.UploadApp)
 				apps.GET("/search", handlers.AppMarket.SearchApps)
-				// 安装任务状态查询
 				apps.GET("/install/tasks", handlers.AppMarket.ListInstallTasks)
 				apps.GET("/install/tasks/:id", handlers.AppMarket.GetInstallTask)
 			}

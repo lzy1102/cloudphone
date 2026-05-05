@@ -1,7 +1,7 @@
 <template>
-  <el-container class="layout-container">
-    <!-- 侧边栏 -->
-    <el-aside :width="isCollapse ? '64px' : '220px'" class="layout-aside">
+  <el-container class="layout-container" :class="{ 'is-mobile': isMobile }">
+    <!-- 桌面端侧边栏 -->
+    <el-aside v-if="!isMobile" :width="isCollapse ? '64px' : '220px'" class="layout-aside">
       <div class="logo">
         <img src="@/assets/logo.svg" alt="Logo" />
         <span v-show="!isCollapse">云手机</span>
@@ -38,27 +38,77 @@
       </el-menu>
     </el-aside>
 
+    <!-- 移动端侧边栏抽屉 -->
+    <el-drawer
+      v-if="isMobile"
+      v-model="drawerVisible"
+      direction="ltr"
+      :show-close="false"
+      :with-header="false"
+      size="220px"
+      class="mobile-drawer"
+    >
+      <div class="logo">
+        <img src="@/assets/logo.svg" alt="Logo" />
+        <span>云手机</span>
+      </div>
+      <el-menu
+        :default-active="activeMenu"
+        :unique-opened="true"
+        background-color="#304156"
+        text-color="#bfcbd9"
+        active-text-color="#409eff"
+        router
+        @select="onMenuSelect"
+      >
+        <template v-for="route in menuRoutes" :key="route.path">
+          <el-menu-item v-if="!route.children" :index="`/${route.path}`">
+            <el-icon><component :is="route.meta?.icon" /></el-icon>
+            <span>{{ route.meta?.title }}</span>
+          </el-menu-item>
+          <el-sub-menu v-else :index="`/${route.path}`">
+            <template #title>
+              <el-icon><component :is="route.meta?.icon" /></el-icon>
+              <span>{{ route.meta?.title }}</span>
+            </template>
+            <el-menu-item
+              v-for="child in route.children"
+              :key="child.path"
+              :index="`/${route.path}/${child.path}`"
+            >
+              <el-icon><component :is="child.meta?.icon" /></el-icon>
+              <span>{{ child.meta?.title }}</span>
+            </el-menu-item>
+          </el-sub-menu>
+        </template>
+      </el-menu>
+    </el-drawer>
+
     <!-- 主体内容 -->
     <el-container class="layout-main">
       <!-- 顶部导航 -->
-      <el-header class="layout-header">
+      <el-header class="layout-header" :class="{ 'mobile-header': isMobile }">
         <div class="header-left">
-          <el-icon class="collapse-btn" @click="toggleCollapse">
+          <el-icon v-if="isMobile" class="menu-btn" @click="drawerVisible = true">
+            <Expand />
+          </el-icon>
+          <el-icon v-else class="collapse-btn" @click="toggleCollapse">
             <component :is="isCollapse ? 'Expand' : 'Fold'" />
           </el-icon>
-          <el-breadcrumb separator="/">
+          <el-breadcrumb v-if="!isMobile" separator="/">
             <el-breadcrumb-item v-for="item in breadcrumbs" :key="item.path">
               {{ item.meta?.title }}
             </el-breadcrumb-item>
           </el-breadcrumb>
+          <span v-else class="mobile-title">{{ currentTitle }}</span>
         </div>
         <div class="header-right">
-          <el-dropdown @command="handleCommand">
+          <el-dropdown @command="handleCommand" trigger="click">
             <span class="user-info">
-              <el-avatar :size="32" :src="userStore.user?.profile?.avatar">
+              <el-avatar :size="isMobile ? 28 : 32" :src="userStore.user?.profile?.avatar">
                 {{ userStore.username?.charAt(0)?.toUpperCase() }}
               </el-avatar>
-              <span class="username">{{ userStore.username }}</span>
+              <span v-if="!isMobile" class="username">{{ userStore.username }}</span>
               <el-icon><ArrowDown /></el-icon>
             </span>
             <template #dropdown>
@@ -73,7 +123,7 @@
       </el-header>
 
       <!-- 内容区域 -->
-      <el-main class="layout-content">
+      <el-main class="layout-content" :class="{ 'mobile-content': isMobile }">
         <router-view v-slot="{ Component }">
           <transition name="fade" mode="out-in">
             <keep-alive :exclude="['DeviceMultiView', 'DeviceDetail']">
@@ -91,24 +141,28 @@ import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores'
 import { ElMessageBox } from 'element-plus'
+import { useMobile } from '@/composables/useMobile'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const { isMobile } = useMobile()
 
-// 折叠状态
 const isCollapse = ref(false)
+const drawerVisible = ref(false)
 
-// 当前激活菜单
 const activeMenu = computed(() => route.meta.activeMenu as string || route.path)
 
-// 面包屑
 const breadcrumbs = computed(() => {
   const matched = route.matched.filter((item) => item.meta?.title)
   return matched
 })
 
-// 菜单路由（过滤隐藏的路由）
+const currentTitle = computed(() => {
+  const last = breadcrumbs.value[breadcrumbs.value.length - 1]
+  return last?.meta?.title || ''
+})
+
 const menuRoutes = computed(() => {
   const routes = router.options.routes.find((r) => r.path === '/')?.children || []
   return routes.filter((r) => {
@@ -119,12 +173,14 @@ const menuRoutes = computed(() => {
   })
 })
 
-// 切换折叠
 function toggleCollapse() {
   isCollapse.value = !isCollapse.value
 }
 
-// 处理下拉菜单命令
+function onMenuSelect() {
+  drawerVisible.value = false
+}
+
 async function handleCommand(command: string) {
   switch (command) {
     case 'profile':
@@ -156,6 +212,7 @@ async function handleCommand(command: string) {
 .layout-aside {
   background-color: #304156;
   transition: width 0.3s;
+  overflow-x: hidden;
 
   .logo {
     height: 60px;
@@ -182,6 +239,7 @@ async function handleCommand(command: string) {
 .layout-main {
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .layout-header {
@@ -192,19 +250,25 @@ async function handleCommand(command: string) {
   padding: 0 20px;
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 21, 41, 0.08);
+  flex-shrink: 0;
 
   .header-left {
     display: flex;
     align-items: center;
+    min-width: 0;
 
-    .collapse-btn {
+    .collapse-btn,
+    .menu-btn {
       font-size: 20px;
       cursor: pointer;
       margin-right: 15px;
+      flex-shrink: 0;
     }
   }
 
   .header-right {
+    flex-shrink: 0;
+
     .user-info {
       display: flex;
       align-items: center;
@@ -217,10 +281,55 @@ async function handleCommand(command: string) {
   }
 }
 
+.mobile-header {
+  height: 48px;
+  padding: 0 12px;
+
+  .mobile-title {
+    font-size: 16px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 .layout-content {
   background: #f0f2f5;
   padding: 20px;
   overflow-y: auto;
+}
+
+.mobile-content {
+  padding: 12px;
+}
+
+.mobile-drawer {
+  :deep(.el-drawer__body) {
+    padding: 0;
+    background-color: #304156;
+  }
+
+  .logo {
+    height: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 15px;
+    color: #fff;
+    font-size: 18px;
+    font-weight: bold;
+
+    img {
+      width: 32px;
+      height: 32px;
+      margin-right: 10px;
+    }
+  }
+
+  .el-menu {
+    border-right: none;
+  }
 }
 
 .fade-enter-active,

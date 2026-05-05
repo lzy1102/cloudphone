@@ -15,7 +15,7 @@
           />
           <span v-else class="title" @dblclick="startEditName">{{ device?.name || '加载中...' }}</span>
           <el-button
-            v-if="!editingName"
+            v-if="!editingName && !isMobile"
             type="primary"
             link
             size="small"
@@ -30,41 +30,41 @@
         </div>
       </template>
       <template #extra>
-        <el-button-group>
+        <el-button-group :class="{ 'mobile-btn-group': isMobile }">
           <el-button
             :type="device?.status === 'running' ? 'warning' : 'success'"
+            :size="isMobile ? 'small' : 'default'"
             @click="toggleDevice"
           >
             <el-icon>
               <VideoPlay v-if="device?.status !== 'running'" />
               <VideoPause v-else />
             </el-icon>
-            {{ device?.status === 'running' ? '停止' : '启动' }}
+            {{ isMobile ? '' : (device?.status === 'running' ? '停止' : '启动') }}
           </el-button>
-          <el-button type="primary" @click="restartDevice" :disabled="device?.status !== 'running'">
+          <el-button type="primary" :size="isMobile ? 'small' : 'default'" @click="restartDevice" :disabled="device?.status !== 'running'">
             <el-icon><RefreshRight /></el-icon>
-            重启
+            {{ isMobile ? '' : '重启' }}
           </el-button>
-          <el-button type="info" @click="showBackupDialog" v-if="isAdmin">
+          <el-button v-if="isAdmin" type="info" :size="isMobile ? 'small' : 'default'" @click="showBackupDialog">
             <el-icon><Folder /></el-icon>
-            备份
+            {{ isMobile ? '' : '备份' }}
           </el-button>
-          <el-button type="success" @click="openPushFromLibrary" :disabled="device?.status !== 'running'">
+          <el-button type="success" :size="isMobile ? 'small' : 'default'" @click="openPushFromLibrary" :disabled="device?.status !== 'running'">
             <el-icon><Upload /></el-icon>
-            推送文件
+            {{ isMobile ? '' : '推送文件' }}
           </el-button>
         </el-button-group>
       </template>
     </el-page-header>
 
-    <el-row :gutter="20" class="content">
-      <!-- 左侧：视频流 -->
-      <el-col :span="16">
+    <el-row :gutter="isMobile ? 0 : 20" class="content">
+      <el-col :xs="24" :sm="24" :md="16" :lg="16">
         <el-card class="stream-card">
           <template #header>
             <div class="card-header">
               <span>实时画面</span>
-              <div class="stream-actions">
+              <div class="stream-actions" :class="{ 'mobile-actions': isMobile }">
                 <el-button size="small" :type="colorPickerActive ? 'warning' : ''" @click="toggleColorPicker" :disabled="!connected">
                   <el-icon><MagicStick /></el-icon>
                   {{ colorPickerActive ? '退出取色' : '取色' }}
@@ -115,7 +115,9 @@
       </el-col>
 
       <!-- 右侧：设备信息 -->
-      <el-col :span="8">
+      <el-col :xs="24" :sm="24" :md="8" :lg="8">
+        <div id="color-picker-panel-target"></div>
+
         <el-card class="info-card">
           <template #header>
             <span>设备信息</span>
@@ -273,12 +275,14 @@ import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
 import ColorPickerOverlay from '@/components/ColorPickerOverlay.vue'
 import FileBrowser from '@/components/FileBrowser.vue'
 import { useOperationFeedback } from '@/composables/useOperationFeedback'
+import { useMobile } from '@/composables/useMobile'
 
 defineOptions({ name: 'DeviceDetail' })
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const { isMobile } = useMobile()
 
 // 操作反馈服务
 const { executeWithFeedback } = useOperationFeedback()
@@ -765,5 +769,54 @@ watch(deviceId, (newId, oldId) => {
 
 .empty-backup {
   padding: 20px 0;
+}
+
+.mobile-btn-group {
+  .el-button {
+    padding: 5px 8px;
+  }
+}
+
+.mobile-actions {
+  flex-wrap: wrap;
+  gap: 4px;
+
+  .el-button {
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 768px) {
+  .device-detail {
+    padding: 8px;
+  }
+
+  .title {
+    font-size: 15px;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .content {
+    margin-top: 12px;
+  }
+
+  .stream-card :deep(.el-card__header) {
+    padding: 8px 12px;
+  }
+
+  .stream-placeholder {
+    height: 300px;
+  }
+
+  .info-card,
+  .backup-card,
+  .stats-card,
+  .file-browser-card {
+    margin-bottom: 12px;
+  }
 }
 </style>

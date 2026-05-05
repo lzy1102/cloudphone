@@ -529,6 +529,72 @@ func TestDistributedLock_ContextCancellation(t *testing.T) {
 	lock1.Unlock(context.Background())
 }
 
+func TestDeviceLockOwner(t *testing.T) {
+	manager, client := setupTestLockManager(t)
+	defer client.Close()
+
+	ctx := context.Background()
+	deviceLock := NewDeviceLock(manager)
+
+	deviceID := "device-owner-test"
+	sessionID := "session-001"
+	userID := "user-123"
+	ttl := 30 * time.Second
+
+	err := deviceLock.LockDevice(ctx, deviceID, sessionID, ttl)
+	require.NoError(t, err)
+
+	err = deviceLock.SetLockOwner(ctx, deviceID, userID, ttl)
+	require.NoError(t, err)
+
+	owner, err := deviceLock.GetLockOwner(ctx, deviceID)
+	require.NoError(t, err)
+	assert.Equal(t, userID, owner, "Lock owner should match userID")
+
+	owner2, err := deviceLock.GetLockOwner(ctx, "nonexistent-device")
+	require.NoError(t, err)
+	assert.Equal(t, "", owner2, "Nonexistent device should return empty owner")
+
+	err = deviceLock.DeleteLockOwner(ctx, deviceID)
+	require.NoError(t, err)
+
+	owner3, err := deviceLock.GetLockOwner(ctx, deviceID)
+	require.NoError(t, err)
+	assert.Equal(t, "", owner3, "Owner should be empty after deletion")
+
+	deviceLock.UnlockDevice(ctx, deviceID, sessionID)
+}
+
+func TestDeviceLockRefreshWithOwner(t *testing.T) {
+	manager, client := setupTestLockManager(t)
+	defer client.Close()
+
+	ctx := context.Background()
+	deviceLock := NewDeviceLock(manager)
+
+	deviceID := "device-refresh-owner"
+	sessionID := "session-002"
+	userID := "user-456"
+	ttl := 10 * time.Second
+
+	err := deviceLock.LockDevice(ctx, deviceID, sessionID, ttl)
+	require.NoError(t, err)
+
+	err = deviceLock.SetLockOwner(ctx, deviceID, userID, ttl)
+	require.NoError(t, err)
+
+	newTTL := 20 * time.Second
+	err = deviceLock.RefreshDeviceLock(ctx, deviceID, sessionID, newTTL)
+	require.NoError(t, err)
+
+	owner, err := deviceLock.GetLockOwner(ctx, deviceID)
+	require.NoError(t, err)
+	assert.Equal(t, userID, owner, "Owner should still be set after refresh")
+
+	deviceLock.UnlockDevice(ctx, deviceID, sessionID)
+	deviceLock.DeleteLockOwner(ctx, deviceID)
+}
+
 // BenchmarkDistributedLock_TryLock 基准测试：TryLock 性能
 func BenchmarkDistributedLock_TryLock(b *testing.B) {
 	s := miniredis.RunT(b)

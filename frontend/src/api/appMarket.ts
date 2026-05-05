@@ -122,7 +122,15 @@ export const appMarketApi = {
   },
 
   uploadApp(formData: FormData): Promise<ApiResponse<AppInfo>> {
-    return request.post('/apps/upload', formData)
+    return request.post('/apps/upload', formData, { timeout: appConfig.api.uploadTimeout })
+  },
+
+  updateAppCategory(appId: string, category: string): Promise<ApiResponse<null>> {
+    return request.put(`/apps/${appId}/category`, { category })
+  },
+
+  deleteApp(appId: string): Promise<ApiResponse<null>> {
+    return request.delete(`/apps/${appId}`)
   },
 
   searchApps(keyword: string): Promise<ApiResponse<AppInfo[]>> {

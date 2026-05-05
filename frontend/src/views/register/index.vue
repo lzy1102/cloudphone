@@ -151,6 +151,18 @@ async function handleRegister() {
 
 .register-card {
   width: 400px;
+  max-width: 90vw;
+}
+
+@media (max-width: 480px) {
+  .register-card {
+    width: 100%;
+    max-width: 95vw;
+  }
+
+  .register-card :deep(.el-card__body) {
+    padding: 20px 16px;
+  }
 }
 
 .card-header {

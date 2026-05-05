@@ -1,9 +1,9 @@
 package handler
 
 import (
-	"strings"
-
 	"github.com/cloudphone/api-gateway/internal/middleware"
+	"github.com/cloudphone/api-gateway/internal/model"
+	"github.com/cloudphone/api-gateway/internal/repository"
 	"github.com/cloudphone/api-gateway/internal/service"
 	"github.com/cloudphone/api-gateway/pkg/response"
 	apperrors "github.com/cloudphone/api-gateway/pkg/errors"
@@ -27,14 +27,15 @@ type AppMarketHandler struct {
 	appMarketService   service.AppMarketServiceInterface
 	fileLibraryService service.FileLibraryServiceInterface
 	taskMgr            *service.BackgroundTaskManager
+	categoryRepo       repository.AppCategoryRepository
 }
 
-// NewAppMarketHandler 创建应用市场处理器
-func NewAppMarketHandler(appMarketService service.AppMarketServiceInterface, fileLibraryService service.FileLibraryServiceInterface, taskMgr *service.BackgroundTaskManager) *AppMarketHandler {
+func NewAppMarketHandler(appMarketService service.AppMarketServiceInterface, fileLibraryService service.FileLibraryServiceInterface, taskMgr *service.BackgroundTaskManager, categoryRepo repository.AppCategoryRepository) *AppMarketHandler {
 	return &AppMarketHandler{
 		appMarketService:   appMarketService,
 		fileLibraryService: fileLibraryService,
 		taskMgr:            taskMgr,
+		categoryRepo:       categoryRepo,
 	}
 }
 
@@ -43,19 +44,36 @@ func (h *AppMarketHandler) GetAppCategories(c *gin.Context) {
 	logger := getLogger(c)
 	logger.Info("[AppMarket] GetAppCategories called")
 
-	// 返回固定分类列表
-	categories := []map[string]interface{}{
-		{"id": "all", "name": "全部", "icon": "apps"},
-		{"id": "game", "name": "游戏", "icon": "game"},
-		{"id": "social", "name": "社交", "icon": "chat"},
-		{"id": "tool", "name": "工具", "icon": "tool"},
-		{"id": "video", "name": "视频", "icon": "video"},
-		{"id": "shopping", "name": "购物", "icon": "shopping"},
-		{"id": "finance", "name": "金融", "icon": "finance"},
-		{"id": "education", "name": "教育", "icon": "education"},
+	categories, err := h.categoryRepo.List(c.Request.Context())
+	if err != nil || len(categories) == 0 {
+		defaultCategories := []*model.AppCategory{
+			{ID: "game", Name: "游戏", Icon: "game", Sort: 1},
+			{ID: "social", Name: "社交", Icon: "social", Sort: 2},
+			{ID: "tool", Name: "工具", Icon: "tool", Sort: 3},
+			{ID: "media", Name: "媒体", Icon: "media", Sort: 4},
+			{ID: "finance", Name: "金融", Icon: "finance", Sort: 5},
+			{ID: "shopping", Name: "购物", Icon: "shopping", Sort: 6},
+			{ID: "education", Name: "教育", Icon: "education", Sort: 7},
+			{ID: "other", Name: "其他", Icon: "other", Sort: 99},
+		}
+		for _, cat := range defaultCategories {
+			_ = h.categoryRepo.Upsert(c.Request.Context(), cat)
+		}
+		categories = defaultCategories
 	}
-	logger.Info("[AppMarket] GetAppCategories success", zap.Int("count", len(categories)))
-	response.Success(c, categories)
+
+	result := make([]map[string]interface{}, 0, len(categories)+1)
+	result = append(result, map[string]interface{}{
+		"id": "all", "name": "全部", "icon": "apps", "count": 0,
+	})
+	for _, cat := range categories {
+		result = append(result, map[string]interface{}{
+			"id": cat.ID, "name": cat.Name, "icon": cat.Icon, "count": 0,
+		})
+	}
+
+	logger.Info("[AppMarket] GetAppCategories success", zap.Int("count", len(result)))
+	response.Success(c, result)
 }
 
 // ListApps 列出应用
@@ -76,37 +94,38 @@ func (h *AppMarketHandler) ListApps(c *gin.Context) {
 	if req.PageSize == 0 {
 		req.PageSize = 20
 	}
+	if req.Category == "" {
+		req.Category = c.Query("category")
+	}
 	logger.Info("[AppMarket] ListApps params",
 		zap.Int64("page", req.Page),
 		zap.Int64("pageSize", req.PageSize),
-		zap.String("keyword", req.Keyword))
+		zap.String("keyword", req.Keyword),
+		zap.String("category", req.Category))
 
-	// 从文件库中筛选 APK 文件
-	files, total, err := h.fileLibraryService.List(c.Request.Context(), userID, &req)
+	files, total, err := h.fileLibraryService.ListAll(c.Request.Context(), &req)
 	if err != nil {
 		logger.Error("[AppMarket] ListApps fileLibraryService.List error", zap.Error(err))
 		response.Error(c, err)
 		return
 	}
-	logger.Info("[AppMarket] ListApps fileLibraryService.List result",
-		zap.Int("filesCount", len(files)),
-		zap.Int64("total", total))
 
-	// 转换为应用信息格式，只显示 APK 文件
 	apps := make([]map[string]interface{}, 0, len(files))
 	for _, f := range files {
-		if strings.HasSuffix(strings.ToLower(f.FileName), ".apk") {
-			apps = append(apps, map[string]interface{}{
-				"id":           f.ID.Hex(),
-				"name":         f.FileName,
-				"package_name": "", // 无法从文件名获取包名
-				"category":     "all",
-				"version":      "",
-				"size":         f.FileSize,
-				"description":  "从文件库上传的 APK",
-				"created_at":   f.CreatedAt,
-			})
+		cat := f.Category
+		if cat == "" {
+			cat = "other"
 		}
+		apps = append(apps, map[string]interface{}{
+			"id":           f.ID.Hex(),
+			"name":         f.FileName,
+			"package_name": "",
+			"category":     cat,
+			"version":      "",
+			"size":         f.FileSize,
+			"description":  "从文件库上传的 APK",
+			"created_at":   f.CreatedAt,
+		})
 	}
 	logger.Info("[AppMarket] ListApps success",
 		zap.Int("appsCount", len(apps)),
@@ -138,12 +157,16 @@ func (h *AppMarketHandler) GetApp(c *gin.Context) {
 		return
 	}
 
+	cat := item.Category
+	if cat == "" {
+		cat = "other"
+	}
 	logger.Info("[AppMarket] GetApp success", zap.String("appID", appIDStr), zap.String("fileName", item.FileName))
 	response.Success(c, map[string]interface{}{
 		"id":           item.ID.Hex(),
 		"name":         item.FileName,
 		"package_name": "",
-		"category":     "all",
+		"category":     cat,
 		"version":      "",
 		"size":         item.FileSize,
 		"description":  "从文件库上传的 APK",
@@ -414,14 +437,29 @@ func (h *AppMarketHandler) UploadApp(c *gin.Context) {
 		return
 	}
 
+	_ = h.fileLibraryService.UpdateFileType(c.Request.Context(), result.ID, "app")
+	result.FileType = "app"
+
+	category := c.PostForm("category")
+	if category != "" {
+		_ = h.fileLibraryService.UpdateCategory(c.Request.Context(), userID, result.ID, category)
+		result.Category = category
+	}
+
 	logger.Info("[AppMarket] UploadApp success",
 		zap.String("id", result.ID.Hex()),
 		zap.String("fileName", result.FileName),
-		zap.Int64("fileSize", result.FileSize))
+		zap.Int64("fileSize", result.FileSize),
+		zap.String("category", result.Category))
+	cat := result.Category
+	if cat == "" {
+		cat = "other"
+	}
 	response.Success(c, map[string]interface{}{
 		"id":         result.ID.Hex(),
 		"name":       result.FileName,
 		"size":       result.FileSize,
+		"category":   cat,
 		"created_at": result.CreatedAt,
 	})
 }
@@ -441,4 +479,72 @@ func (h *AppMarketHandler) SearchApps(c *gin.Context) {
 	// 复用 ListApps 逻辑，传入 keyword
 	c.Set("keyword", keyword)
 	h.ListApps(c)
+}
+
+func (h *AppMarketHandler) UpdateAppCategory(c *gin.Context) {
+	logger := getLogger(c)
+	userID := middleware.GetUserID(c)
+	appIDStr := c.Param("id")
+
+	id, err := primitive.ObjectIDFromHex(appIDStr)
+	if err != nil {
+		response.BadRequest(c, "无效的应用 ID")
+		return
+	}
+
+	var req struct {
+		Category string `json:"category" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "参数错误: "+err.Error())
+		return
+	}
+
+	role := middleware.GetRole(c)
+	if role == "admin" {
+		if err := h.fileLibraryService.UpdateCategoryAny(c.Request.Context(), id, req.Category); err != nil {
+			logger.Error("[AppMarket] UpdateAppCategory error", zap.Error(err))
+			response.Error(c, err)
+			return
+		}
+	} else {
+		if err := h.fileLibraryService.UpdateCategory(c.Request.Context(), userID, id, req.Category); err != nil {
+			logger.Error("[AppMarket] UpdateAppCategory error", zap.Error(err))
+			response.Error(c, err)
+			return
+		}
+	}
+
+	logger.Info("[AppMarket] UpdateAppCategory success", zap.String("appID", appIDStr), zap.String("category", req.Category))
+	response.Success(c, nil)
+}
+
+func (h *AppMarketHandler) DeleteApp(c *gin.Context) {
+	logger := getLogger(c)
+	userID := middleware.GetUserID(c)
+	appIDStr := c.Param("id")
+
+	id, err := primitive.ObjectIDFromHex(appIDStr)
+	if err != nil {
+		response.BadRequest(c, "无效的应用 ID")
+		return
+	}
+
+	role := middleware.GetRole(c)
+	if role == "admin" {
+		if err := h.fileLibraryService.DeleteAny(c.Request.Context(), id); err != nil {
+			logger.Error("[AppMarket] DeleteApp error", zap.Error(err))
+			response.Error(c, err)
+			return
+		}
+	} else {
+		if err := h.fileLibraryService.Delete(c.Request.Context(), userID, id); err != nil {
+			logger.Error("[AppMarket] DeleteApp error", zap.Error(err))
+			response.Error(c, err)
+			return
+		}
+	}
+
+	logger.Info("[AppMarket] DeleteApp success", zap.String("appID", appIDStr))
+	response.Success(c, nil)
 }
