@@ -219,3 +219,4 @@ deploy/scripts/build-stream-server.sh
 # ==================== Claude Code ====================
 .claude/
 *.jsonl
+deploy.tar.gz

@@ -139,35 +139,44 @@ cloudphone/
 │  (Vue 3)    │                                          │  ┌───────┐   ┌───────────┐  │
 └──────┬──────┘                                          │  │ NATS  │   │API Gateway│  │
        │                                                 │  │:4222 │   │  :8080    │  │
-       │ WebSocket                                       │  └───┬──┘   └─────┬─────┘  │
-       │ (JWT session_key)                               │      │            │        │
+       │ HTTPS                                           │  └───┬──┘   └─────┬─────┘  │
+       │ REST API + WebSocket                            │      │            │        │
        ▼                                                 │      │            │        │
 ┌──────────────────┐                                     │      │  REST API  │        │
-│  Stream Server   │                                     │      ▼            ▼        │
-│    :8081         │◄────────────────────────────────────┤  ┌─────────────────────┐   │
-│ (无状态中转)     │       NATS (注册/心跳/命令)          │  │   Agent Node        │   │
-└────────┬─────────┘                                     │  │   (分布式部署)       │   │
-         │                                               │  │   - NATS: 命令订阅   │   │
-         │ WebSocket                                     │  │   - 无 HTTP 服务     │   │
-         │ (JWT session_key)                             │  │   - WebSocket 出站   │   │
-         ▼                                               │  └─────────────────────┘   │
+│  nginx (443)     │                                     │      ▼            ▼        │
+│  /api/ → Gateway │                                     │  ┌─────────────────────┐   │
+│  /ws/  → Stream  │                                     │  │   Agent Node        │   │
+└──────┬───────────┘                                     │  │   (分布式部署)       │   │
+       │                                                 │  │   - NATS: 命令订阅   │   │
+       │ wss:// → ws:// (代理)                            │  │   - 无 HTTP 服务     │   │
+       ▼                                                 │  │   - WebSocket 出站   │   │
+┌──────────────────┐                                     │  └─────────────────────┘   │
+│  Stream Server   │◄────────────────────────────────────┤                            │
+│    :8081         │       NATS (注册/心跳/命令)          │  ┌──────┐ ┌──────┐ ┌─────┐ │
+│ (无状态中转)     │                                     │  │MongoDB│ │Redis │ │MinIO│ │
+└────────┬─────────┘                                     │  └──────┘ └──────┘ └─────┘ │
+         │                                               │                            │
+         │ WebSocket                                     │                            │
+         │ (JWT session_key)                             │                            │
+         ▼                                               │                            │
 ┌──────────────────┐                                     │                            │
-│  Agent Node      │                                     │  ┌──────┐ ┌──────┐ ┌─────┐ │
-│  (Python)        │◄────── NATS 命令                    │  │MongoDB│ │Redis │ │MinIO│ │
-│  - scrcpy 采集   │                                      │  └──────┘ └──────┘ └─────┘ │
-│  - WebSocket 出站│                                      └─────────────────────────────┘
-└────────┬─────────┘
-         │ Docker API
-         ▼
-┌──────────────────┐
-│  redroid 容器    │
-│  (Android)       │
-└──────────────────┘
+│  Agent Node      │◄────── NATS 命令                    │                            │
+│  (Python)        │                                     │                            │
+│  - scrcpy 采集   │                                     │                            │
+│  - WebSocket 出站│                                     │                            │
+└────────┬─────────┘                                     │                            │
+         │ Docker API                                    │                            │
+         ▼                                               │                            │
+┌──────────────────┐                                     │                            │
+│  redroid 容器    │                                     │                            │
+│  (Android)       │                                     │                            │
+└──────────────────┘                                     │                            │
 
 数据流:
-- 控制命令: Browser → API Gateway → NATS → Agent
-- 视频流: Android → Agent → Stream Server → Browser
-- 输入: Browser → Stream Server → Agent → Android
+- 控制命令: Browser → nginx → API Gateway → NATS → Agent
+- 视频流: Android → Agent → Stream Server → nginx → Browser
+- 输入: Browser → nginx → Stream Server → Agent → Android
+- WebSocket: Browser 通过 wss:// 连接 nginx，nginx 代理到 Stream Server 的 ws://
 ```
 
 ## 代理配置

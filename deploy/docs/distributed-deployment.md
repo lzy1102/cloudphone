@@ -204,17 +204,133 @@ Agent (北京)
 
 | 文件 | 用途 |
 |------|------|
-| `docker-compose.infra.yml` | 基础设施 (NATS, MinIO, MongoDB) |
-| `docker-compose.api.yml` | API 服务 (Gateway, Stream, Frontend) |
+| `docker-compose.infra.yml` | 基础设施 (NATS, MinIO, MongoDB, Redis) |
+| `docker-compose.api.yml` | API 服务 (Gateway, Stream Server, Frontend) |
 | `docker-compose.agent.yml` | Agent (支持集群模式和独立部署) |
+
+## Stream Server 构建与部署
+
+Stream Server 是 Go 编写的无状态中转服务，需要先在服务器上用 Docker 构建二进制文件，再启动容器。
+
+### 1. 上传源码到服务器
+
+```bash
+# 本地打包 (排除 .git 和 node_modules)
+git archive --format=tar.gz -o deploy.tar.gz HEAD
+scp deploy.tar.gz root@111.231.192.204:/opt/cloudphone-build/
+
+# 服务器解压
+ssh root@111.231.192.204 "mkdir -p /opt/cloudphone-build && cd /opt/cloudphone-build && tar xzf deploy.tar.gz"
+```
+
+### 2. Docker 构建二进制文件
+
+```bash
+# 在服务器上构建 Stream Server 镜像
+cd /opt/cloudphone-build/api-gateway
+docker build -f Dockerfile.stream -t stream-server-builder .
+
+# 从镜像中提取二进制文件
+mkdir -p /opt/cloudphone/stream-server
+docker create --name extract-stream stream-server-builder:latest
+docker cp extract-stream:/app/stream-server /opt/cloudphone/stream-server/stream-server
+docker rm extract-stream
+chmod +x /opt/cloudphone/stream-server/stream-server
+```
+
+### 3. 启动 Stream Server 容器
+
+```bash
+docker run -d \
+  --name stream \
+  --restart unless-stopped \
+  --network cloudphone \
+  -p 8081:8081 \
+  -v /opt/cloudphone/stream-server/stream-server:/app/server:ro \
+  -e SERVER_HOST=0.0.0.0 \
+  -e SERVER_PORT=8081 \
+  -e ADVERTISE_HOST=111.231.192.204 \
+  -e REDIS_URL=redis://:VDa7XqODG1J3re0lHiu2l7O8@redis:6379/0 \
+  -e NATS_URL=nats://admin:guZOJ6uEb1bm5Jw5YH59fE16@nats:4222 \
+  -e JWT_SECRET=UerkqLVoGcXoHUQT7R8RpIbLIKy5bU4nvhGfkyQHMouClEfZ \
+  -e LOG_LEVEL=info \
+  alpine:latest /app/server
+```
+
+> **注意**: `ADVERTISE_HOST` 必须设置为服务器的公网 IP，这样 API Gateway 才能正确生成 WebSocket URL。
+
+### 4. 验证 Stream Server
+
+```bash
+# 检查容器状态
+docker ps | grep stream
+
+# 查看日志，确认注册成功
+docker logs stream | grep "Registered to service discovery"
+# 预期输出: Registered to service discovery id="stream-xxx" address="111.231.192.204:8081"
+```
+
+## nginx 代理配置
+
+浏览器通过 HTTPS 访问时，WebSocket 连接必须使用 `wss://` 协议。nginx 负责将 `/ws/` 路径的请求代理到 Stream Server。
+
+### 关键配置 (default.conf)
+
+```nginx
+upstream stream_server {
+    server stream:8081;   # Docker 容器名
+    keepalive 32;
+}
+
+server {
+    listen 443 ssl;
+
+    # WebSocket 代理 - 用户和 Agent 都通过此路径连接 Stream Server
+    location /ws/ {
+        proxy_pass http://stream_server;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 86400s;
+        proxy_send_timeout 86400s;
+    }
+}
+```
+
+### WebSocket 连接流程
+
+```
+浏览器 (HTTPS)                    nginx (443)              Stream Server (8081)
+    │                                │                          │
+    │  wss://111.231.192.204/ws/user │                          │
+    │ ──────────────────────────────>│                          │
+    │                                │  ws://stream:8081/ws/user│
+    │                                │ ────────────────────────>│
+    │                                │                          │
+    │     WebSocket Upgrade          │     WebSocket Upgrade    │
+    │ <──────────────────────────────│ <────────────────────────│
+```
+
+> **重要**: `upstream stream_server` 必须使用 Docker 容器名 `stream:8081`，不能使用公网 IP。确保 `stream` 容器与 `web` (nginx) 容器在同一个 Docker 网络 (`cloudphone`) 中。
 
 ## 端口配置
 
 | 服务 | 端口 | 说明 |
 |------|------|------|
+| nginx (HTTPS) | 443 | 用户访问入口，代理 API 和 WebSocket |
+| nginx (HTTP) | 80 | 自动跳转到 HTTPS |
+| API Gateway | 8080 | REST API (nginx 内部代理) |
+| Stream Server | 8081 | WebSocket 中转 (nginx 内部代理 + 直接暴露) |
 | NATS | 4222 | Agent 必须能访问 |
-| API Gateway | 8080 | 用户访问 |
-| Stream Server | 8081 | 用户 WebSocket / Agent 推流 |
+| NATS Monitor | 8222 | NATS 监控面板 |
+| MongoDB | 27017 | 数据库 |
+| Redis | 6379 | 缓存/分布式锁 |
+| MinIO API | 9000 | 对象存储 API (Agent 下载用) |
+| MinIO Console | 9001 | MinIO 管理控制台 |
 | Agent | - | 纯后台服务，无 HTTP 端口 |
 
 ## 健康检查
