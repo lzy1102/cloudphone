@@ -116,7 +116,7 @@
 
       <!-- 右侧：设备信息 -->
       <el-col :xs="24" :sm="24" :md="8" :lg="8">
-        <div id="color-picker-panel-target"></div>
+        <div id="color-picker-panel-target" class="color-picker-panel-target"></div>
 
         <el-card class="info-card">
           <template #header>
@@ -785,6 +785,10 @@ watch(deviceId, (newId, oldId) => {
     padding: 4px 8px;
     font-size: 12px;
   }
+}
+
+.color-picker-panel-target {
+  margin-bottom: 16px;
 }
 
 @media (max-width: 768px) {

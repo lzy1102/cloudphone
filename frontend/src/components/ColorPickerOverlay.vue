@@ -475,15 +475,15 @@ function saveAsScript() {
 
 .picked-points-panel {
   width: 100%;
-  max-height: 70vh;
-  background: rgba(255, 255, 255, 0.95);
+  max-height: calc(100vh - 200px);
+  background: rgba(255, 255, 255, 0.98);
   border-radius: 8px;
-  box-shadow: 0 2px 12px rgba(0,0,0,0.15);
+  box-shadow: 0 4px 20px rgba(0,0,0,0.15);
   overflow-y: auto;
   z-index: 12;
   pointer-events: auto;
   user-select: none;
-  margin-bottom: 16px;
+  border: 1px solid #e4e7ed;
 }
 
 .panel-header {
