@@ -34,6 +34,30 @@ services:
       - nats
       - minio
 
+  stream-server:
+    image: alpine:latest
+    container_name: stream
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./stream-server/stream-server:/app/server:ro
+    command: ['/app/server']
+    environment:
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8081
+      - ADVERTISE_HOST=111.231.192.204
+      - REDIS_URL=redis://:VDa7XqODG1J3re0lHiu2l7O8@redis:6379/0
+      - NATS_URL=nats://admin:guZOJ6uEb1bm5Jw5YH59fE16@nats:4222
+      - JWT_SECRET=UerkqLVoGcXoHUQT7R8RpIbLIKy5bU4nvhGfkyQHMouClEfZ
+      - LOG_LEVEL=info
+    ports:
+      - '8081:8081'
+    networks:
+      - cloudphone-network
+    depends_on:
+      - redis
+      - nats
+
   frontend:
     image: nginx:alpine
     container_name: web
