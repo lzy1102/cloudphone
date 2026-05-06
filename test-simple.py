@@ -16,8 +16,8 @@ from urllib.parse import urlparse
 
 # 测试配置
 TEST_CONFIG = {
-    'stream_server': 'ws://192.168.3.60:8081',
-    'api_server': '192.168.3.60',
+    'stream_server': 'ws://111.231.192.204:8081',
+    'api_server': '111.231.192.204',
     'api_port': 8080,
     'device_id': '69ccbc73a105e0834092b673',  # MongoDB ObjectID
     'test_duration': 60,

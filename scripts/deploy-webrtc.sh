@@ -4,7 +4,7 @@
 
 set -e
 
-SERVER="192.168.3.62"
+SERVER="111.231.192.204"
 SERVER_USER="root"
 SERVER_PASS="Shenlan@123"
 DEPLOY_DIR="/opt/cloudphone"
@@ -74,9 +74,9 @@ docker-compose -f deploy/docker-compose.api.yml ps
 
 echo ""
 echo "=== 部署完成 ==="
-echo "前端: http://192.168.3.62"
-echo "API: http://192.168.3.62:8080"
-echo "Stream: http://192.168.3.62:8081"
+echo "前端: http://111.231.192.204"
+echo "API: http://111.231.192.204:8080"
+echo "Stream: http://111.231.192.204:8081"
 
 ENDSSH
 

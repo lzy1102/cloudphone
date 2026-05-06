@@ -246,7 +246,7 @@ deploy: build
 	@echo "$(GREEN)[INFO]$(NC) 部署到服务器..."
 	@if [ -z "$(DEPLOY_HOST)" ]; then \
 		echo "$(RED)[ERROR]$(NC) 请设置 DEPLOY_HOST 环境变量"; \
-		echo "例如: DEPLOY_HOST=root@192.168.3.62 make deploy"; \
+		echo "例如: DEPLOY_HOST=root@111.231.192.204 make deploy"; \
 		exit 1; \
 	fi
 	@rsync -avz --delete --exclude='.env' --exclude='node_modules' --exclude='__pycache__' --exclude='*.pyc' $(DEPLOY_DIR)/ $(DEPLOY_HOST):/opt/cloudphone/

@@ -78,7 +78,7 @@ Python Agent，处理 NATS 命令，与 Swift VM Manager 通信。
 ```bash
 python -m agent.ios.agent_main \
   --agent-id ios-agent-001 \
-  --nats-url nats://admin:password@192.168.3.62:4222 \
+  --nats-url nats://admin:password@111.231.192.204:4222 \
   --vm-manager-url http://localhost:8090
 ```
 
@@ -174,7 +174,7 @@ python -m agent.ios.agent_main \
         <key>AGENT_ID</key>
         <string>ios-agent-001</string>
         <key>NATS_URL</key>
-        <string>nats://admin:password@192.168.3.62:4222</string>
+        <string>nats://admin:password@111.231.192.204:4222</string>
     </dict>
 </dict>
 </plist>

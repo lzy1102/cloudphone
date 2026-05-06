@@ -24,7 +24,7 @@
 │                                                                                 │
 │     ┌───────────────────────────────────────────────────────────────────┐      │
 │     │                      控制平面 (Control Plane)                       │      │
-│     │                      中央机房 - 192.168.3.62                        │      │
+│     │                      中央机房 - 111.231.192.204                        │      │
 │     │                                                                       │      │
 │     │   ┌─────────┐   ┌─────────┐   ┌─────────┐   ┌─────────┐            │      │
 │     │   │  NATS   │   │ MongoDB │   │  Redis  │   │  MinIO  │            │      │
@@ -244,7 +244,7 @@ event.stream.*          # 流事件
 |------|------|------|
 | `AGENT_ID` | Agent 唯一标识 | `agent-beijing-01` |
 | `AGENT_HOST` | Agent 外部地址 (可选) | `192.168.1.100` |
-| `NATS_URL` | NATS 服务器地址 | `nats://192.168.3.62:4222` |
+| `NATS_URL` | NATS 服务器地址 | `nats://111.231.192.204:4222` |
 
 **不需要的配置:**
 
@@ -264,7 +264,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-beijing-01 \
   -e AGENT_HOST=192.168.1.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@111.231.192.204:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 
@@ -275,7 +275,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-shanghai-01 \
   -e AGENT_HOST=192.168.2.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@111.231.192.204:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 ```
@@ -297,7 +297,7 @@ Stream Server 是**完全无状态**的推流服务，可横向扩展：
 docker run -d --name cloudphone-stream \
   -e SERVER_ID=stream-beijing-01 \
   -e ADVERTISE_HOST=192.168.1.200 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@111.231.192.204:4222' \
   -e JWT_SECRET=your-jwt-secret \
   -p 8081:8081 \
   cloudphone-stream:latest
@@ -306,15 +306,15 @@ docker run -d --name cloudphone-stream \
 docker run -d --name cloudphone-stream \
   -e SERVER_ID=stream-shanghai-01 \
   -e ADVERTISE_HOST=192.168.2.200 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@111.231.192.204:4222' \
   -e JWT_SECRET=your-jwt-secret \
   -p 8081:8081 \
   cloudphone-stream:latest
 
 # 或使用 docker-compose
 SERVER_ID=stream-1 \
-ADVERTISE_HOST=192.168.3.62 \
-NATS_URL=nats://192.168.3.62:4222 \
+ADVERTISE_HOST=111.231.192.204 \
+NATS_URL=nats://111.231.192.204:4222 \
 JWT_SECRET=your-jwt-secret \
 docker-compose -f docker-compose.stream.yml up -d
 ```
@@ -363,9 +363,9 @@ make build-core    # api/stream/frontend/agent
 make build-services  # auth/device/session/event-processor/scheduler
 
 # 部署
-make deploy DEPLOY_HOST=root@192.168.3.62
-make deploy-infra DEPLOY_HOST=root@192.168.3.62
-make deploy-api DEPLOY_HOST=root@192.168.3.62
+make deploy DEPLOY_HOST=root@111.231.192.204
+make deploy-infra DEPLOY_HOST=root@111.231.192.204
+make deploy-api DEPLOY_HOST=root@111.231.192.204
 ```
 
 **重要**: Go 服务使用静态链接，兼容 Alpine:
@@ -379,11 +379,11 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s -extldflags '-sta
 
 | 项目 | 值 |
 |------|-----|
-| 服务器 | 192.168.3.62 |
+| 服务器 | 111.231.192.204 |
 | SSH | root / Shenlan@123 |
 | 部署目录 | /opt/cloudphone |
-| 前端访问 | http://192.168.3.62/ |
-| API 访问 | http://192.168.3.62:8080/ |
+| 前端访问 | http://111.231.192.204/ |
+| API 访问 | http://111.231.192.204:8080/ |
 
 ---
 
@@ -591,10 +591,10 @@ docker logs cloudphone-agent-agent-beijing-01 -f
 ### 健康检查
 ```bash
 # API Gateway
-curl http://192.168.3.62:8080/health
+curl http://111.231.192.204:8080/health
 
 # Stream Server
-curl http://192.168.3.62:8081/health
+curl http://111.231.192.204:8081/health
 
 # Agent (进程检查)
 docker exec cloudphone-agent-agent-beijing-01 pgrep -f "python.*main.py"

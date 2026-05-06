@@ -73,7 +73,7 @@ cd api-gateway && go test ./...         # API Gateway tests
 
 ```bash
 # Full deployment (requires DEPLOY_HOST)
-DEPLOY_HOST=root@192.168.3.60 make deploy
+DEPLOY_HOST=root@111.231.192.204 make deploy
 
 # Selective deployment
 make deploy-infra       # Infrastructure only (MongoDB, NATS, MinIO, Redis)
@@ -318,12 +318,12 @@ systemctl is-enabled binderfs.service
 **2. 部署 Agent**:
 ```bash
 # 本地编译并推送
-DEPLOY_HOST=root@192.168.3.60 AGENT_ID=agent-60-01 make deploy-agent
+DEPLOY_HOST=root@111.231.192.204 AGENT_ID=agent-60-01 make deploy-agent
 
 # 服务器上启动
-ssh root@192.168.3.60
+ssh root@111.231.192.204
 cd /opt/cloudphone
-AGENT_ID=agent-60-01 NATS_URL=nats://admin:cloudphone123@192.168.3.60:4222 \
+AGENT_ID=agent-60-01 NATS_URL=nats://admin:cloudphone123@111.231.192.204:4222 \
   docker compose -f docker-compose.agent.yml up -d --build
 ```
 
@@ -677,7 +677,7 @@ WebCodecs 规范要求 `avc1.PPCCLL`（6位hex），其中 PP=profile_idc, CC=co
 ### HTTPS 安全上下文支持 (2026-04-27)
 
 #### 问题
-WebCodecs API 需要 Secure Context（HTTPS 或 localhost）。通过 `http://192.168.3.60` 访问时 `'VideoDecoder' in window` 返回 false。
+WebCodecs API 需要 Secure Context（HTTPS 或 localhost）。通过 `http://111.231.192.204` 访问时 `'VideoDecoder' in window` 返回 false。
 
 #### 修复
 
@@ -1338,7 +1338,7 @@ swift build -c release
 # Run iOS Agent (in another terminal)
 python -m agent.ios.agent_main \
   --agent-id ios-agent-001 \
-  --nats-url nats://admin:password@192.168.3.62:4222 \
+  --nats-url nats://admin:password@111.231.192.204:4222 \
   --vm-manager-url http://localhost:8090
 ```
 

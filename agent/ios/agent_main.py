@@ -4,7 +4,7 @@ iOS Agent - Apple Silicon iOS 虚拟化代理
 在 Apple Silicon Mac 上运行，管理 iOS 虚拟机
 
 用法:
-    python -m agent.ios.agent_main --agent-id ios-agent-001 --nats-url nats://admin:password@192.168.3.62:4222
+    python -m agent.ios.agent_main --agent-id ios-agent-001 --nats-url nats://admin:password@111.231.192.204:4222
 
 环境变量:
     AGENT_ID: Agent 唯一标识

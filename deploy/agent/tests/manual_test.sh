@@ -17,8 +17,8 @@ BLUE='\033[1;34m'
 NC='\033[0m'
 
 # 默认配置
-API_URL="${API_URL:-http://192.168.3.62:8080}"
-STREAM_URL="${STREAM_URL:-ws://192.168.3.62:8081}"
+API_URL="${API_URL:-http://111.231.192.204:8080}"
+STREAM_URL="${STREAM_URL:-ws://111.231.192.204:8081}"
 USERNAME="${USERNAME:-testuser}"
 PASSWORD="${PASSWORD:-testpass123}"
 
@@ -76,7 +76,7 @@ fi
 
 # Stream Server
 if curl -sf "${STREAM_URL/ws:/http:}/health" > /dev/null 2>&1 || \
-   curl -sf "http://192.168.3.62:8081/health" > /dev/null 2>&1; then
+   curl -sf "http://111.231.192.204:8081/health" > /dev/null 2>&1; then
     log_success "Stream Server 健康"
 else
     log_warning "Stream Server 不可用 (可能未启动)"

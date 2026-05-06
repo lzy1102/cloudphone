@@ -4,7 +4,7 @@
 
 set -e
 
-SERVER_HOST="${1:-192.168.3.62}"
+SERVER_HOST="${1:-111.231.192.204}"
 SERVER_USER="root"
 DEPLOY_DIR="/opt/cloudphone"
 AGENT_DIR="agent"

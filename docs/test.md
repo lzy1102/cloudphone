@@ -94,7 +94,7 @@
 ```python
 # 使用 quick_stream_test.py 进行测试
 python agent/tests/quick_stream_test.py \
-    --ws-url "ws://192.168.3.62:8081/ws/user" \
+    --ws-url "ws://111.231.192.204:8081/ws/user" \
     --session-key "eyJhbGci..." \
     --duration 30
 ```
@@ -134,7 +134,7 @@ import websockets
 
 async def concurrent_user(user_id, device_id, session_key):
     """模拟并发用户"""
-    uri = f"ws://192.168.3.62:8081/ws/user?session_key={session_key}"
+    uri = f"ws://111.231.192.204:8081/ws/user?session_key={session_key}"
     async with websockets.connect(uri) as ws:
         frame_count = 0
         while frame_count < 100:
@@ -165,7 +165,7 @@ async def stress_test_control_commands():
         {"type": "key", "keycode": 4, "action": "press"},  # Back
     ]
     
-    uri = "ws://192.168.3.62:8081/ws/user?session_key=..."
+    uri = "ws://111.231.192.204:8081/ws/user?session_key=..."
     async with websockets.connect(uri) as ws:
         for i in range(1000):
             cmd = commands[i % len(commands)]
@@ -179,7 +179,7 @@ async def stress_test_control_commands():
 async def stress_test_reconnect():
     """快速连接断开压力测试"""
     for i in range(100):
-        uri = f"ws://192.168.3.62:8081/ws/user?session_key={session_key}"
+        uri = f"ws://111.231.192.204:8081/ws/user?session_key={session_key}"
         async with websockets.connect(uri) as ws:
             await asyncio.sleep(0.5)
 ```
@@ -685,7 +685,7 @@ npx playwright show-report
 ```bash
 # 1. 视频延迟测试
 python agent/tests/quick_stream_test.py \
-    --ws-url "ws://192.168.3.62:8081/ws/user" \
+    --ws-url "ws://111.231.192.204:8081/ws/user" \
     --session-key "..." \
     --duration 60
 

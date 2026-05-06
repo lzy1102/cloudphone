@@ -13,7 +13,7 @@ from datetime import datetime
 
 # 测试配置
 TEST_CONFIG = {
-    'stream_server': 'ws://192.168.3.60:8081',
+    'stream_server': 'ws://111.231.192.204:8081',
     'device_id': 'D69CCBC73',
     'test_duration': 60,  # 测试1分钟
     'ping_interval': 10,   # 心跳间隔10秒

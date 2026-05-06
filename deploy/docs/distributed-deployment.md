@@ -4,7 +4,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│                       中央服务集群 (192.168.3.62)                   │
+│                       中央服务集群 (111.231.192.204)                   │
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                 │
 │  │   NATS      │  │   MinIO     │  │  MongoDB    │                 │
 │  │  (消息队列)  │  │   (存储)    │  │   (数据库)   │                 │
@@ -14,12 +14,12 @@
 │                          │                                         │
 │  ┌───────────────────────┴───────────────────────┐                 │
 │  │              API Gateway + Frontend            │                 │
-│  │              (192.168.3.62:8080)              │                 │
+│  │              (111.231.192.204:8080)              │                 │
 │  └───────────────────────┬───────────────────────┘                 │
 │                          │                                         │
 │  ┌───────────────────────┴───────────────────────┐                 │
 │  │              Stream Server                     │                 │
-│  │              (192.168.3.62:8081)              │                 │
+│  │              (111.231.192.204:8081)              │                 │
 │  └───────────────────────────────────────────────┘                 │
 └─────────────────────────────────────────────────────────────────────┘
                            │
@@ -82,7 +82,7 @@
 |------|------|------|
 | `AGENT_ID` | Agent 唯一标识 | `agent-beijing-01` |
 | `AGENT_HOST` | Agent 外部访问地址 (可选) | `192.168.1.100` |
-| `NATS_URL` | NATS 服务器地址 | `nats://192.168.3.62:4222` |
+| `NATS_URL` | NATS 服务器地址 | `nats://111.231.192.204:4222` |
 
 ### 不需要的配置
 
@@ -94,14 +94,14 @@
 
 ## 部署示例
 
-### 中央节点 (192.168.3.62)
+### 中央节点 (111.231.192.204)
 
 ```bash
 # 部署基础设施
-make deploy-infra DEPLOY_HOST=root@192.168.3.62
+make deploy-infra DEPLOY_HOST=root@111.231.192.204
 
 # 部署 API 服务
-make deploy-api DEPLOY_HOST=root@192.168.3.62
+make deploy-api DEPLOY_HOST=root@111.231.192.204
 ```
 
 ### Agent 节点 (分布式)
@@ -110,13 +110,13 @@ make deploy-api DEPLOY_HOST=root@192.168.3.62
 # 北京机房 (使用 docker-compose)
 AGENT_ID=agent-beijing-01 \
 AGENT_HOST=192.168.1.100 \
-NATS_URL=nats://admin:cloudphone123@192.168.3.62:4222 \
+NATS_URL=nats://admin:cloudphone123@111.231.192.204:4222 \
 docker-compose -f docker-compose.agent.standalone.yml up -d
 
 # 上海机房
 AGENT_ID=agent-shanghai-01 \
 AGENT_HOST=192.168.2.100 \
-NATS_URL=nats://admin:cloudphone123@192.168.3.62:4222 \
+NATS_URL=nats://admin:cloudphone123@111.231.192.204:4222 \
 docker-compose -f docker-compose.agent.standalone.yml up -d
 ```
 
@@ -130,7 +130,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-beijing-01 \
   -e AGENT_HOST=192.168.1.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@111.231.192.204:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 
@@ -189,7 +189,7 @@ API Gateway
 NATS: command.agent-beijing-01.stream.start
 {
   "device_id": "device-001",
-  "stream_url": "ws://192.168.3.62:8081/ws/agent",
+  "stream_url": "ws://111.231.192.204:8081/ws/agent",
   "session_key": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
 }
     │
@@ -251,7 +251,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-beijing-01 \
   -e AGENT_HOST=192.168.1.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@111.231.192.204:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 ```

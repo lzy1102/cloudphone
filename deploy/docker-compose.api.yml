@@ -1,9 +1,6 @@
-# API Gateway 服务 - API Gateway + Frontend + Stream Server
-# 用法: docker-compose -f docker-compose.api.yml up -d
-# 需要先启动基础设施服务或配置云服务连接
+version: '3.8'
 
 services:
-  # API Gateway
   api-gateway:
     image: alpine:latest
     container_name: api
@@ -11,92 +8,32 @@ services:
     working_dir: /app
     volumes:
       - ./api-gateway/cloudphone-server:/app/server:ro
-    command: ["/app/server"]
+    command: ['/app/server']
     environment:
-      # 服务配置
       - SERVER_HOST=0.0.0.0
       - SERVER_PORT=8080
-      # MongoDB
-      - MONGO_URI=mongodb://${MONGO_USERNAME:-admin}:${MONGO_PASSWORD:-cloudphone123}@mongodb:27017/${MONGO_DATABASE:-cloudphone}?authSource=admin
-      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
-      # Redis
-      - REDIS_URL=redis://:${REDIS_PASSWORD:-cloudphone123}@redis:6379/0
-      # NATS
-      - NATS_URL=nats://${NATS_USER:-admin}:${NATS_PASSWORD:-cloudphone123}@nats:4222
-      # MinIO
-      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
-      - MINIO_EXTERNAL_ENDPOINT=${MINIO_EXTERNAL_ENDPOINT:-}
-      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-admin}
-      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-cloudphone123}
-      - MINIO_BUCKET=${MINIO_BUCKET:-cloudphone}
+      - MONGO_URI=mongodb://admin:kSdjgowp5Tx8XLscCdzTTFsd@mongodb:27017/cloudphone?authSource=admin
+      - MONGO_DATABASE=cloudphone
+      - REDIS_URL=redis://:VDa7XqODG1J3re0lHiu2l7O8@redis:6379/0
+      - NATS_URL=nats://admin:guZOJ6uEb1bm5Jw5YH59fE16@nats:4222
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_EXTERNAL_ENDPOINT=http://111.231.192.204:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=9RreFxgGwTcJnDkgi9c3OUAt
+      - MINIO_BUCKET=cloudphone
       - MINIO_USE_SSL=false
-      # JWT
-      - JWT_SECRET=${JWT_SECRET:-cloudphone-jwt-secret-key-2024}
-      # 日志
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-    ports:
-      - "${API_PORT:-8080}:8080"
-    networks:
-      - cloudphone-network
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # Stream Server - 流中转服务 (无状态，只连接 NATS)
-  stream-server:
-    image: alpine:latest
-    container_name: stream
-    restart: unless-stopped
-    working_dir: /app
-    volumes:
-      - ./stream-server/stream-server:/app/server:ro
-    command: ["/app/server"]
-    environment:
-      - SERVER_HOST=0.0.0.0
-      - ADVERTISE_HOST=${ADVERTISE_HOST:-192.168.3.60}
-      - SERVER_PORT=8081
-      - NATS_URL=nats://${NATS_USER:-admin}:${NATS_PASSWORD:-cloudphone123}@nats:4222
-      - JWT_SECRET=${JWT_SECRET:-cloudphone-jwt-secret-key-2024}
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-    ports:
-      - "${STREAM_PORT:-8081}:8081"
-    networks:
-      - cloudphone-network
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8081/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # Event Processor - 事件处理服务
-  # 处理 Agent 注册、设备状态等事件，同步到 MongoDB
-  event-processor:
-    image: alpine:latest
-    container_name: event
-    restart: unless-stopped
-    working_dir: /app
-    volumes:
-      - ./event-processor/event-processor:/app/server:ro
-    command: ["/app/server"]
-    environment:
-      - SERVER_PORT=8083
-      - MONGO_URI=mongodb://${MONGO_USERNAME:-admin}:${MONGO_PASSWORD:-cloudphone123}@mongodb:27017/${MONGO_DATABASE:-cloudphone}?authSource=admin
-      - MONGO_DATABASE=${MONGO_DATABASE:-cloudphone}
-      - NATS_URL=nats://${NATS_USER:-admin}:${NATS_PASSWORD:-cloudphone123}@nats:4222
-      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - JWT_SECRET=UerkqLVoGcXoHUQT7R8RpIbLIKy5bU4nvhGfkyQHMouClEfZ
+      - LOG_LEVEL=info
     expose:
-      - "8083"
+      - '8080'
     networks:
       - cloudphone-network
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8083/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+    depends_on:
+      - mongodb
+      - redis
+      - nats
+      - minio
 
-  # Frontend
   frontend:
     image: nginx:alpine
     container_name: web
@@ -108,32 +45,12 @@ services:
       - ./nginx/server.key:/etc/nginx/server.key:ro
       - ./frontend/dist:/usr/share/nginx/html:ro
     ports:
-      - "${FRONTEND_PORT:-80}:80"
-      - "443:443"
+      - '80:80'
+      - '443:443'
     networks:
       - cloudphone-network
     depends_on:
-      cert-generator:
-        condition: service_completed_successfully
-      api-gateway:
-        condition: service_started
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # HTTPS 证书自动生成 (启动前运行一次)
-  cert-generator:
-    image: alpine:latest
-    container_name: cert-generator
-    working_dir: /certs
-    volumes:
-      - ./nginx:/certs
-      - ./scripts/generate-certs.sh:/generate-certs.sh:ro
-    entrypoint: ["/bin/sh", "/generate-certs.sh"]
-    environment:
-      - SERVER_IP=${SERVER_IP:-}
+      - api-gateway
 
 networks:
   cloudphone-network:

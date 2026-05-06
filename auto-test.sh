@@ -9,8 +9,8 @@ echo "启动时间: $(date)"
 echo "=========================================="
 
 # 配置
-API_SERVER="192.168.3.60:8080"
-STREAM_SERVER="192.168.3.60:8081"
+API_SERVER="111.231.192.204:8080"
+STREAM_SERVER="111.231.192.204:8081"
 DEVICE_OID="69ccbc73a105e0834092b673"
 DEVICE_ID="D69CCBC73"
 USER_TOKEN="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjljYTJlODdhZDk2ZWRjMDVkYTVhMWM4IiwidXNlcm5hbWUiOiJ1c2VyIiwiZW1haWwiOiJ1c2VyQGNsb3VkcGhvbmUubG9jYWwiLCJyb2xlIjoidXNlciIsImlzcyI6ImNsb3VkcGhvbmUiLCJzdWIiOiI2OWNhMmU4N2FkOTZlZGMwNWRhNWExYzgiLCJleHAiOjE3NzU3ODY0MjksIm5iZiI6MTc3NTcwMDAyOSwiaWF0IjoxNzc1NzAwMDI5fQ.KMFCEjL4ThGAlBbWd6OgnmiIBT9h0kdfK569bltkOb0"
@@ -88,7 +88,7 @@ RESULT_FILE=$(mktemp)
     
     # 再等待一会儿
     sleep 5
-) | $WEBSOCAT -H "Origin: http://192.168.3.60" "$WS_URL" 2>&1 | tee "$RESULT_FILE" &
+) | $WEBSOCAT -H "Origin: http://111.231.192.204" "$WS_URL" 2>&1 | tee "$RESULT_FILE" &
 
 WS_PID=$!
 

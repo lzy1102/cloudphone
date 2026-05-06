@@ -12,7 +12,7 @@ import sys
 from datetime import datetime
 
 # 配置
-STREAM_SERVER = 'ws://192.168.3.60:8081'
+STREAM_SERVER = 'ws://111.231.192.204:8081'
 DEVICE_ID = '69ccbc73a105e0834092b673'  # MongoDB ObjectID
 USER_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjljYTJlODdhZDk2ZWRjMDVkYTVhMWM4IiwidXNlcm5hbWUiOiJ1c2VyIiwiZW1haWwiOiJ1c2VyQGNsb3VkcGhvbmUubG9jYWwiLCJyb2xlIjoidXNlciIsImlzcyI6ImNsb3VkcGhvbmUiLCJzdWIiOiI2OWNhMmU4N2FkOTZlZGMwNWRhNWExYzgiLCJleHAiOjE3NzU3ODY0MjksIm5iZiI6MTc3NTcwMDAyOSwiaWF0IjoxNzc1NzAwMDI5fQ.KMFCEjL4ThGAlBbWd6OgnmiIBT9h0kdfK569bltkOb0"
 
@@ -33,7 +33,7 @@ async def get_session():
     
     async with aiohttp.ClientSession() as session:
         headers = {'Authorization': f'Bearer {USER_TOKEN}'}
-        url = f'http://192.168.3.60:8080/api/v1/devices/{DEVICE_ID}/stream-session'
+        url = f'http://111.231.192.204:8080/api/v1/devices/{DEVICE_ID}/stream-session'
         
         async with session.get(url, headers=headers) as resp:
             if resp.status == 200:

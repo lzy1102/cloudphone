@@ -254,7 +254,7 @@ swift build -c release
 ```bash
 python -m agent.ios.agent_main \
   --agent-id ios-agent-001 \
-  --nats-url nats://admin:cloudphone123@192.168.3.62:4222 \
+  --nats-url nats://admin:cloudphone123@111.231.192.204:4222 \
   --vm-manager-url http://localhost:8090
 ```
 
@@ -286,7 +286,7 @@ python -m agent.ios.agent_main \
         <key>AGENT_ID</key>
         <string>ios-agent-001</string>
         <key>NATS_URL</key>
-        <string>nats://admin:password@192.168.3.62:4222</string>
+        <string>nats://admin:password@111.231.192.204:4222</string>
     </dict>
     <key>StandardOutPath</key>
     <string>/var/log/ios-vm-manager/stdout.log</string>
@@ -408,7 +408,7 @@ xcode-select -p
 **检查**:
 ```bash
 # 测试 NATS 连接
-nc -zv 192.168.3.62 4222
+nc -zv 111.231.192.204 4222
 
 # 检查 NATS URL 格式
 # 正确格式: nats://user:password@host:port

@@ -10,7 +10,7 @@ import websockets
 from datetime import datetime
 
 # Configuration
-STREAM_SERVER_URL = "ws://192.168.3.62:8081"
+STREAM_SERVER_URL = "ws://111.231.192.204:8081"
 DEVICE_ID = "D69B6668A"
 MONGO_DEVICE_ID = "69b6668a37858eeee8585b83"
 
@@ -138,7 +138,7 @@ async def test_agent_websocket():
     # First we need to get the agent token from the API
     # For now, this is informational
     print(f"\n[INFO] Agent WebSocket flow:")
-    print(f"  1. Agent connects to: ws://192.168.3.62:8081/ws/agent")
+    print(f"  1. Agent connects to: ws://111.231.192.204:8081/ws/agent")
     print(f"  2. Agent sends auth with JWT from session creation")
     print(f"  3. Agent forwards video frames from scrcpy to Stream Server")
     print(f"  4. Stream Server forwards frames to connected users")

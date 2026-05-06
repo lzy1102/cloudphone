@@ -2,18 +2,18 @@
 
 > 版本: v1.0
 > 日期: 2024-03-18
-> 服务器: 192.168.3.62
+> 服务器: 111.231.192.204
 
 ## 1. 测试环境
 
 ### 1.1 服务器信息
 | 项目 | 值 |
 |------|-----|
-| 服务器 IP | 192.168.3.62 |
-| 前端地址 | http://192.168.3.62/ |
-| API 地址 | http://192.168.3.62/api/v1 |
-| Stream 地址 | ws://192.168.3.62:8081 |
-| MinIO 控制台 | http://192.168.3.62:9001/ |
+| 服务器 IP | 111.231.192.204 |
+| 前端地址 | http://111.231.192.204/ |
+| API 地址 | http://111.231.192.204/api/v1 |
+| Stream 地址 | ws://111.231.192.204:8081 |
+| MinIO 控制台 | http://111.231.192.204:9001/ |
 
 ### 1.2 测试账号
 | 角色 | 用户名 | 密码 | 用途 |
@@ -47,12 +47,12 @@
 
 ```bash
 # TC-CREATE-001: 基础创建
-TOKEN=$(curl -s -X POST http://192.168.3.62/api/v1/auth/login \
+TOKEN=$(curl -s -X POST http://111.231.192.204/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"Admin@123"}' | jq -r '.data.token')
 
 # 创建设备（不自动启动）
-curl -s -X POST http://192.168.3.62/api/v1/devices \
+curl -s -X POST http://111.231.192.204/api/v1/devices \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -67,7 +67,7 @@ curl -s -X POST http://192.168.3.62/api/v1/devices \
   }' | jq .
 
 # TC-CREATE-002: 创建并自动启动
-curl -s -X POST http://192.168.3.62/api/v1/devices \
+curl -s -X POST http://111.231.192.204/api/v1/devices \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -104,7 +104,7 @@ curl -s -X POST http://192.168.3.62/api/v1/devices \
 # 获取流会话
 DEVICE_ID="<设备ID>"
 
-SESSION=$(curl -s http://192.168.3.62/api/v1/devices/$DEVICE_ID/stream-session \
+SESSION=$(curl -s http://111.231.192.204/api/v1/devices/$DEVICE_ID/stream-session \
   -H "Authorization: Bearer $TOKEN")
 
 echo "Stream Session:"
@@ -151,7 +151,7 @@ console.log(window.latencyTracker?.getStats?.())
 # TC-BACKUP-001: 创建备份
 DEVICE_ID="<设备MongoDB ID>"
 
-curl -s -X POST http://192.168.3.62/api/v1/backups \
+curl -s -X POST http://111.231.192.204/api/v1/backups \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
@@ -161,11 +161,11 @@ curl -s -X POST http://192.168.3.62/api/v1/backups \
   }" | jq .
 
 # TC-BACKUP-002: 查看备份列表
-curl -s http://192.168.3.62/api/v1/backups \
+curl -s http://111.231.192.204/api/v1/backups \
   -H "Authorization: Bearer $TOKEN" | jq .
 
 # TC-BACKUP-003: 查看设备备份
-curl -s http://192.168.3.62/api/v1/devices/$DEVICE_ID/backups \
+curl -s http://111.231.192.204/api/v1/devices/$DEVICE_ID/backups \
   -H "Authorization: Bearer $TOKEN" | jq .
 ```
 
@@ -190,7 +190,7 @@ curl -s http://192.168.3.62/api/v1/devices/$DEVICE_ID/backups \
 BACKUP_ID="<备份ID>"
 DEVICE_ID="<设备ID>"
 
-curl -s -X POST http://192.168.3.62/api/v1/backups/$BACKUP_ID/restore \
+curl -s -X POST http://111.231.192.204/api/v1/backups/$BACKUP_ID/restore \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
@@ -198,7 +198,7 @@ curl -s -X POST http://192.168.3.62/api/v1/backups/$BACKUP_ID/restore \
   }" | jq .
 
 # 查看还原状态
-curl -s http://192.168.3.62/api/v1/devices/$DEVICE_ID \
+curl -s http://111.231.192.204/api/v1/devices/$DEVICE_ID \
   -H "Authorization: Bearer $TOKEN" | jq '.data.status'
 ```
 
@@ -240,7 +240,7 @@ curl -s http://192.168.3.62/api/v1/devices/$DEVICE_ID \
 
 set -e
 
-API="http://192.168.3.62/api/v1"
+API="http://111.231.192.204/api/v1"
 TOKEN=""
 
 echo "=== CloudPhone 综合功能测试 ==="

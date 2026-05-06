@@ -13,7 +13,7 @@ from datetime import datetime
 
 # 测试配置
 TEST_CONFIG = {
-    'stream_server': 'ws://192.168.3.60:8081',
+    'stream_server': 'ws://111.231.192.204:8081',
     'device_id': 'D69CCBC73',
     'agent_id': 'agent-001',
     'test_duration': 60,  # 测试1分钟
@@ -62,7 +62,7 @@ async def get_session_key_from_api():
     """从 API Gateway 获取 session_key"""
     import aiohttp
     
-    api_url = f'http://192.168.3.60:8080/api/v1/devices/{TEST_CONFIG["device_id"]}/stream-session'
+    api_url = f'http://111.231.192.204:8080/api/v1/devices/{TEST_CONFIG["device_id"]}/stream-session'
     
     log("正在从 API 获取 session_key...", 'INFO')
     

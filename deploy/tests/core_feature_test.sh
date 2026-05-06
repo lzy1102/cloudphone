@@ -2,7 +2,7 @@
 # CloudPhone 核心功能自动化测试脚本
 
 # 配置
-API_URL="http://192.168.3.62/api/v1"
+API_URL="http://111.231.192.204/api/v1"
 ADMIN_USER="admin@cloudphone.local"
 ADMIN_PASS="Admin@123"
 
@@ -137,7 +137,7 @@ fi
 
 # 3.2 Stream Server 健康
 log_info "TC-REMOTE-002: Stream Server 健康..."
-STREAM_HEALTH=$(curl -s "http://192.168.3.62:8081/health")
+STREAM_HEALTH=$(curl -s "http://111.231.192.204:8081/health")
 if [ -n "$STREAM_HEALTH" ]; then
     HEALTH_STATUS=$(echo "$STREAM_HEALTH" | jq -r ".status")
     if [ "$HEALTH_STATUS" == "healthy" ]; then

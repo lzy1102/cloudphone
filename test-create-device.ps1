@@ -1,6 +1,6 @@
 # Test script to create a device
 $body = @{email="admin@cloudphone.local"; password="Admin@123"} | ConvertTo-Json -Compress
-$response = Invoke-RestMethod -Uri "http://192.168.3.60:8080/api/v1/auth/login" -Method POST -ContentType "application/json" -Body $body
+$response = Invoke-RestMethod -Uri "http://111.231.192.204:8080/api/v1/auth/login" -Method POST -ContentType "application/json" -Body $body
 $token = $response.data.access_token
 Write-Host "Token: $($token.Substring(0, 30))..."
 
@@ -14,5 +14,5 @@ $deviceBody = @{
 } | ConvertTo-Json -Compress
 
 Write-Host "Creating device..."
-$createResponse = Invoke-RestMethod -Uri "http://192.168.3.60:8080/api/v1/devices" -Method POST -Headers @{Authorization="Bearer $token"} -ContentType "application/json" -Body $deviceBody
+$createResponse = Invoke-RestMethod -Uri "http://111.231.192.204:8080/api/v1/devices" -Method POST -Headers @{Authorization="Bearer $token"} -ContentType "application/json" -Body $deviceBody
 Write-Host ($createResponse | ConvertTo-Json -Depth 3)

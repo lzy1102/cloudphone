@@ -116,7 +116,7 @@
 
 ### 2.1 控制平面 (Control Plane)
 
-**部署位置**：中央机房（192.168.3.62）
+**部署位置**：中央机房（111.231.192.204）
 
 **核心组件**：
 
@@ -445,7 +445,7 @@ command.{agent_id}.stream.config
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                      单机房 (192.168.3.62)                  │
+│                      单机房 (111.231.192.204)                  │
 │  ┌───────────────────────────────────────────────────────┐  │
 │  │  控制平面 + 流媒体平面 + 数据平面                       │  │
 │  │                                                       │  │
@@ -461,7 +461,7 @@ command.{agent_id}.stream.config
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────┐
-│                              中央机房 (192.168.3.62)                            │
+│                              中央机房 (111.231.192.204)                            │
 │  ┌─────────────────────────────────────────────────────────────────────────┐   │
 │  │                     控制平面 + 数据层                                      │   │
 │  │  API Gateway + Event Processor + Scheduler                               │   │
@@ -497,7 +497,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-beijing-01 \
   -e AGENT_HOST=192.168.1.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@111.231.192.204:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 
@@ -508,7 +508,7 @@ docker run -d \
   --add-host host.docker.internal:host-gateway \
   -e AGENT_ID=agent-shanghai-01 \
   -e AGENT_HOST=192.168.2.100 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@111.231.192.204:4222' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   cloudphone-agent:latest
 ```
@@ -527,7 +527,7 @@ Stream Server 是 **无状态** 的，可就近部署：
 docker run -d --name cloudphone-stream \
   -e SERVER_ID=stream-beijing-01 \
   -e ADVERTISE_HOST=192.168.1.200 \
-  -e NATS_URL='nats://admin:cloudphone123@192.168.3.62:4222' \
+  -e NATS_URL='nats://admin:cloudphone123@111.231.192.204:4222' \
   -e JWT_SECRET=your-jwt-secret \
   -p 8081:8081 \
   cloudphone-stream:latest
