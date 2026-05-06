@@ -13,6 +13,7 @@ import (
 	"github.com/cloudphone/api-gateway/internal/config"
 	"github.com/cloudphone/api-gateway/internal/handler"
 	"github.com/cloudphone/api-gateway/internal/middleware"
+	"github.com/cloudphone/api-gateway/internal/model"
 	"github.com/cloudphone/api-gateway/internal/repository"
 	"github.com/cloudphone/api-gateway/internal/router"
 	"github.com/cloudphone/api-gateway/internal/seed"
@@ -51,6 +52,7 @@ type app struct {
 	natsClient     *mq.NATSClient
 	streamLB       *loadbalancer.StreamLoadBalancer
 	deviceService  *service.DeviceService
+	agentService   *service.AgentService
 	categoryRepo   repository.AppCategoryRepository
 }
 
@@ -81,6 +83,7 @@ func main() {
 	repos := a.initRepositories()
 	services := a.initServices(repos)
 	a.deviceService = services.deviceService
+	a.agentService = services.agentService
 	a.categoryRepo = repos.appCategoryRepo
 	handlers := a.initHandlers(services)
 
@@ -255,6 +258,48 @@ func (a *app) initNATSSubscription() {
 		_ = sub.Unsubscribe()
 	}()
 
+	go func() {
+		subject := "agent.heartbeat"
+		sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
+			a.handleAgentHeartbeat(msg)
+		})
+		if err != nil {
+			a.log.Error("Failed to subscribe to agent heartbeat", zap.Error(err))
+			return
+		}
+		a.log.Info("Subscribed to agent heartbeat", zap.String("subject", subject))
+		<-ctx.Done()
+		_ = sub.Unsubscribe()
+	}()
+
+	go func() {
+		subject := "agent.register"
+		sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
+			a.handleAgentRegister(msg)
+		})
+		if err != nil {
+			a.log.Error("Failed to subscribe to agent register", zap.Error(err))
+			return
+		}
+		a.log.Info("Subscribed to agent register", zap.String("subject", subject))
+		<-ctx.Done()
+		_ = sub.Unsubscribe()
+	}()
+
+	go func() {
+		subject := "agent.unregister"
+		sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
+			a.handleAgentUnregister(msg)
+		})
+		if err != nil {
+			a.log.Error("Failed to subscribe to agent unregister", zap.Error(err))
+			return
+		}
+		a.log.Info("Subscribed to agent unregister", zap.String("subject", subject))
+		<-ctx.Done()
+		_ = sub.Unsubscribe()
+	}()
+
 	_ = cancel
 }
 
@@ -342,6 +387,116 @@ func (a *app) handleDeviceStatusNATS(msg *nats.Msg) {
 		zap.Int("adb_port", adbPort),
 		zap.Int("stream_port", streamPort),
 	)
+}
+
+func (a *app) handleAgentHeartbeat(msg *nats.Msg) {
+	if a.agentService == nil {
+		return
+	}
+
+	var heartbeat service.AgentHeartbeat
+	if err := json.Unmarshal(msg.Data, &heartbeat); err != nil {
+		a.log.Error("Failed to unmarshal agent heartbeat", zap.Error(err))
+		return
+	}
+
+	if heartbeat.AgentID == "" {
+		return
+	}
+
+	ctx := context.Background()
+	if err := a.agentService.UpdateHeartbeat(ctx, &heartbeat); err != nil {
+		a.log.Error("Failed to update agent heartbeat",
+			zap.Error(err),
+			zap.String("agent_id", heartbeat.AgentID),
+		)
+		return
+	}
+
+	a.log.Debug("Agent heartbeat updated",
+		zap.String("agent_id", heartbeat.AgentID),
+		zap.Int("device_count", heartbeat.DeviceCount),
+		zap.Int("running_count", heartbeat.RunningCount),
+	)
+}
+
+func (a *app) handleAgentRegister(msg *nats.Msg) {
+	if a.agentService == nil {
+		return
+	}
+
+	var data struct {
+		AgentID    string                 `json:"agent_id"`
+		Name       string                 `json:"name"`
+		Host       string                 `json:"host"`
+		MaxDevices int                    `json:"max_devices"`
+		Version    string                 `json:"version"`
+		Labels     map[string]interface{} `json:"labels"`
+		Timestamp  string                 `json:"timestamp"`
+	}
+	if err := json.Unmarshal(msg.Data, &data); err != nil {
+		a.log.Error("Failed to unmarshal agent register", zap.Error(err))
+		return
+	}
+
+	if data.AgentID == "" {
+		return
+	}
+
+	ctx := context.Background()
+	agent := &model.Agent{
+		AgentID:       data.AgentID,
+		Name:          data.Name,
+		Host:          data.Host,
+		Status:        "online",
+		MaxDevices:    data.MaxDevices,
+		Version:       data.Version,
+		Labels:        data.Labels,
+		LastHeartbeat: time.Now(),
+	}
+
+	if err := a.agentService.RegisterAgent(ctx, agent); err != nil {
+		a.log.Error("Failed to register agent",
+			zap.Error(err),
+			zap.String("agent_id", data.AgentID),
+		)
+		return
+	}
+
+	a.log.Info("Agent registered via NATS",
+		zap.String("agent_id", data.AgentID),
+		zap.String("name", data.Name),
+	)
+}
+
+func (a *app) handleAgentUnregister(msg *nats.Msg) {
+	if a.agentService == nil {
+		return
+	}
+
+	var data struct {
+		AgentID   string `json:"agent_id"`
+		Timestamp string `json:"timestamp"`
+	}
+	if err := json.Unmarshal(msg.Data, &data); err != nil {
+		a.log.Error("Failed to unmarshal agent unregister", zap.Error(err))
+		return
+	}
+
+	if data.AgentID == "" {
+		return
+	}
+
+	ctx := context.Background()
+	if err := a.agentService.UnregisterAgent(ctx, data.AgentID); err != nil {
+		a.log.Error("Failed to unregister agent",
+			zap.Error(err),
+			zap.String("agent_id", data.AgentID),
+		)
+		return
+	}
+
+	a.log.Info("Agent unregistered via NATS", zap.String("agent_id", data.AgentID))
 }
 
 type services struct {

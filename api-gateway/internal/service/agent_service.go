@@ -97,7 +97,6 @@ func (s *AgentService) UpdateHeartbeat(ctx context.Context, heartbeat *AgentHear
 		timestamp = time.Now()
 	}
 
-	// 解析资源信息
 	resources := s.parseResources(heartbeat.Resources)
 
 	filter := bson.M{"agent_id": heartbeat.AgentID}
@@ -110,9 +109,14 @@ func (s *AgentService) UpdateHeartbeat(ctx context.Context, heartbeat *AgentHear
 			"resources":      resources,
 			"updated_at":     time.Now(),
 		},
+		"$setOnInsert": bson.M{
+			"name":       heartbeat.AgentID,
+			"created_at": time.Now(),
+		},
 	}
 
-	_, err := s.repo.Collection().UpdateOne(ctx, filter, update)
+	opts := options.Update().SetUpsert(true)
+	_, err := s.repo.Collection().UpdateOne(ctx, filter, update, opts)
 	if err != nil {
 		s.logger.Error("Failed to update heartbeat", zap.Error(err), zap.String("agent_id", heartbeat.AgentID))
 		return err
