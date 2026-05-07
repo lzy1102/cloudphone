@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/cloudphone/api-gateway/internal/config"
@@ -148,13 +149,12 @@ func (s *MinIOStorage) GetPresignedURL(ctx context.Context, bucketName, objectNa
 		return "", err
 	}
 
-	// 如果配置了外部端点，替换 URL 中的主机
 	if s.config.ExternalEndpoint != "" {
 		url.Scheme = "http"
 		if s.config.Secure {
 			url.Scheme = "https"
 		}
-		url.Host = s.config.ExternalEndpoint
+		url.Host = stripScheme(s.config.ExternalEndpoint)
 	}
 
 	return url.String(), nil
@@ -167,16 +167,22 @@ func (s *MinIOStorage) GetPresignedUploadURL(ctx context.Context, bucketName, ob
 		return "", err
 	}
 
-	// 如果配置了外部端点，替换 URL 中的主机
 	if s.config.ExternalEndpoint != "" {
 		url.Scheme = "http"
 		if s.config.Secure {
 			url.Scheme = "https"
 		}
-		url.Host = s.config.ExternalEndpoint
+		url.Host = stripScheme(s.config.ExternalEndpoint)
 	}
 
 	return url.String(), nil
+}
+
+// stripScheme 去掉 URL 中的协议前缀，只保留 host:port
+func stripScheme(endpoint string) string {
+	endpoint = strings.TrimPrefix(endpoint, "https://")
+	endpoint = strings.TrimPrefix(endpoint, "http://")
+	return endpoint
 }
 
 // GetClient 获取原始客户端（用于高级操作）
