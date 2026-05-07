@@ -1,7 +1,7 @@
 # 微服务配置
-# 包含 Event Processor, Scheduler (正在使用)
+# 包含 Event Processor, Scheduler
 #
-# 注意: auth-service, device-service, session-service 代码存在但未被调用
+# 注意: auth-service, device-service, session-service 已弃用
 # API Gateway 内置了认证/设备/会话逻辑
 #
 # 使用方式:
@@ -14,20 +14,10 @@
 #   # 或使用 --profile monitoring 启动监控
 #   docker-compose -f docker-compose.services.yml --profile monitoring up -d
 
-version: '3.8'
-
 services:
-  # ==================== 未使用服务 (已弃用) ====================
-  # API Gateway 内置了以下功能，无需独立服务
-  #
-  # auth-service:     认证逻辑已内置到 API Gateway
-  # device-service:   设备管理已内置到 API Gateway
-  # session-service:  会话管理已内置到 API Gateway
-
-  # ==================== Event Processor (正在使用) ====================
   event-processor:
     build:
-      context: ./event-processor
+      context: ../event-processor
       dockerfile: Dockerfile
     image: cloudphone/event-processor:latest
     container_name: event
@@ -46,10 +36,9 @@ services:
       timeout: 3s
       retries: 3
 
-  # ==================== Scheduler ====================
   scheduler:
     build:
-      context: ./scheduler
+      context: ../scheduler
       dockerfile: Dockerfile
     image: cloudphone/scheduler:latest
     container_name: scheduler
@@ -71,7 +60,6 @@ services:
       timeout: 3s
       retries: 3
 
-  # ==================== Kong API Gateway (可选) ====================
   kong:
     image: kong:3.5-alpine
     container_name: kong
@@ -85,9 +73,9 @@ services:
     volumes:
       - ./kong/kong.yml:/etc/kong/kong.yml:ro
     ports:
-      - "8000:8000"   # Proxy HTTP
-      - "8443:8443"   # Proxy HTTPS
-      - "8001:8001"   # Admin API
+      - "8000:8000"
+      - "8443:8443"
+      - "8001:8001"
     networks:
       - cloudphone-network
     healthcheck:
@@ -98,7 +86,6 @@ services:
     profiles:
       - gateway
 
-  # ==================== Jaeger (分布式追踪) ====================
   jaeger:
     image: jaegertracing/all-in-one:1.53
     container_name: jaeger
@@ -106,15 +93,14 @@ services:
     environment:
       - COLLECTOR_OTLP_ENABLED=true
     ports:
-      - "16686:16686"  # UI
-      - "4317:4317"    # OTLP gRPC
-      - "4318:4318"    # OTLP HTTP
+      - "16686:16686"
+      - "4317:4317"
+      - "4318:4318"
     networks:
       - cloudphone-network
     profiles:
       - tracing
 
-  # ==================== Prometheus (监控) ====================
   prometheus:
     image: prom/prometheus:v2.48.1
     container_name: prometheus
@@ -123,7 +109,7 @@ services:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./configs/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     ports:
       - "9090:9090"
@@ -132,7 +118,6 @@ services:
     profiles:
       - monitoring
 
-  # ==================== Grafana (可视化) ====================
   grafana:
     image: grafana/grafana:10.2.3
     container_name: grafana
@@ -142,7 +127,7 @@ services:
       - GF_SECURITY_ADMIN_PASSWORD=cloudphone123
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./configs/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana_data:/var/lib/grafana
     ports:
       - "3000:3000"

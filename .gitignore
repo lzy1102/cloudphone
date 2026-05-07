@@ -1,8 +1,7 @@
 # ==================== Go 编译产物 ====================
-# API Gateway 二进制文件
-api-gateway/cloudphone-server
 api-gateway/api-gateway
-api-gateway/server
+api-gateway/api-gateway-linux
+api-gateway/cloudphone-server
 api-gateway/stream-server
 api-gateway/bin/
 api-gateway/*.exe
@@ -11,20 +10,17 @@ api-gateway/*.exe
 api-gateway/cmd/stream/stream-server
 
 # Microservices 二进制文件
-event-processor/event-processor
-scheduler/scheduler
-session-service/session-service
-device-service/device-service
-auth-service/auth-service
+scheduler/scheduler-linux
 
-# Deploy 目录二进制文件
-deploy/api-gateway/server
-deploy/api-gateway/stream-server
-deploy/event-processor/event-processor
-deploy/scheduler/scheduler
-deploy/session-service/session-service
-deploy/device-service/device-service
-deploy/auth-service/auth-service
+# ==================== 部署目录 ====================
+deploy/api-gateway/cloudphone-api
+deploy/api-gateway/cloudphone-server
+deploy/stream-server/
+deploy/scripts/build-stream-server.sh
+deploy/agent/__pycache__/
+deploy/agent/*/__pycache__/
+deploy/agent/.venv/
+deploy/agent/*.egg-info/
 
 # Go 通用
 *.exe
@@ -96,12 +92,7 @@ poetry.lock
 __pypackages__/
 
 # ==================== 部署目录 ====================
-# 部署时的构建产物
-deploy/api-gateway/cloudphone-server
-deploy/api-gateway/bin/
-deploy/stream-server/
-deploy/stream-server/stream-server
-deploy/frontend/dist/
+deploy/api-gateway/cloudphone-api
 deploy/agent/__pycache__/
 deploy/agent/*/__pycache__/
 deploy/agent/.venv/
@@ -212,9 +203,6 @@ api-server
 api-server-new
 agent_log.txt
 bin/
-api-gateway/api-gateway-linux
-scheduler/scheduler-linux
-deploy/scripts/build-stream-server.sh
 
 # ==================== Claude Code ====================
 .claude/

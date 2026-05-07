@@ -2,13 +2,12 @@ version: '3.8'
 
 services:
   api-gateway:
-    image: alpine:latest
+    build:
+      context: ../api-gateway
+      dockerfile: Dockerfile
+    image: cloudphone-api-gateway:latest
     container_name: api
     restart: unless-stopped
-    working_dir: /app
-    volumes:
-      - ./api-gateway/cloudphone-server:/app/server:ro
-    command: ['/app/server']
     environment:
       - SERVER_HOST=0.0.0.0
       - SERVER_PORT=8080
@@ -35,13 +34,12 @@ services:
       - minio
 
   stream-server:
-    image: alpine:latest
+    build:
+      context: ../api-gateway
+      dockerfile: Dockerfile.stream
+    image: cloudphone-stream-server:latest
     container_name: stream
     restart: unless-stopped
-    working_dir: /app
-    volumes:
-      - ./stream-server/stream-server:/app/server:ro
-    command: ['/app/server']
     environment:
       - SERVER_HOST=0.0.0.0
       - SERVER_PORT=8081
@@ -59,7 +57,10 @@ services:
       - nats
 
   frontend:
-    image: nginx:alpine
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    image: cloudphone-frontend:latest
     container_name: web
     restart: unless-stopped
     volumes:
@@ -67,7 +68,6 @@ services:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - ./nginx/server.crt:/etc/nginx/server.crt:ro
       - ./nginx/server.key:/etc/nginx/server.key:ro
-      - ./frontend/dist:/usr/share/nginx/html:ro
     ports:
       - '80:80'
       - '443:443'

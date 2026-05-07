@@ -3,12 +3,12 @@
 # Agent 是纯后台服务，只通过 NATS 通信，不暴露任何 HTTP 端口
 #
 # 使用方法:
+#   # 集群部署 (同一 Docker 网络)
+#   AGENT_ID=agent-001 docker-compose -f docker-compose.agent.yml up -d
+#
 #   # 独立部署 (跨机房)
 #   AGENT_ID=agent-beijing-01 NATS_URL=nats://admin:password@111.231.192.204:4222 \
 #   docker-compose -f docker-compose.agent.yml up -d
-#
-#   # 集群部署 (同一 Docker 网络)
-#   AGENT_ID=agent-001 docker-compose -f docker-compose.agent.yml up -d
 #
 # 环境变量:
 #   AGENT_ID        - Agent 唯一标识 (必需)
@@ -16,12 +16,12 @@
 #   AGENT_HOST      - Agent 外部地址 (可选)
 #   AGENT_PLATFORM  - 平台类型: android/ios (可选, 默认自动检测)
 #   ANDROID_USE_KVM - 是否使用 KVM 加速: true/false (可选, 默认 true)
-#   ANDROID_USE_GPU  - 是否使用 GPU 加速: true/false (可选, 默认 true)
+#   ANDROID_USE_GPU - 是否使用 GPU 加速: true/false (可选, 默认 true)
 
 services:
   agent:
     build:
-      context: ./agent
+      context: ../agent
       dockerfile: Dockerfile
     image: cloudphone-agent:latest
     container_name: ${AGENT_ID:-agent-001}
@@ -43,8 +43,6 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - agent_data:/data
-      - ./agent:/app          # 本地代码挂载，改代码后 restart 即可生效
-      # KVM 设备 - 已禁用，防止服务器崩溃
       # - /dev/kvm:/dev/kvm
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -53,12 +51,9 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-    # 网络配置: 只使用 cloudphone-network
-    # Android 容器也使用相同的网络，确保 Agent 可以直接访问
     networks:
       - cloudphone-network
 
-# 网络配置
 networks:
   cloudphone-network:
     name: cloudphone
