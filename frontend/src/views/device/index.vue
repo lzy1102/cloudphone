@@ -175,6 +175,12 @@
         <el-form-item label="设备名称" prop="name">
           <el-input v-model="createForm.name" placeholder="请输入设备名称" />
         </el-form-item>
+        <el-form-item label="平台" prop="platform">
+          <el-select v-model="createForm.platform" style="width: 100%" @change="handlePlatformChange">
+            <el-option label="Android" value="android" />
+            <el-option label="iOS" value="ios" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="CPU核心" prop="cpu">
           <el-select v-model="createForm.cpu" style="width: 100%">
             <el-option label="2 核" :value="2" />
@@ -197,7 +203,8 @@
             <el-option label="64 GB" :value="64" />
           </el-select>
         </el-form-item>
-        <el-form-item label="Android版本" prop="android_version">
+        <!-- Android 特定配置 -->
+        <el-form-item v-if="createForm.platform === 'android'" label="Android版本" prop="android_version">
           <el-select v-model="createForm.android_version" style="width: 100%">
             <el-option label="Android 10" value="10" />
             <el-option label="Android 11" value="11" />
@@ -205,6 +212,21 @@
             <el-option label="Android 13" value="13" />
           </el-select>
         </el-form-item>
+        <!-- iOS 特定配置 -->
+        <template v-if="createForm.platform === 'ios'">
+          <el-form-item label="iOS版本" prop="ios_version">
+            <el-select v-model="createForm.ios_version" style="width: 100%">
+              <el-option label="iOS 26" value="26" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="分辨率" prop="resolution">
+            <el-select v-model="createForm.resolution" style="width: 100%">
+              <el-option label="iPhone 12/13 (1170x2532)" value="1170x2532" />
+              <el-option label="iPhone 14 Pro (1290x2796)" value="1290x2796" />
+              <el-option label="iPad Pro (2048x2732)" value="2048x2732" />
+            </el-select>
+          </el-form-item>
+        </template>
         <el-form-item label="使用代理">
           <el-switch v-model="createForm.proxy_enabled" />
         </el-form-item>
@@ -328,15 +350,29 @@ const createDialogVisible = ref(false)
 const createFormRef = ref<FormInstance>()
 const createForm = reactive({
   name: '',
+  platform: 'android',
   cpu: 2,
   ram: 2,
   storage: 16,
   android_version: '12',
+  ios_version: '26',
+  resolution: '1170x2532',
   tags: [] as string[],
   proxy_enabled: false,
   proxy_id: '',
   auto_start: true,
 })
+
+// 平台变更处理
+function handlePlatformChange(platform: string) {
+  // 重置一些平台特定的默认值
+  if (platform === 'ios') {
+    createForm.ios_version = '26'
+    createForm.resolution = '1170x2532'
+  } else {
+    createForm.android_version = '12'
+  }
+}
 const createRules: FormRules = {
   name: [
     { required: true, message: '请输入设备名称', trigger: 'blur' },
@@ -537,12 +573,17 @@ function handleSelectionChange(selection: Device[]) {
 // 显示创建对话框
 function showCreateDialog() {
   createForm.name = ''
+  createForm.platform = 'android'
+  createForm.cpu = 2
   createForm.ram = 2
   createForm.storage = 16
   createForm.android_version = '12'
+  createForm.ios_version = '26'
+  createForm.resolution = '1170x2532'
   createForm.tags = []
   createForm.proxy_enabled = false
   createForm.proxy_id = ''
+  createForm.auto_start = true
   createDialogVisible.value = true
 }
 
@@ -553,15 +594,28 @@ async function createDevice() {
 
   creating.value = true
   try {
-    // 构建请求
+    // 构建请求 - 根据平台动态配置
+    const config: any = {
+      cpu: createForm.cpu,
+      memory: createForm.ram,
+      storage: createForm.storage,
+    }
+
+    if (createForm.platform === 'android') {
+      config.android_version = createForm.android_version
+    } else {
+      // iOS 配置
+      config.os_version = createForm.ios_version
+      // 解析分辨率
+      const [width, height] = createForm.resolution.split('x').map(Number)
+      config.width = width
+      config.height = height
+    }
+
     const request: any = {
       name: createForm.name,
-      config: {
-        cpu: createForm.cpu,
-        memory: createForm.ram,
-        storage: createForm.storage,
-        android_version: createForm.android_version,
-      },
+      platform: createForm.platform,
+      config,
       tags: createForm.tags,
     }
 

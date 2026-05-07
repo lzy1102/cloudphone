@@ -25,7 +25,7 @@ CloudPhone iOS 虚拟化模块允许在 Apple Silicon Mac 上运行 iOS 虚拟�
 | 操作系统 | macOS 14.0+ (Sonoma) |
 | 开发工具 | Xcode 15.0+, Swift 5.9+ |
 | Python | 3.11+ |
-| iOS 固件 | IPSW 文件 (从 ipsw.me 下载) |
+| iOS 固件 | IPSW 文件 (iOS 26 版本，基于 vphone-cli 技术实现) |
 
 ### 1.2 技术栈
 
