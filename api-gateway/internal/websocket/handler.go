@@ -505,3 +505,94 @@ func (h *Handler) GetStats() map[string]interface{} {
 func (h *Handler) HandleGetStats(c *gin.Context) {
 	c.JSON(http.StatusOK, h.GetStats())
 }
+
+// HandleUserNotify 处理用户通知 WebSocket 连接
+func (h *Handler) HandleUserNotify(c *gin.Context) {
+	token := c.Query("token")
+	if token == "" {
+		token = c.GetHeader("Sec-WebSocket-Protocol")
+		if token == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "token required"})
+			return
+		}
+	}
+
+	claims, err := h.jwtService.ParseToken(token)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		return
+	}
+
+	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		h.log.Error("User notify WebSocket upgrade failed", zap.Error(err))
+		return
+	}
+
+	uc := &UserClient{
+		ID:     fmt.Sprintf("user_notify_%d", time.Now().UnixNano()),
+		UserID: claims.UserID,
+		Conn:   &wsConnWrapper{conn: conn},
+		Send:   make(chan []byte, 256),
+	}
+
+	h.hub.RegisterUserClient(uc)
+
+	go h.userNotifyWritePump(uc, conn)
+	go h.userNotifyReadPump(uc, conn)
+}
+
+// userNotifyReadPump 读取用户通知客户端消息
+func (h *Handler) userNotifyReadPump(uc *UserClient, conn *websocket.Conn) {
+	defer func() {
+		h.hub.UnregisterUserClient(uc)
+		conn.Close()
+	}()
+
+	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	conn.SetPongHandler(func(string) error {
+		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		return nil
+	})
+
+	for {
+		_, _, err := conn.ReadMessage()
+		if err != nil {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
+				h.log.Error("User notify read error", zap.Error(err))
+			}
+			break
+		}
+	}
+}
+
+// userNotifyWritePump 发送消息到用户通知客户端
+func (h *Handler) userNotifyWritePump(uc *UserClient, conn *websocket.Conn) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer func() {
+		ticker.Stop()
+		conn.Close()
+	}()
+
+	for {
+		select {
+		case message, ok := <-uc.Send:
+			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if !ok {
+				conn.WriteMessage(websocket.CloseMessage, []byte{})
+				return
+			}
+
+			if err := conn.WriteMessage(websocket.TextMessage, message); err != nil {
+				h.log.Error("User notify write error", zap.Error(err))
+				return
+			}
+
+		case <-ticker.C:
+			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				return
+			}
+		}
+	}
+}

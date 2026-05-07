@@ -3,6 +3,7 @@ package websocket
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -37,6 +38,14 @@ type AgentConnection struct {
 	Devices    map[string]bool // 该 Agent 管理的设备ID
 }
 
+// UserClient 用户通知 WebSocket 客户端
+type UserClient struct {
+	ID     string
+	UserID string
+	Conn   WebSocketConn
+	Send   chan []byte
+}
+
 // Hub 连接管理中心
 type Hub struct {
 	// 设备连接: deviceID -> *Client
@@ -44,6 +53,9 @@ type Hub struct {
 
 	// 用户连接: userID -> map[clientID]*Client
 	userClients sync.Map
+
+	// 用户通知连接: userID -> map[clientID]*UserClient
+	userNotifyClients sync.Map
 
 	// Agent 连接: agentID -> *AgentConnection
 	agentConnections sync.Map
@@ -56,6 +68,12 @@ type Hub struct {
 
 	// 注销通道
 	unregister chan *Client
+
+	// 用户通知注册通道
+	userNotifyRegister chan *UserClient
+
+	// 用户通知注销通道
+	userNotifyUnregister chan *UserClient
 
 	// Agent 注册通道
 	agentRegister chan *AgentConnection
@@ -73,13 +91,15 @@ type Hub struct {
 
 func NewHub(log *zap.Logger, deviceService service.DeviceServiceInterface) *Hub {
 	return &Hub{
-		register:        make(chan *Client, 256),
-		unregister:      make(chan *Client, 256),
-		agentRegister:   make(chan *AgentConnection, 256),
-		agentUnregister: make(chan *AgentConnection, 256),
-		log:             log,
-		deviceService:   deviceService,
-		running:         true,
+		register:             make(chan *Client, 256),
+		unregister:           make(chan *Client, 256),
+		userNotifyRegister:   make(chan *UserClient, 256),
+		userNotifyUnregister: make(chan *UserClient, 256),
+		agentRegister:        make(chan *AgentConnection, 256),
+		agentUnregister:      make(chan *AgentConnection, 256),
+		log:                  log,
+		deviceService:        deviceService,
+		running:              true,
 	}
 }
 
@@ -92,6 +112,12 @@ func (h *Hub) Run() {
 
 		case client := <-h.unregister:
 			h.handleUnregister(client)
+
+		case uc := <-h.userNotifyRegister:
+			h.handleUserNotifyRegister(uc)
+
+		case uc := <-h.userNotifyUnregister:
+			h.handleUserNotifyUnregister(uc)
 
 		case agent := <-h.agentRegister:
 			h.handleAgentRegister(agent)
@@ -166,6 +192,80 @@ func (h *Hub) handleAgentUnregister(agent *AgentConnection) {
 	h.log.Info("Agent disconnected",
 		zap.String("agent_id", agent.AgentID),
 	)
+}
+
+// handleUserNotifyRegister 处理用户通知连接注册
+func (h *Hub) handleUserNotifyRegister(uc *UserClient) {
+	clients, _ := h.userNotifyClients.LoadOrStore(uc.UserID, &sync.Map{})
+	clients.(*sync.Map).Store(uc.ID, uc)
+
+	h.log.Info("User notify client connected",
+		zap.String("client_id", uc.ID),
+		zap.String("user_id", uc.UserID),
+	)
+}
+
+// handleUserNotifyUnregister 处理用户通知连接断开
+func (h *Hub) handleUserNotifyUnregister(uc *UserClient) {
+	if clients, ok := h.userNotifyClients.Load(uc.UserID); ok {
+		clients.(*sync.Map).Delete(uc.ID)
+	}
+
+	h.log.Info("User notify client disconnected",
+		zap.String("client_id", uc.ID),
+		zap.String("user_id", uc.UserID),
+	)
+}
+
+// RegisterUserClient 注册用户通知客户端
+func (h *Hub) RegisterUserClient(uc *UserClient) {
+	h.userNotifyRegister <- uc
+}
+
+// UnregisterUserClient 注销用户通知客户端
+func (h *Hub) UnregisterUserClient(uc *UserClient) {
+	h.userNotifyUnregister <- uc
+}
+
+// BroadcastToUser 向用户广播消息
+func (h *Hub) BroadcastToUser(userID string, message interface{}) {
+	data, err := json.Marshal(message)
+	if err != nil {
+		h.log.Error("Failed to marshal broadcast message", zap.Error(err))
+		return
+	}
+
+	if userID == "" {
+		h.userNotifyClients.Range(func(_, v interface{}) bool {
+			v.(*sync.Map).Range(func(_, cv interface{}) bool {
+				uc := cv.(*UserClient)
+				select {
+				case uc.Send <- data:
+				default:
+					h.log.Warn("User notify client send buffer full",
+						zap.String("client_id", uc.ID),
+					)
+				}
+				return true
+			})
+			return true
+		})
+		return
+	}
+
+	if clients, ok := h.userNotifyClients.Load(userID); ok {
+		clients.(*sync.Map).Range(func(_, cv interface{}) bool {
+			uc := cv.(*UserClient)
+			select {
+			case uc.Send <- data:
+			default:
+				h.log.Warn("User notify client send buffer full",
+					zap.String("client_id", uc.ID),
+				)
+			}
+			return true
+		})
+	}
 }
 
 // RegisterClient 注册客户端

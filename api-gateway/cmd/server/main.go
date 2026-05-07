@@ -54,6 +54,7 @@ type app struct {
 	deviceService  *service.DeviceService
 	agentService   *service.AgentService
 	categoryRepo   repository.AppCategoryRepository
+	wsHub          *websocket.Hub
 }
 
 func main() {
@@ -85,6 +86,7 @@ func main() {
 	a.deviceService = services.deviceService
 	a.agentService = services.agentService
 	a.categoryRepo = repos.appCategoryRepo
+	a.wsHub = services.wsHub
 	handlers := a.initHandlers(services)
 
 	ginEngine := a.createEngine(handlers, a.jwtService, services.wsHub, services.deviceService)
@@ -387,6 +389,19 @@ func (a *app) handleDeviceStatusNATS(msg *nats.Msg) {
 		zap.Int("adb_port", adbPort),
 		zap.Int("stream_port", streamPort),
 	)
+
+	if a.wsHub != nil && !device.UserID.IsZero() {
+		a.wsHub.BroadcastToUser(device.UserID.Hex(), map[string]interface{}{
+			"type": "device_status",
+			"data": map[string]interface{}{
+				"device_id":    data.DeviceID,
+				"status":       data.Status,
+				"container_id": data.ContainerID,
+				"adb_port":     adbPort,
+				"stream_port":  streamPort,
+			},
+		})
+	}
 }
 
 func (a *app) handleAgentHeartbeat(msg *nats.Msg) {

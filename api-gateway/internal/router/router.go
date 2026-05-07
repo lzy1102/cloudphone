@@ -33,6 +33,7 @@ type WebSocketHandler interface {
 	HandleDeviceStream(c *gin.Context)
 	HandleAgentConnection(c *gin.Context)
 	HandleGetStats(c *gin.Context)
+	HandleUserNotify(c *gin.Context)
 }
 
 // Setup 设置路由
@@ -372,5 +373,6 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 		engine.GET("/ws/device/:id", wsHandler.HandleDeviceStream)
 		engine.GET("/ws/agent", wsHandler.HandleAgentConnection)
 		engine.GET("/ws/stats", wsHandler.HandleGetStats)
+		engine.GET("/ws/notify", wsHandler.HandleUserNotify)
 	}
 }
