@@ -15,8 +15,9 @@ import (
 
 // MinIOStorage MinIO 存储
 type MinIOStorage struct {
-	client *minio.Client
-	config *config.MinIOConfig
+	client           *minio.Client
+	presignClient    *minio.Client
+	config           *config.MinIOConfig
 }
 
 // NewMinIOStorage 创建 MinIO 存储
@@ -29,10 +30,26 @@ func NewMinIOStorage(cfg *config.MinIOConfig) (*MinIOStorage, error) {
 		return nil, fmt.Errorf("failed to create MinIO client: %w", err)
 	}
 
-	return &MinIOStorage{
+	s := &MinIOStorage{
 		client: client,
 		config: cfg,
-	}, nil
+	}
+
+	if cfg.ExternalEndpoint != "" {
+		externalHost := stripScheme(cfg.ExternalEndpoint)
+		presignClient, err := minio.New(externalHost, &minio.Options{
+			Creds:  credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
+			Secure: cfg.Secure,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create MinIO presign client: %w", err)
+		}
+		s.presignClient = presignClient
+	} else {
+		s.presignClient = client
+	}
+
+	return s, nil
 }
 
 // BucketExists 检查存储桶是否存在
@@ -144,37 +161,19 @@ func (s *MinIOStorage) ListObjects(ctx context.Context, bucketName, prefix strin
 
 // GetPresignedURL 获取预签名 URL
 func (s *MinIOStorage) GetPresignedURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error) {
-	url, err := s.client.PresignedGetObject(ctx, bucketName, objectName, expiry, nil)
+	url, err := s.presignClient.PresignedGetObject(ctx, bucketName, objectName, expiry, nil)
 	if err != nil {
 		return "", err
 	}
-
-	if s.config.ExternalEndpoint != "" {
-		url.Scheme = "http"
-		if s.config.Secure {
-			url.Scheme = "https"
-		}
-		url.Host = stripScheme(s.config.ExternalEndpoint)
-	}
-
 	return url.String(), nil
 }
 
 // GetPresignedUploadURL 获取上传预签名 URL
 func (s *MinIOStorage) GetPresignedUploadURL(ctx context.Context, bucketName, objectName string, expiry time.Duration) (string, error) {
-	url, err := s.client.PresignedPutObject(ctx, bucketName, objectName, expiry)
+	url, err := s.presignClient.PresignedPutObject(ctx, bucketName, objectName, expiry)
 	if err != nil {
 		return "", err
 	}
-
-	if s.config.ExternalEndpoint != "" {
-		url.Scheme = "http"
-		if s.config.Secure {
-			url.Scheme = "https"
-		}
-		url.Host = stripScheme(s.config.ExternalEndpoint)
-	}
-
 	return url.String(), nil
 }
 

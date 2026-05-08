@@ -279,7 +279,98 @@ docker run -d \
 
 ## 4. Docker Compose 完整部署
 
-### 4.1 目录结构
+### 4.1 拆分部署模式（推荐）
+
+项目使用拆分的 compose 文件，便于独立管理基础设施和应用服务：
+
+```
+deploy/
+├── docker-compose.yml           # 主入口（include 引用其他文件）
+├── docker-compose.infra.yml     # 基础设施（MongoDB、Redis、NATS、MinIO）
+├── docker-compose.api.yml       # 应用服务（API Gateway、Stream Server、Frontend）
+├── docker-compose.agent.yml     # Agent 节点
+├── docker-compose.monitor.yml   # 监控服务（Prometheus、Grafana）
+├── docker-compose.stream.yml    # 流媒体服务
+├── docker-compose.services.yml  # 通用服务
+├── docker-compose.simple.yml    # 简化部署
+├── .env.example                 # 环境变量模板
+├── mongodb/
+│   └── init.js                  # MongoDB 初始化脚本（创建默认用户）
+├── nginx/
+│   ├── nginx.conf
+│   ├── conf.d/
+│   ├── server.crt
+│   └── server.key
+└── prometheus/
+    └── prometheus.yml
+```
+
+#### 4.1.1 分步部署
+
+```bash
+# 1. 启动基础设施
+cd /opt/cloudphone
+docker-compose -f docker-compose.infra.yml up -d
+
+# 2. 等待基础设施就绪
+sleep 10
+
+# 3. 启动应用服务
+docker-compose -f docker-compose.api.yml up -d
+
+# 4. 在 Agent 节点上启动 Agent
+docker-compose -f docker-compose.agent.yml up -d
+```
+
+#### 4.1.2 常用运维命令
+
+```bash
+# 查看服务状态
+docker-compose -f docker-compose.infra.yml ps
+docker-compose -f docker-compose.api.yml ps
+
+# 重启基础设施
+docker-compose -f docker-compose.infra.yml restart nats
+
+# 重启 API Gateway
+docker-compose -f docker-compose.api.yml restart api-gateway
+
+# 查看日志
+docker-compose -f docker-compose.api.yml logs -f api-gateway
+docker-compose -f docker-compose.infra.yml logs -f nats
+
+# 重建并启动 API Gateway（代码更新后）
+# 注意：需要先构建新镜像
+docker build -t cloudphone-api-gateway:latest -f api-gateway/Dockerfile api-gateway/
+docker-compose -f docker-compose.api.yml up -d api-gateway
+```
+
+> **注意**: `docker-compose.api.yml` 中的服务使用 `external: true` 网络 `cloudphone`，
+> 该网络由 `docker-compose.infra.yml` 创建。因此必须先启动基础设施，再启动应用服务。
+> API Gateway 的端口映射为 `8080:8080`，NATS 监控端口为 `8222`。
+
+#### 4.1.3 NATS 配置说明
+
+NATS 启动时需启用 JetStream 和监控端口：
+
+```yaml
+nats:
+  image: nats:2-alpine
+  container_name: nats
+  restart: unless-stopped
+  command: ["--js", "--user", "admin", "--pass", "<password>", "-m", "8222"]
+  ports:
+    - "4222:4222"
+    - "8222:8222"    # 监控端口，用于调试和健康检查
+  volumes:
+    - nats_data:/data/jetstream
+```
+
+- `--js`: 启用 JetStream 持久化
+- `-m 8222`: 启用 HTTP 监控端口（可通过 `http://host:8222/connz?subs=true` 查看连接和订阅）
+- `nats_data` 卷挂载确保 JetStream 数据持久化
+
+### 4.2 目录结构
 
 ```
 cloudphone/
@@ -1491,7 +1582,44 @@ echo "MongoDB backup completed: mongodb_$DATE.tar.gz"
 
 ## 9. 故障排查
 
-### 8.1 常见问题
+### 9.1 常见问题
+
+#### 创建设备报 "Agent 不可用"
+
+**症状**: 用户创建设备时返回错误 "agent不可用"，但 Agent 节点实际在线。
+
+**根因**: API Gateway 的 NATS 订阅未成功注册，导致收不到 Agent 心跳，调度器因心跳超时（>60s）过滤掉所有 Agent。
+
+**排查步骤**:
+
+```bash
+# 1. 检查 Agent 心跳是否更新
+docker exec mongodb mongosh cloudphone -u admin -p <password> \
+  --authenticationDatabase admin --quiet \
+  --eval 'db.agents.find({},{agent_id:1,status:1,last_heartbeat:1,_id:0}).toArray()'
+
+# 如果 last_heartbeat 时间过旧（>60秒），说明 API Gateway 未收到心跳
+
+# 2. 检查 API Gateway 的 NATS 订阅
+docker logs api 2>&1 | grep "Subscribed to NATS subject"
+
+# 应该看到 5 个订阅：
+# - agent.heartbeat (valid:true)
+# - agent.register (valid:true)
+# - agent.unregister (valid:true)
+# - stream.session.request.* (valid:true)
+# - device.*.status (valid:true)
+
+# 3. 通过 NATS 监控 API 验证订阅
+curl -s http://localhost:8222/connz?subs=true | python3 -m json.tool
+
+# 查找 API Gateway 的连接，确认其 subscriptions 列表包含上述 5 个 subject
+
+# 4. 检查 NATS 连接
+docker logs api 2>&1 | grep -i "nats\|subscribe"
+```
+
+**解决方案**: 确保 `initNATSSubscription()` 使用顺序订阅而非并发 goroutine。详见 `api-gateway/cmd/server/main.go`。
 
 #### Agent 无法连接到 API Gateway
 

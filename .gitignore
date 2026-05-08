@@ -182,6 +182,15 @@ temp/
 teams.txt
 docs/test-results/
 
+# 调试/运维临时脚本（根目录）
+/*.sh
+/*.bat
+/*.ps1
+/*.py
+/daemon.json
+/docker-compose-linux-x86_64
+/agent.env
+
 # ==================== 测试覆盖率 ====================
 coverage/
 *.cover

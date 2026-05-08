@@ -230,79 +230,21 @@ func (a *app) initNATSSubscription() {
 	a.streamClient.SetNatsClient(natsClient)
 	a.log.Info("NATS client initialized")
 
-	ctx, cancel := context.WithCancel(context.Background())
-
-	go func() {
-		subject := "stream.session.request.*"
-		sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
-			a.handleSessionRequest(msg)
-		})
+	subscribe := func(subject string, handler func(*nats.Msg)) {
+		a.log.Info("Subscribing to NATS subject", zap.String("subject", subject))
+		sub, err := natsClient.GetConnection().Subscribe(subject, handler)
 		if err != nil {
-			a.log.Error("Failed to subscribe to session requests", zap.Error(err))
+			a.log.Error("Failed to subscribe to NATS subject", zap.String("subject", subject), zap.Error(err))
 			return
 		}
-		a.log.Info("Subscribed to Agent session requests", zap.String("subject", subject))
-		<-ctx.Done()
-		_ = sub.Unsubscribe()
-	}()
+		a.log.Info("Subscribed to NATS subject", zap.String("subject", subject), zap.Bool("valid", sub.IsValid()))
+	}
 
-	go func() {
-		subject := "device.*.status"
-		sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
-			a.handleDeviceStatusNATS(msg)
-		})
-		if err != nil {
-			a.log.Error("Failed to subscribe to device status", zap.Error(err))
-			return
-		}
-		a.log.Info("Subscribed to device status updates", zap.String("subject", subject))
-		<-ctx.Done()
-		_ = sub.Unsubscribe()
-	}()
-
-	go func() {
-		subject := "agent.heartbeat"
-		sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
-			a.handleAgentHeartbeat(msg)
-		})
-		if err != nil {
-			a.log.Error("Failed to subscribe to agent heartbeat", zap.Error(err))
-			return
-		}
-		a.log.Info("Subscribed to agent heartbeat", zap.String("subject", subject))
-		<-ctx.Done()
-		_ = sub.Unsubscribe()
-	}()
-
-	go func() {
-		subject := "agent.register"
-		sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
-			a.handleAgentRegister(msg)
-		})
-		if err != nil {
-			a.log.Error("Failed to subscribe to agent register", zap.Error(err))
-			return
-		}
-		a.log.Info("Subscribed to agent register", zap.String("subject", subject))
-		<-ctx.Done()
-		_ = sub.Unsubscribe()
-	}()
-
-	go func() {
-		subject := "agent.unregister"
-		sub, err := natsClient.GetConnection().Subscribe(subject, func(msg *nats.Msg) {
-			a.handleAgentUnregister(msg)
-		})
-		if err != nil {
-			a.log.Error("Failed to subscribe to agent unregister", zap.Error(err))
-			return
-		}
-		a.log.Info("Subscribed to agent unregister", zap.String("subject", subject))
-		<-ctx.Done()
-		_ = sub.Unsubscribe()
-	}()
-
-	_ = cancel
+	subscribe("agent.heartbeat", a.handleAgentHeartbeat)
+	subscribe("agent.register", a.handleAgentRegister)
+	subscribe("agent.unregister", a.handleAgentUnregister)
+	subscribe("stream.session.request.*", a.handleSessionRequest)
+	subscribe("device.*.status", a.handleDeviceStatusNATS)
 }
 
 func (a *app) handleSessionRequest(msg *nats.Msg) {

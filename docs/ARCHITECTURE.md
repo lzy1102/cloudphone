@@ -2821,6 +2821,32 @@ event.agent.*           # Agent 事件
 event.stream.*          # 流事件
 ```
 
+#### 4.1.1.1 API Gateway 订阅的 NATS Subject
+
+API Gateway 启动时订阅以下 NATS Subject（顺序订阅，非并发 goroutine）：
+
+| Subject | 处理函数 | 说明 |
+|---------|---------|------|
+| `agent.heartbeat` | `handleAgentHeartbeat` | 接收 Agent 心跳，更新 MongoDB 中 `last_heartbeat` |
+| `agent.register` | `handleAgentRegister` | Agent 上线注册，写入 agents 集合 |
+| `agent.unregister` | `handleAgentUnregister` | Agent 下线注销 |
+| `stream.session.request.*` | `handleSessionRequest` | 流会话请求 |
+| `device.*.status` | `handleDeviceStatusNATS` | 设备状态变更事件 |
+
+> **重要**: NATS 订阅必须使用顺序方式（sequential subscription），不能使用 `go func()` 并发 goroutine 订阅。
+> 并发 goroutine 订阅会导致部分 `Subscribe()` 调用静默失败（不返回 error 但实际未注册到 NATS Server），
+> 从而导致 API Gateway 收不到 Agent 心跳，最终使调度器因心跳超时（>60s）过滤掉所有 Agent，
+> 用户创建设备时报 "Agent 不可用" 错误。详见 `api-gateway/cmd/server/main.go` 中 `initNATSSubscription()` 的实现。
+
+#### 4.1.1.2 Agent 发布的 NATS Subject
+
+| Subject | 触发时机 | 说明 |
+|---------|---------|------|
+| `agent.heartbeat` | 每 10 秒 | Agent 心跳（包含资源使用信息） |
+| `agent.register` | Agent 启动时 | 注册 Agent 到控制平面 |
+| `agent.unregister` | Agent 优雅关闭时 | 注销 Agent |
+| `device.{device_id}.status` | 设备状态变更 | 设备创建/启动/停止完成通知 |
+
 #### 4.1.2 命令消息格式
 
 ```json

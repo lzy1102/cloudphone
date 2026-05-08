@@ -33,7 +33,7 @@ services:
     image: nats:2-alpine
     container_name: nats
     restart: unless-stopped
-    command: ["--js", "--user", "admin", "--pass", "guZOJ6uEb1bm5Jw5YH59fE16"]
+    command: ["--js", "--user", "admin", "--pass", "guZOJ6uEb1bm5Jw5YH59fE16", "-m", "8222"]
     ports:
       - "0.0.0.0:4222:4222"
       - "0.0.0.0:8222:8222"
@@ -54,7 +54,7 @@ services:
       - "0.0.0.0:9000:9000"
       - "0.0.0.0:9001:9001"
     volumes:
-      - minio_data:/data
+      - cloudphone_minio_data:/data
     networks:
       - cloudphone-network
 
@@ -62,7 +62,7 @@ volumes:
   mongo_data:
   redis_data:
   nats_data:
-  minio_data:
+  cloudphone_minio_data:
 
 networks:
   cloudphone-network:

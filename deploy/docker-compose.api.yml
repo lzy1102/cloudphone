@@ -23,15 +23,10 @@ services:
       - MINIO_USE_SSL=false
       - JWT_SECRET=UerkqLVoGcXoHUQT7R8RpIbLIKy5bU4nvhGfkyQHMouClEfZ
       - LOG_LEVEL=info
-    expose:
-      - '8080'
+    ports:
+      - '8080:8080'
     networks:
       - cloudphone-network
-    depends_on:
-      - mongodb
-      - redis
-      - nats
-      - minio
 
   stream-server:
     build:
@@ -52,9 +47,6 @@ services:
       - '8081:8081'
     networks:
       - cloudphone-network
-    depends_on:
-      - redis
-      - nats
 
   frontend:
     build:
@@ -73,8 +65,6 @@ services:
       - '443:443'
     networks:
       - cloudphone-network
-    depends_on:
-      - api-gateway
 
 networks:
   cloudphone-network:
