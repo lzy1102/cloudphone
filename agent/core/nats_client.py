@@ -25,6 +25,7 @@ class NatsClient:
         self._nc: Optional[NatsClient] = None
         self._js: Optional[JetStreamContext] = None
         self._subscriptions: list = []
+        self._on_reconnect_callbacks: list[Callable] = []
 
     async def connect(self) -> None:
         """连接 NATS（带自动重连）"""
@@ -41,6 +42,11 @@ class NatsClient:
                     await self._ensure_streams()
                 except Exception as e:
                     logger.warning(f"[NATS] Re-ensure streams failed: {e}")
+                for cb in self._on_reconnect_callbacks:
+                    try:
+                        await cb()
+                    except Exception as e:
+                        logger.error(f"[NATS] Reconnect callback failed: {e}")
 
         async def closed_cb():
             logger.warning("[NATS] Connection closed")
@@ -62,6 +68,9 @@ class NatsClient:
         await self._ensure_streams()
 
         logger.info(f"Connected to NATS: {settings.nats.url}")
+
+    def on_reconnect(self, callback: Callable) -> None:
+        self._on_reconnect_callbacks.append(callback)
 
     async def disconnect(self) -> None:
         """断开连接"""

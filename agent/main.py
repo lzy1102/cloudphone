@@ -85,6 +85,8 @@ class AgentService:
         })
         logger.info("Agent registered")
 
+        self._message_bus.on_reconnect(self._on_nats_reconnect)
+
         await self._device_manager.initialize()
         logger.info("Device manager initialized")
 
@@ -101,6 +103,22 @@ class AgentService:
         logger.info(f"Agent {settings.agent_id} is ready (NATS-only mode, no HTTP)")
 
         await self._shutdown_event.wait()
+
+    async def _on_nats_reconnect(self):
+        settings = get_settings()
+        logger.info("NATS reconnected, re-registering agent")
+        try:
+            await self._message_bus.register_agent({
+                "agent_id": settings.agent_id,
+                "name": settings.agent_name or settings.agent_id,
+                "host": settings.agent_host or "",
+                "max_devices": settings.max_devices,
+                "version": settings.version,
+                "labels": settings.get_labels(),
+            })
+            logger.info("Agent re-registered after NATS reconnect")
+        except Exception as e:
+            logger.error(f"Failed to re-register agent after NATS reconnect: {e}")
 
     async def _heartbeat_loop(self):
         while True:
