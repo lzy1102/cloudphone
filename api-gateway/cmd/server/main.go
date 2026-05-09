@@ -221,7 +221,35 @@ func (a *app) initStreamClient() {
 }
 
 func (a *app) initNATSSubscription() {
-	natsClient, err := mq.NewNATSClient(&a.cfg.NATS)
+	subscriptions := []struct {
+		subject string
+		handler func(*nats.Msg)
+	}{
+		{"agent.heartbeat", a.handleAgentHeartbeat},
+		{"agent.register", a.handleAgentRegister},
+		{"agent.unregister", a.handleAgentUnregister},
+		{"stream.session.request.*", a.handleSessionRequest},
+		{"device.*.status", a.handleDeviceStatusNATS},
+	}
+
+	subscribeAll := func(nc *nats.Conn) {
+		for _, s := range subscriptions {
+			a.log.Info("Subscribing to NATS subject", zap.String("subject", s.subject))
+			sub, err := nc.Subscribe(s.subject, s.handler)
+			if err != nil {
+				a.log.Error("Failed to subscribe to NATS subject", zap.String("subject", s.subject), zap.Error(err))
+				continue
+			}
+			a.log.Info("Subscribed to NATS subject", zap.String("subject", s.subject), zap.Bool("valid", sub.IsValid()))
+		}
+	}
+
+	natsClient, err := mq.NewNATSClient(&a.cfg.NATS,
+		mq.WithReconnectHandler(func() {
+			a.log.Info("NATS reconnected, re-subscribing to all subjects")
+			subscribeAll(natsClient.GetConnection())
+		}),
+	)
 	if err != nil {
 		a.log.Warn("Failed to connect to NATS", zap.Error(err))
 		return
@@ -230,21 +258,7 @@ func (a *app) initNATSSubscription() {
 	a.streamClient.SetNatsClient(natsClient)
 	a.log.Info("NATS client initialized")
 
-	subscribe := func(subject string, handler func(*nats.Msg)) {
-		a.log.Info("Subscribing to NATS subject", zap.String("subject", subject))
-		sub, err := natsClient.GetConnection().Subscribe(subject, handler)
-		if err != nil {
-			a.log.Error("Failed to subscribe to NATS subject", zap.String("subject", subject), zap.Error(err))
-			return
-		}
-		a.log.Info("Subscribed to NATS subject", zap.String("subject", subject), zap.Bool("valid", sub.IsValid()))
-	}
-
-	subscribe("agent.heartbeat", a.handleAgentHeartbeat)
-	subscribe("agent.register", a.handleAgentRegister)
-	subscribe("agent.unregister", a.handleAgentUnregister)
-	subscribe("stream.session.request.*", a.handleSessionRequest)
-	subscribe("device.*.status", a.handleDeviceStatusNATS)
+	subscribeAll(natsClient.GetConnection())
 }
 
 func (a *app) handleSessionRequest(msg *nats.Msg) {

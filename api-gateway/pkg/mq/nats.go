@@ -14,34 +14,61 @@ import (
 
 // NATSClient NATS 客户端
 type NATSClient struct {
-	nc     *nats.Conn
-	js     jetstream.JetStream
-	config *config.NATSConfig
+	nc       *nats.Conn
+	js       jetstream.JetStream
+	config   *config.NATSConfig
+	onReconnect func()
 }
 
 // NewNATSClient 创建 NATS 客户端
-func NewNATSClient(cfg *config.NATSConfig) (*NATSClient, error) {
+func NewNATSClient(cfg *config.NATSConfig, opts ...NATSClientOption) (*NATSClient, error) {
+	client := &NATSClient{
+		config: cfg,
+	}
+
 	nc, err := nats.Connect(cfg.URL,
 		nats.ReconnectWait(2*time.Second),
-		nats.MaxReconnects(10),
+		nats.MaxReconnects(-1),
 		nats.Timeout(5*time.Second),
+		nats.ReconnectHandler(func(_ *nats.Conn) {
+			if client.onReconnect != nil {
+				client.onReconnect()
+			}
+		}),
+		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
+			if err != nil {
+				fmt.Printf("NATS disconnected: %v\n", err)
+			}
+		}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to NATS: %w", err)
 	}
 
-	// 创建 JetStream
 	js, err := jetstream.New(nc)
 	if err != nil {
 		nc.Close()
 		return nil, fmt.Errorf("failed to create JetStream: %w", err)
 	}
 
-	return &NATSClient{
-		nc:     nc,
-		js:     js,
-		config: cfg,
-	}, nil
+	client.nc = nc
+	client.js = js
+
+	for _, opt := range opts {
+		opt(client)
+	}
+
+	return client, nil
+}
+
+// NATSClientOption 客户端选项
+type NATSClientOption func(*NATSClient)
+
+// WithReconnectHandler 设置重连回调
+func WithReconnectHandler(fn func()) NATSClientOption {
+	return func(c *NATSClient) {
+		c.onReconnect = fn
+	}
 }
 
 // Close 关闭连接

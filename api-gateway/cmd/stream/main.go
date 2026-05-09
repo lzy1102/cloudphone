@@ -53,16 +53,14 @@ func main() {
 	// 连接 NATS (用于 WebRTC 信令)
 	var nc *nats.Conn
 	var err error
+	var reg *registry.Registry
 	if cfg.NATS.URL != "" {
-		nc, err = nats.Connect(cfg.NATS.URL,
-			nats.Name("stream-server-"+fmt.Sprintf("%d", time.Now().UnixNano())),
-			nats.ReconnectWait(2*time.Second),
-			nats.MaxReconnects(5),
-		)
-		if err != nil {
-			log.Warn("Failed to connect to NATS, WebRTC signaling will be disabled", zap.Error(err))
-		} else {
+		reg = registry.NewRegistry(cfg.NATS.URL, log)
+		nc = reg.GetConn()
+		if nc != nil {
 			log.Info("Connected to NATS", zap.String("url", cfg.NATS.URL))
+		} else {
+			log.Warn("Failed to connect to NATS, WebRTC signaling will be disabled")
 		}
 	}
 
@@ -94,7 +92,9 @@ func main() {
 	publicAddr := fmt.Sprintf("%s:%d", advertiseHost, serverPort)
 
 	// 注册到服务发现
-	reg := registry.NewRegistry(cfg.NATS.URL, log)
+	if reg == nil {
+		reg = registry.NewRegistry(cfg.NATS.URL, log)
+	}
 	ctx := context.Background()
 	if err := reg.Register(ctx, &registry.ServiceInstance{
 		ID:       serverID,

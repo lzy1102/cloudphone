@@ -33,34 +33,50 @@ func (s *ServiceInstance) ToLBInstance() *loadbalancer.Instance {
 
 // Registry 服务注册中心
 type Registry struct {
-	nc      *nats.Conn
-	log     *zap.Logger
-	mu      sync.RWMutex
-	local   map[string]*ServiceInstance // 本地缓存
-	sub     *nats.Subscription
+	nc        *nats.Conn
+	log       *zap.Logger
+	mu        sync.RWMutex
+	local     map[string]*ServiceInstance // 本地缓存
+	sub       *nats.Subscription
+	self      *ServiceInstance // 自身注册信息，用于重连后重新注册
 }
 
 // NewRegistry 创建注册中心
 func NewRegistry(natsURL string, log *zap.Logger) *Registry {
-	nc, err := nats.Connect(natsURL,
-		nats.ReconnectWait(2*time.Second),
-		nats.MaxReconnects(5),
-	)
-	if err != nil {
-		log.Warn("Failed to connect to NATS, using local registry only", zap.Error(err))
-		return &Registry{
-			log:   log,
-			local: make(map[string]*ServiceInstance),
-		}
-	}
-
 	r := &Registry{
-		nc:    nc,
 		log:   log,
 		local: make(map[string]*ServiceInstance),
 	}
 
-	// 订阅服务发现消息
+	nc, err := nats.Connect(natsURL,
+		nats.ReconnectWait(2*time.Second),
+		nats.MaxReconnects(-1),
+		nats.ReconnectHandler(func(_ *nats.Conn) {
+			r.log.Info("NATS reconnected, re-registering services")
+			r.subscribe()
+			if r.self != nil {
+				if err := r.Register(context.Background(), r.self); err != nil {
+					r.log.Error("Failed to re-register service after reconnect", zap.Error(err))
+				} else {
+					r.log.Info("Service re-registered after NATS reconnect",
+						zap.String("id", r.self.ID),
+						zap.String("name", r.self.Name),
+					)
+				}
+			}
+		}),
+		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
+			if err != nil {
+				log.Warn("NATS disconnected", zap.Error(err))
+			}
+		}),
+	)
+	if err != nil {
+		log.Warn("Failed to connect to NATS, using local registry only", zap.Error(err))
+		return r
+	}
+
+	r.nc = nc
 	r.subscribe()
 
 	return r
@@ -129,6 +145,7 @@ func (r *Registry) subscribe() {
 func (r *Registry) Register(ctx context.Context, instance *ServiceInstance) error {
 	r.mu.Lock()
 	r.local[instance.ID] = instance
+	r.self = instance
 	r.mu.Unlock()
 
 	if r.nc != nil {
@@ -153,6 +170,11 @@ func (r *Registry) Deregister(ctx context.Context, id string) error {
 	}
 
 	return nil
+}
+
+// GetConn 获取 NATS 连接
+func (r *Registry) GetConn() *nats.Conn {
+	return r.nc
 }
 
 // Discover 发现服务
