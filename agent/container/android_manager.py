@@ -266,6 +266,8 @@ class AndroidContainerManager:
         self._kvm_supported: Optional[bool] = None
         # GPU 支持缓存
         self._gpu_supported: Optional[bool] = None
+        # Binder 设备映射缓存
+        self._binder_mappings: Optional[list] = None
 
     @staticmethod
     async def _run_subprocess(cmd: list, timeout: int = 30) -> subprocess.CompletedProcess:
@@ -327,9 +329,10 @@ class AndroidContainerManager:
 
         通过读取 /sys/class/drm/renderD{N}/device/vendor 来判断 GPU 厂商。
         NVIDIA vendor ID = 0x10de, Intel vendor ID = 0x8086。
+        ARM Mali GPU (如 RK3588) 的 vendor ID 不是标准 x86 厂商。
 
         Returns:
-            "nvidia" | "intel" | "unknown" | "none"
+            "nvidia" | "intel" | "mali" | "unknown" | "none"
         """
         NVIDIA_VENDOR_ID = "0x10de"
         INTEL_VENDOR_ID = "0x8086"
@@ -348,12 +351,66 @@ class AndroidContainerManager:
                     logger.info(f"Detected Intel GPU at {dev_path} (vendor={vendor_id})")
                     return "intel"
                 else:
+                    driver_link = f"/sys/class/drm/renderD{i}/device/driver"
+                    try:
+                        driver_real = os.path.realpath(driver_link)
+                        driver_name = os.path.basename(driver_real)
+                        if "rockchip" in driver_name or "mali" in driver_name or "panfrost" in driver_name:
+                            logger.info(f"Detected ARM Mali GPU at {dev_path} (driver={driver_name}, vendor={vendor_id})")
+                            return "mali"
+                    except Exception:
+                        pass
                     logger.debug(f"renderD{i} vendor={vendor_id} (unknown)")
                     return "unknown"
             except Exception:
                 pass
         logger.info("No GPU detected via /sys/class/drm/")
         return "none"
+
+    @staticmethod
+    def _detect_binder_devices() -> list:
+        """检测 binder 设备配置
+
+        某些内核（如 RK3588 的 5.10 内核）配置了 CONFIG_ANDROID_BINDERFS=n，
+        只创建编号式 binder 设备（/dev/binder1, /dev/binder2, ...），
+        而不是标准的 /dev/binder, /dev/hwbinder, /dev/vndbinder。
+
+        redroid 容器需要标准的 binder 设备名，因此需要通过 --device 参数
+        将编号设备映射为标准名称。
+
+        Returns:
+            设备映射列表，如 ["/dev/binder1:/dev/binder", "/dev/binder2:/dev/hwbinder", "/dev/binder3:/dev/vndbinder"]
+            如果已有标准设备，返回空列表
+        """
+        if os.path.exists("/dev/binder") and not os.path.islink("/dev/binder"):
+            try:
+                if os.access("/dev/binder", os.R_OK | os.W_OK):
+                    logger.info("Standard /dev/binder device exists, no mapping needed")
+                    return []
+            except Exception:
+                pass
+
+        binder1 = "/dev/binder1"
+        if not os.path.exists(binder1):
+            logger.info("No /dev/binder1 found, no binder device mapping needed")
+            return []
+
+        mappings = []
+        mapping_config = [
+            ("/dev/binder1", "/dev/binder"),
+            ("/dev/binder2", "/dev/hwbinder"),
+            ("/dev/binder3", "/dev/vndbinder"),
+        ]
+        for host_dev, container_dev in mapping_config:
+            if os.path.exists(host_dev):
+                mappings.append(f"{host_dev}:{container_dev}")
+                logger.info(f"Binder device mapping: {host_dev} -> {container_dev}")
+            else:
+                logger.warning(f"Binder device {host_dev} not found, skipping mapping for {container_dev}")
+
+        if mappings:
+            logger.info(f"Kernel uses numbered binder devices, adding {len(mappings)} device mappings")
+        return mappings
 
     @staticmethod
     def _is_nouveau_driver() -> bool:
@@ -486,7 +543,8 @@ class AndroidContainerManager:
             logger.info(f"GPU support set by configuration: {self._gpu_supported}")
 
         self._initialized = True
-        logger.info(f"Android container manager initialized (KVM: {self._kvm_supported}, GPU: {self._gpu_supported})")
+        self._binder_mappings = self._detect_binder_devices()
+        logger.info(f"Android container manager initialized (KVM: {self._kvm_supported}, GPU: {self._gpu_supported}, Binder mappings: {len(self._binder_mappings or [])})")
 
     async def _disable_kvm_on_host(self):
         """通过 Docker socket 在宿主机上禁用 /dev/kvm，防止 --privileged 容器访问导致崩溃"""
@@ -611,6 +669,7 @@ class AndroidContainerManager:
             # GPU 模式自动检测:
             # NVIDIA GPU 与 redroid 不兼容（Linux 驱动不支持 Android GBM gralloc），
             # Intel 集显在多容器下 GBM 也会失败。因此默认使用 guest 模式（软件渲染）。
+            # ARM Mali GPU（如 RK3588）的 host 模式也不兼容（EGL 配置不匹配）。
             # 可通过环境变量 ANDROID_GPU_MODE 强制覆盖为 host/auto
             gpu_mode_env = os.environ.get("ANDROID_GPU_MODE", "")
             gpu_node = ""
@@ -631,6 +690,9 @@ class AndroidContainerManager:
                 elif gpu_type == "intel":
                     gpu_mode = "host"
                     logger.info(f"Using GPU host mode for device {device_id} (Intel GPU)")
+                elif gpu_type == "mali":
+                    gpu_mode = "guest"
+                    logger.info(f"Using GPU guest mode for device {device_id} (ARM Mali GPU - host mode EGL incompatible)")
                 elif gpu_type == "nvidia":
                     gpu_mode = "guest"
                     logger.info(f"Using GPU guest mode for device {device_id} (NVIDIA GPU with proprietary driver)")
@@ -705,7 +767,13 @@ class AndroidContainerManager:
                     container_devices.append("/dev/dri:/dev/dri")
                     logger.info(f"Adding GPU device /dev/dri for device {device_id} (gpu_mode={gpu_mode})")
                 elif self._gpu_supported:
-                    logger.info(f"GPU guest mode: no GPU device mount needed for device {device_id}")
+                    container_devices.append("/dev/dri:/dev/dri")
+                    logger.info(f"GPU guest mode: mounting /dev/dri for VirGL rendering for device {device_id}")
+
+                # Binder 设备映射 - 某些内核只创建编号式 binder 设备
+                if self._binder_mappings:
+                    container_devices.extend(self._binder_mappings)
+                    logger.info(f"Added {len(self._binder_mappings)} binder device mappings for device {device_id}")
 
                 cpu_cores = config.cpu_cores if config.cpu_cores > 0 else 2
                 container_id = await self.runtime.create_container(
@@ -907,7 +975,14 @@ class AndroidContainerManager:
                 cmd.extend(["--device", "/dev/dri:/dev/dri"])
                 logger.info(f"Adding GPU device /dev/dri for device {device_id} (proxy mode, gpu_mode={gpu_mode_env})")
             else:
-                logger.info(f"GPU guest mode: no GPU device mount for device {device_id} (proxy mode)")
+                cmd.extend(["--device", "/dev/dri:/dev/dri"])
+                logger.info(f"GPU guest mode: mounting /dev/dri for VirGL rendering for device {device_id} (proxy mode)")
+
+        binder_mappings = self._binder_mappings or []
+        for mapping in binder_mappings:
+            cmd.extend(["--device", mapping])
+        if binder_mappings:
+            logger.info(f"Added {len(binder_mappings)} binder device mappings for device {device_id} (proxy mode)")
 
         cpu_cores = config.cpu_cores if config.cpu_cores > 0 else 2
         cmd.extend(["--cpu-quota", str(cpu_cores * 100000)])
