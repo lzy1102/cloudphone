@@ -52,7 +52,6 @@ func main() {
 
 	// 连接 NATS (用于 WebRTC 信令)
 	var nc *nats.Conn
-	var err error
 	var reg *registry.Registry
 	if cfg.NATS.URL != "" {
 		reg = registry.NewRegistry(cfg.NATS.URL, log)

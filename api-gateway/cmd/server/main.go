@@ -247,7 +247,9 @@ func (a *app) initNATSSubscription() {
 	natsClient, err := mq.NewNATSClient(&a.cfg.NATS,
 		mq.WithReconnectHandler(func() {
 			a.log.Info("NATS reconnected, re-subscribing to all subjects")
-			subscribeAll(natsClient.GetConnection())
+			if a.natsClient != nil {
+				subscribeAll(a.natsClient.GetConnection())
+			}
 		}),
 	)
 	if err != nil {
