@@ -65,7 +65,11 @@ var DefaultConfig = Config{
 
 // NewClient 创建 Agent 客户端
 func NewClient(config Config) (*Client, error) {
-	nc, err := nats.Connect(config.NATSURL)
+	nc, err := nats.Connect(config.NATSURL,
+		nats.ReconnectWait(2*time.Second),
+		nats.MaxReconnects(-1),
+		nats.Timeout(5*time.Second),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to NATS: %w", err)
 	}
@@ -80,6 +84,18 @@ func NewClient(config Config) (*Client, error) {
 		nc:     nc,
 		js:     js,
 		config: config,
+	}, nil
+}
+
+func NewClientWithConn(nc *nats.Conn) (*Client, error) {
+	js, err := nc.JetStream()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get JetStream: %w", err)
+	}
+
+	return &Client{
+		nc:     nc,
+		js:     js,
 	}, nil
 }
 

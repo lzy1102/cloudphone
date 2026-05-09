@@ -76,10 +76,10 @@ func main() {
 	defer a.closeRedis()
 
 	a.initStorage()
-	a.initAgentManager()
 	a.initRedis()
 	a.initStreamClient()
 	a.initNATSSubscription()
+	a.initAgentManager()
 
 	repos := a.initRepositories()
 	services := a.initServices(repos)
@@ -174,10 +174,16 @@ func (a *app) initRepositories() *repositories {
 }
 
 func (a *app) initAgentManager() {
-	client, err := agent.NewClient(agent.Config{
-		NATSURL: a.cfg.NATS.URL,
-		Timeout: 30 * time.Second,
-	})
+	var client *agent.Client
+	var err error
+	if a.natsClient != nil {
+		client, err = agent.NewClientWithConn(a.natsClient.GetConnection())
+	} else {
+		client, err = agent.NewClient(agent.Config{
+			NATSURL: a.cfg.NATS.URL,
+			Timeout: 30 * time.Second,
+		})
+	}
 	if err != nil {
 		a.log.Warn("Failed to create agent client", zap.Error(err))
 		return
