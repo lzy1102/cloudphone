@@ -567,6 +567,7 @@ Authorization: Bearer <token>
     "name": "游戏账号1-微信小号",      // 设备名称
     "tags": ["游戏", "微信"],          // 可选，标签
     "group_id": "group-xxx",           // 可选，分组ID
+    "agent_id": "agent-001",           // 可选，指定运行节点，不指定则自动分配
     "android_version": "12",           // 可选，默认 12，支持: 10, 11, 12, 13, 14
     "config": {
         "width": 1080,
@@ -3756,6 +3757,54 @@ Authorization: Bearer <token>
     }
 }
 ```
+
+### 9.10 获取可用节点列表（供创建设备时选择）
+
+**GET** `/agents`
+
+**请求头**:
+```
+Authorization: Bearer <token>
+```
+
+**查询参数**:
+| 参数 | 类型 | 必填 | 说明 |
+|-----|------|-----|------|
+| status | string | 否 | 筛选状态: online, offline |
+
+**响应**:
+```json
+{
+    "code": 0,
+    "message": "success",
+    "data": [
+        {
+            "agent_id": "agent-001",
+            "name": "Agent Node 1",
+            "host": "192.168.1.100",
+            "status": "online",
+            "max_devices": 50,
+            "device_count": 15,
+            "running_count": 12,
+            "labels": {
+                "platform": "linux/arm64",
+                "kvm_supported": "true"
+            },
+            "resources": {
+                "cpu_cores": 8,
+                "memory_mb": 32768,
+                "used_cpu": 45.2,
+                "used_memory": 60.5,
+                "cpu_percent": 45.2,
+                "memory_percent": 60.5
+            },
+            "last_heartbeat": "2024-01-01T12:00:00Z"
+        }
+    ]
+}
+```
+
+> **说明**: 此接口可供普通用户访问，用于在创建设备时选择指定节点。不选择 `agent_id` 时，系统将自动根据调度策略分配最优节点。
 
 ---
 

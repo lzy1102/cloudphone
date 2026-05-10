@@ -127,6 +127,7 @@ type DeviceRepositoryInterface interface {
 type AgentManagerInterface interface {
 	SelectAgent() (*agent.AgentInfo, error)
 	Client() agent.AgentClientInterface
+	GetAgent(agentID string) (*agent.AgentInfo, bool)
 }
 
 // StreamClientInterface Stream 客户端接口

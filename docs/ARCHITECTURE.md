@@ -4505,26 +4505,78 @@ db.devices.createIndex({ "agent_id": 1, "status": 1 })
 {
     "_id": ObjectId("..."),
     "agent_id": "agent-001",
-    "region": "cn-east-1",
-    "endpoint": "192.168.1.100:50051",
-    "websocket_endpoint": "ws://192.168.1.100:8080",
+    "name": "Agent Node 1",
+    "host": "192.168.1.100",
+    "port": 50051,
+    "ip_address": "192.168.1.100",
     "status": "online",  // online, offline, maintenance
-    "capacity": {
-        "max_devices": 20,
-        "current_devices": 5
-    },
+    "max_devices": 50,
+    "device_count": 15,
+    "running_count": 12,
+    "version": "1.0.0",
     "resources": {
-        "cpu_usage": 35.5,
-        "memory_usage": 60.2,
-        "gpu_usage": 45.0
+        "cpu_cores": 8,
+        "memory_mb": 32768,
+        "used_cpu": 45.2,
+        "used_memory": 60.5,
+        "cpu_percent": 45.2,
+        "memory_percent": 60.5,
+        "disk_percent": 30.0
     },
     "labels": {
-        "gpu": "nvidia",
-        "zone": "a"
+        "platform": "linux/arm64",
+        "kvm_supported": "true"
     },
     "last_heartbeat": ISODate("2024-01-01T00:00:00Z"),
-    "created_at": ISODate("2024-01-01T00:00:00Z")
+    "created_at": ISODate("2024-01-01T00:00:00Z"),
+    "updated_at": ISODate("2024-01-01T00:00:00Z")
 }
+```
+
+#### Agent 调度策略
+
+创建设备时，系统通过调度器选择最优 Agent 节点运行设备。支持以下调度策略：
+
+| 策略 | 代码 | 说明 |
+|-----|------|------|
+| 资源感知 | `resource_aware` | **默认策略**，综合 CPU/内存/设备数评分，选择负载最低的节点 |
+| 最少设备 | `least_devices` | 选择当前运行设备数最少的节点 |
+| 轮询 | `round_robin` | 按顺序轮流分配到各节点 |
+| 加权 | `weighted` | 根据节点权重比例分配 |
+
+**调度流程**:
+
+```
+1. 过滤 (Filter)
+   ├── 排除状态非 online 的节点
+   ├── 排除心跳超时 (>60s) 的节点
+   ├── 排除设备数已达上限的节点
+   └── 根据 labels 匹配（如 platform=kvm_supported）
+
+2. 评分 (Score)
+   └── 根据调度策略计算每个候选节点的分数
+
+3. 选择 (Select)
+   └── 选择评分最高的节点
+```
+
+**指定 Agent 路由**:
+
+创建设备时可通过 `agent_id` 参数指定运行节点，跳过自动调度：
+
+```json
+POST /api/v1/devices
+{
+    "name": "我的设备",
+    "agent_id": "agent-arm-001",   // 指定节点
+    "config": { ... }
+}
+```
+
+指定 `agent_id` 时，系统会验证：
+- Agent 是否存在
+- Agent 是否在线
+- 验证通过则直接使用指定节点，否则返回错误
 ```
 
 #### backups 集合
