@@ -181,6 +181,28 @@
             <el-option label="iOS" value="ios" />
           </el-select>
         </el-form-item>
+        <el-form-item label="指定节点">
+          <el-select v-model="createForm.agent_id" placeholder="自动分配" style="width: 100%" clearable filterable>
+            <el-option
+              v-for="agent in agents"
+              :key="agent.agent_id"
+              :label="agent.name || agent.agent_id"
+              :value="agent.agent_id"
+            >
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span>{{ agent.name || agent.agent_id }}</span>
+                <span style="color: var(--el-text-color-secondary); font-size: 12px;">
+                  {{ agent.device_count }}/{{ agent.max_devices || 50 }} 设备
+                  <el-tag size="small" type="success" style="margin-left: 4px;">在线</el-tag>
+                </span>
+              </div>
+            </el-option>
+            <template #empty>
+              <span style="color: var(--el-text-color-secondary); font-size: 12px;">暂无在线节点</span>
+            </template>
+          </el-select>
+          <div class="form-tip">不选择则自动分配到最优节点</div>
+        </el-form-item>
         <el-form-item label="CPU核心" prop="cpu">
           <el-select v-model="createForm.cpu" style="width: 100%">
             <el-option label="2 核" :value="2" />
@@ -302,6 +324,7 @@ import {
 import { deviceApi } from '@/api/device'
 import { backupApi } from '@/api/backup'
 import { proxyApi, type Proxy } from '@/api/proxy'
+import { agentApi, type Agent } from '@/api/agent'
 import type { Device } from '@/api/device'
 import { useOperationFeedback } from '@/composables/useOperationFeedback'
 import { useUserStore } from '@/stores/user'
@@ -351,6 +374,7 @@ const createFormRef = ref<FormInstance>()
 const createForm = reactive({
   name: '',
   platform: 'android',
+  agent_id: '',
   cpu: 2,
   ram: 2,
   storage: 16,
@@ -383,6 +407,9 @@ const creating = ref(false)
 
 // 代理列表
 const proxies = ref<Proxy[]>([])
+
+// Agent 列表
+const agents = ref<Agent[]>([])
 
 // 备份对话框
 const backupDialogVisible = ref(false)
@@ -574,6 +601,7 @@ function handleSelectionChange(selection: Device[]) {
 function showCreateDialog() {
   createForm.name = ''
   createForm.platform = 'android'
+  createForm.agent_id = ''
   createForm.cpu = 2
   createForm.ram = 2
   createForm.storage = 16
@@ -617,6 +645,10 @@ async function createDevice() {
       platform: createForm.platform,
       config,
       tags: createForm.tags,
+    }
+
+    if (createForm.agent_id) {
+      request.agent_id = createForm.agent_id
     }
 
     // 添加代理配置
@@ -671,6 +703,16 @@ async function fetchProxies() {
     proxies.value = res.data || []
   } catch (error) {
     console.error('获取代理列表失败')
+  }
+}
+
+// 获取 Agent 列表
+async function fetchAgents() {
+  try {
+    const res = await agentApi.list('online')
+    agents.value = res.data || []
+  } catch (error) {
+    console.error('获取Agent列表失败')
   }
 }
 
@@ -859,6 +901,7 @@ onMounted(() => {
   initSearchHistory()
   fetchDevices()
   fetchProxies()
+  fetchAgents()
 })
 
 onUnmounted(() => {

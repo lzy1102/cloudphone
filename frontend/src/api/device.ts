@@ -140,11 +140,12 @@ export interface FindMultiColorResult {
 
 export interface CreateDeviceRequest {
   name: string
+  agent_id?: string
   group_id?: string
   template_id?: string
   config?: Partial<DeviceConfig>
   tags?: string[]
-  auto_start?: boolean // 创建后自动启动
+  auto_start?: boolean
 }
 
 export interface ListDevicesParams {

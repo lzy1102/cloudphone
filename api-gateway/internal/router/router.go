@@ -241,6 +241,9 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				proxies.POST("/batch/test", handlers.Proxy.BatchTestProxies)
 			}
 
+			// ==================== Agent 节点接口（用户可查看在线节点） ====================
+			authGroup.GET("/agents", handlers.Agent.ListAgents)
+
 			// ==================== 应用市场接口 ====================
 			apps := authGroup.Group("/apps")
 			{
