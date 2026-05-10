@@ -52,6 +52,7 @@ type CreateDeviceRequest struct {
 	Name      string              `json:"name" binding:"required,min=2,max=50"`
 	GroupID   *primitive.ObjectID `json:"group_id,omitempty"`
 	Platform  string              `json:"platform" binding:"omitempty,oneof=android ios"` // android (默认), ios
+	AgentID   string              `json:"agent_id,omitempty"`                             // 指定 Agent ID（可选，不指定则自动调度）
 	Config    model.DeviceConfig  `json:"config"`
 	Proxy     *model.DeviceProxy  `json:"proxy,omitempty"`
 	Tags      []string            `json:"tags,omitempty"`
@@ -97,25 +98,47 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 	var agentID string
 	var agentHost string
 
-	// 构建平台标签要求 - iOS 设备需要路由到 iOS Agents
-	platformLabels := map[string]string{"platform": platform}
-
-	if s.agentService != nil {
-		// 使用高级调度器，带平台标签过滤
-		agentModel, err := s.agentService.SelectBestAgentWithLabels(ctx, platformLabels)
-		if err != nil {
-			return nil, apperrors.ErrAgentUnavailable
+	if req.AgentID != "" {
+		// 用户指定了 Agent ID，直接使用
+		if s.agentService != nil {
+			agentModel, err := s.agentService.GetAgent(ctx, req.AgentID)
+			if err != nil || agentModel == nil {
+				return nil, apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("指定的 Agent %s 不存在", req.AgentID))
+			}
+			if agentModel.Status != "online" {
+				return nil, apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("指定的 Agent %s 不在线 (状态: %s)", req.AgentID, agentModel.Status))
+			}
+			agentID = agentModel.AgentID
+			agentHost = agentModel.Host
+		} else {
+			agentInfo, ok := s.agentMgr.GetAgent(req.AgentID)
+			if !ok || agentInfo.Status != "online" {
+				return nil, apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("指定的 Agent %s 不可用", req.AgentID))
+			}
+			agentID = agentInfo.AgentID
+			agentHost = agentInfo.Host
 		}
-		agentID = agentModel.AgentID
-		agentHost = agentModel.Host
 	} else {
-		// 回退到简单调度 (不支持平台过滤)
-		agentInfo, err := s.agentMgr.SelectAgent()
-		if err != nil {
-			return nil, apperrors.ErrAgentUnavailable
+		// 构建平台标签要求 - iOS 设备需要路由到 iOS Agents
+		platformLabels := map[string]string{"platform": platform}
+
+		if s.agentService != nil {
+			// 使用高级调度器，带平台标签过滤
+			agentModel, err := s.agentService.SelectBestAgentWithLabels(ctx, platformLabels)
+			if err != nil {
+				return nil, apperrors.ErrAgentUnavailable
+			}
+			agentID = agentModel.AgentID
+			agentHost = agentModel.Host
+		} else {
+			// 回退到简单调度 (不支持平台过滤)
+			agentInfo, err := s.agentMgr.SelectAgent()
+			if err != nil {
+				return nil, apperrors.ErrAgentUnavailable
+			}
+			agentID = agentInfo.AgentID
+			agentHost = agentInfo.Host
 		}
-		agentID = agentInfo.AgentID
-		agentHost = agentInfo.Host
 	}
 
 	// 创建设备模型
@@ -298,8 +321,21 @@ func (s *DeviceLifecycleService) StartDevice(ctx context.Context, id, userID pri
 	}
 
 	// 发送启动命令到 Agent
-	if _, err := s.agentMgr.Client().StartDevice(ctx, device.AgentID, device.DeviceID); err != nil {
+	agentResp, err := s.agentMgr.Client().StartDevice(ctx, device.AgentID, device.DeviceID)
+	if err != nil {
 		return apperrors.ErrAgentUnavailable
+	}
+
+	// 检查 Agent 响应
+	if !agentResp.Success || agentResp.Error != "" {
+		errMsg := agentResp.Error
+		if errMsg == "" {
+			errMsg = "agent reported start failure"
+		}
+		device.Status = model.DeviceStatusError
+		device.UpdatedAt = time.Now()
+		_ = s.deviceRepo.Update(ctx, device)
+		return apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("设备启动失败: %s", errMsg))
 	}
 
 	// 更新设备状态
@@ -332,8 +368,20 @@ func (s *DeviceLifecycleService) startDeviceInternal(ctx context.Context, device
 		)
 	}
 
-	if _, err := s.agentMgr.Client().StartDevice(ctx, device.AgentID, device.DeviceID); err != nil {
+	agentResp, err := s.agentMgr.Client().StartDevice(ctx, device.AgentID, device.DeviceID)
+	if err != nil {
 		return apperrors.ErrAgentUnavailable
+	}
+
+	if !agentResp.Success || agentResp.Error != "" {
+		errMsg := agentResp.Error
+		if errMsg == "" {
+			errMsg = "agent reported start failure"
+		}
+		device.Status = model.DeviceStatusError
+		device.UpdatedAt = time.Now()
+		_ = s.deviceRepo.Update(ctx, device)
+		return apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("设备启动失败: %s", errMsg))
 	}
 
 	device.Status = model.DeviceStatusRunning
@@ -355,8 +403,20 @@ func (s *DeviceLifecycleService) StopDevice(ctx context.Context, id, userID prim
 		return apperrors.ErrDeviceNotRunning
 	}
 
-	if _, err := s.agentMgr.Client().StopDevice(ctx, device.AgentID, device.DeviceID); err != nil {
+	agentResp, err := s.agentMgr.Client().StopDevice(ctx, device.AgentID, device.DeviceID)
+	if err != nil {
 		return apperrors.ErrAgentUnavailable
+	}
+
+	if !agentResp.Success || agentResp.Error != "" {
+		errMsg := agentResp.Error
+		if errMsg == "" {
+			errMsg = "agent reported stop failure"
+		}
+		device.Status = model.DeviceStatusError
+		device.UpdatedAt = time.Now()
+		_ = s.deviceRepo.Update(ctx, device)
+		return apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("设备停止失败: %s", errMsg))
 	}
 
 	device.Status = model.DeviceStatusStopped
@@ -378,8 +438,20 @@ func (s *DeviceLifecycleService) RestartDevice(ctx context.Context, id, userID p
 		return apperrors.ErrDeviceNotRunning
 	}
 
-	if _, err := s.agentMgr.Client().RestartDevice(ctx, device.AgentID, device.DeviceID); err != nil {
+	agentResp, err := s.agentMgr.Client().RestartDevice(ctx, device.AgentID, device.DeviceID)
+	if err != nil {
 		return apperrors.ErrAgentUnavailable
+	}
+
+	if !agentResp.Success || agentResp.Error != "" {
+		errMsg := agentResp.Error
+		if errMsg == "" {
+			errMsg = "agent reported restart failure"
+		}
+		device.Status = model.DeviceStatusError
+		device.UpdatedAt = time.Now()
+		_ = s.deviceRepo.Update(ctx, device)
+		return apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("设备重启失败: %s", errMsg))
 	}
 
 	device.UpdatedAt = time.Now()

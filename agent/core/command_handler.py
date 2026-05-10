@@ -111,6 +111,13 @@ class CommandHandler:
         try:
             device_id = data.get("device_id")
             device = await self.device_manager.start_device(device_id)
+            if device.status.value in ("error", "stopped"):
+                return {
+                    "success": False,
+                    "device_id": device.device_id,
+                    "status": device.status.value,
+                    "error": device.error_message or "Device start failed",
+                }
             return {
                 "success": True,
                 "device_id": device.device_id,
@@ -124,6 +131,13 @@ class CommandHandler:
         try:
             device_id = data.get("device_id")
             device = await self.device_manager.stop_device(device_id)
+            if device.status.value == "error":
+                return {
+                    "success": False,
+                    "device_id": device.device_id,
+                    "status": device.status.value,
+                    "error": device.error_message or "Device stop failed",
+                }
             return {
                 "success": True,
                 "device_id": device.device_id,
@@ -146,6 +160,13 @@ class CommandHandler:
         try:
             device_id = data.get("device_id")
             device = await self.device_manager.restart_device(device_id)
+            if device.status.value == "error":
+                return {
+                    "success": False,
+                    "device_id": device.device_id,
+                    "status": device.status.value,
+                    "error": device.error_message or "Device restart failed",
+                }
             return {
                 "success": True,
                 "device_id": device.device_id,

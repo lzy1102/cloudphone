@@ -131,6 +131,7 @@ type DeviceRequest struct {
 
 // DeviceResponse 设备响应
 type DeviceResponse struct {
+	Success     bool   `json:"success"`
 	DeviceID    string `json:"device_id"`
 	ContainerID string `json:"container_id"`
 	Status      string `json:"status"`
