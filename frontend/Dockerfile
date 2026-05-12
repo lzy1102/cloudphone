@@ -3,14 +3,19 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
+
 COPY package.json package-lock.json* ./
-RUN npm ci || npm install
+RUN npm config set registry https://registry.npmmirror.com && \
+    npm ci || npm install
 
 COPY . .
 RUN npm run build
 
 # Runtime stage
 FROM nginx:alpine
+
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
 
 COPY --from=builder /app/dist /usr/share/nginx/html
 

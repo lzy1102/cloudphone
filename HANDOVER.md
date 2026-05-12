@@ -352,6 +352,7 @@ curl -s http://111.231.192.204:8080/health
 
 | Commit | 说明 | 涉及模块 |
 |--------|------|----------|
+| `8dc6790` | 新增项目交接文档 | docs |
 | `6d447a4` | 更新 API/架构/前端文档 | docs |
 | `34c4975` | 前端设备创建对话框增加 Agent 选择器 | frontend, api-gateway/router |
 | `183a1dd` | 修复设备生命周期管理三个关键 Bug | api-gateway, agent |
@@ -377,6 +378,13 @@ curl -s http://111.231.192.204:8080/health
 - 自动检测 Mali GPU 并切换 `gpu_mode=guest`
 - `config.py` 增加 `get_labels()` 返回 `platform` 和 `kvm_supported`
 
+### 浏览器后台 session 过期修复
+
+- `stream_session_handler.go`: `RefreshDeviceLock` TTL 从 30s 延长到 120s
+- `DeviceStreamPlayer.vue`: 增加 `visibilitychange` 监听，切回前台立即刷新 session
+- `DeviceStreamPlayer.vue`: 定时刷新遇到 `session expired` 自动触发重连
+- 所有 Dockerfile: Alpine apk 和 npm 使用阿里云/淘宝镜像源
+
 ---
 
 ## 八、已知问题与待办
@@ -388,21 +396,28 @@ curl -s http://111.231.192.204:8080/health
 | 1 | **同宿主机多 redroid 容器 VirGL 冲突** | 第二个容器 SurfaceFlinger 崩溃 "no suitable EGLConfig found"，疑似 VirGL 资源竞争 | agent/container/android_manager.py |
 | 2 | **3.117 Agent 部署流程繁琐** | 需通过 3.60 跳转，PowerShell BOM 问题，sudo 权限限制 | 部署流程 |
 
+### 🟢 已修复
+
+| # | 问题 | 修复方案 | 相关文件 |
+|---|------|----------|----------|
+| 3 | **浏览器后台 session 过期报错** | TTL 延长到 120s + visibilitychange 监听 + 自动重连 | `stream_session_handler.go`, `DeviceStreamPlayer.vue` |
+| 4 | **Docker 构建国外源慢/失败** | Alpine 使用阿里云源，npm 使用淘宝源 | 所有 `Dockerfile` |
+
 ### 🟡 中优先级
 
 | # | 问题 | 说明 | 位置 |
 |---|------|------|------|
-| 3 | **iOS 虚拟化模块未完成** | `agent/ios/` 和 `ios-vm-manager/` 仅有框架代码 | agent/ios/, ios-vm-manager/ |
-| 4 | **deploy/agent/ 与 agent/ 代码重复** | deploy 目录下有一份 Agent 代码副本，未同步 | deploy/agent/ |
-| 5 | **api-gateway-src.tar.gz 未清理** | 项目根目录有两个部署临时文件 | 根目录 |
+| 5 | **iOS 虚拟化模块未完成** | `agent/ios/` 和 `ios-vm-manager/` 仅有框架代码 | agent/ios/, ios-vm-manager/ |
+| 6 | **deploy/agent/ 与 agent/ 代码重复** | deploy 目录下有一份 Agent 代码副本，未同步 | deploy/agent/ |
+| 7 | **api-gateway-src.tar.gz 未清理** | 项目根目录有两个部署临时文件 | 根目录 |
 
 ### 🟢 低优先级
 
 | # | 问题 | 说明 | 位置 |
 |---|------|------|------|
-| 6 | **Agent 测试覆盖率不足** | 部分 handler 和 manager 缺少单元测试 | agent/tests/ |
-| 7 | **前端 dist.tar.gz 残留** | frontend 目录下有构建产物 | frontend/ |
-| 8 | **旧微服务残留** | auth-service/, device-service/, event-processor/, scheduler/, session-service/ 为早期微服务架构残留，当前已合并到 api-gateway | 根目录 |
+| 8 | **Agent 测试覆盖率不足** | 部分 handler 和 manager 缺少单元测试 | agent/tests/ |
+| 9 | **前端 dist.tar.gz 残留** | frontend 目录下有构建产物 | frontend/ |
+| 10 | **旧微服务残留** | auth-service/, device-service/, event-processor/, scheduler/, session-service/ 为早期微服务架构残留，当前已合并到 api-gateway | 根目录 |
 
 ---
 

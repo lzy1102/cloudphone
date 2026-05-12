@@ -6,8 +6,9 @@ FROM golang:1.24-alpine AS builder
 
 WORKDIR /build
 
-# 安装依赖
-RUN apk add --no-cache git ca-certificates tzdata
+# 使用阿里云 Alpine 源
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories && \
+    apk add --no-cache git ca-certificates tzdata
 
 # 设置 Go 代理
 ENV GOPROXY=https://goproxy.cn,direct
@@ -30,8 +31,9 @@ FROM alpine:3.19
 
 WORKDIR /app
 
-# 安装运行时依赖
-RUN apk add --no-cache ca-certificates tzdata wget
+# 使用阿里云 Alpine 源
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories && \
+    apk add --no-cache ca-certificates tzdata wget
 
 # 创建非 root 用户
 RUN addgroup -g 1000 appgroup && \
