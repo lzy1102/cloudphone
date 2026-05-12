@@ -402,22 +402,23 @@ curl -s http://111.231.192.204:8080/health
 |---|------|----------|----------|
 | 3 | **浏览器后台 session 过期报错** | TTL 延长到 120s + visibilitychange 监听 + 自动重连 | `stream_session_handler.go`, `DeviceStreamPlayer.vue` |
 | 4 | **Docker 构建国外源慢/失败** | Alpine 使用阿里云源，npm 使用淘宝源 | 所有 `Dockerfile` |
+| 5 | **视频画面卡住但流继续推送** | 页面从后台切回时，先 `flushPendingFrame()` 再延迟请求关键帧，修复 RAF 状态不一致 | `player.ts` (`VideoStreamPlayer._bindVisibilityChange`) |
 
 ### 🟡 中优先级
 
 | # | 问题 | 说明 | 位置 |
 |---|------|------|------|
-| 5 | **iOS 虚拟化模块未完成** | `agent/ios/` 和 `ios-vm-manager/` 仅有框架代码 | agent/ios/, ios-vm-manager/ |
-| 6 | **deploy/agent/ 与 agent/ 代码重复** | deploy 目录下有一份 Agent 代码副本，未同步 | deploy/agent/ |
-| 7 | **api-gateway-src.tar.gz 未清理** | 项目根目录有两个部署临时文件 | 根目录 |
+| 6 | **iOS 虚拟化模块未完成** | `agent/ios/` 和 `ios-vm-manager/` 仅有框架代码 | agent/ios/, ios-vm-manager/ |
+| 7 | **deploy/agent/ 与 agent/ 代码重复** | deploy 目录下有一份 Agent 代码副本，未同步 | deploy/agent/ |
+| 8 | **api-gateway-src.tar.gz 未清理** | 项目根目录有两个部署临时文件 | 根目录 |
 
 ### 🟢 低优先级
 
 | # | 问题 | 说明 | 位置 |
 |---|------|------|------|
-| 8 | **Agent 测试覆盖率不足** | 部分 handler 和 manager 缺少单元测试 | agent/tests/ |
-| 9 | **前端 dist.tar.gz 残留** | frontend 目录下有构建产物 | frontend/ |
-| 10 | **旧微服务残留** | auth-service/, device-service/, event-processor/, scheduler/, session-service/ 为早期微服务架构残留，当前已合并到 api-gateway | 根目录 |
+| 9 | **Agent 测试覆盖率不足** | 部分 handler 和 manager 缺少单元测试 | agent/tests/ |
+| 10 | **前端 dist.tar.gz 残留** | frontend 目录下有构建产物 | frontend/ |
+| 11 | **旧微服务残留** | auth-service/, device-service/, event-processor/, scheduler/, session-service/ 为早期微服务架构残留，当前已合并到 api-gateway | 根目录 |
 
 ---
 

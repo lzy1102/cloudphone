@@ -661,6 +661,7 @@ export class FrameDecoder {
    */
   flushPendingFrame(): void {
     if (this.pendingFrame) {
+      // 取消任何待处理的渲染调度
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId)
         clearTimeout(this.rafId)

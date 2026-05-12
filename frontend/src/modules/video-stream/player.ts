@@ -325,10 +325,14 @@ export class VideoStreamPlayer {
   private _bindVisibilityChange(): void {
     this._visibilityHandler = () => {
       if (!document.hidden) {
-        this.requestKeyFrame()
+        // 页面从后台切回前台，强制刷新渲染并请求关键帧
         if (this._decoder) {
           this._decoder.flushPendingFrame()
         }
+        // 延迟请求关键帧，确保解码器已恢复
+        setTimeout(() => {
+          this.requestKeyFrame()
+        }, 100)
       }
     }
     document.addEventListener('visibilitychange', this._visibilityHandler)
