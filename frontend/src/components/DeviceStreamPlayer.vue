@@ -286,6 +286,9 @@ let isReconnecting = false
 // 设备锁续期定时器
 let lockRefreshTimer: ReturnType<typeof setInterval> | null = null
 
+// 页面可见性状态
+let isPageVisible = true
+
 // 保存当前连接的设备 ID
 let currentDeviceId: string | null = null
 
@@ -357,6 +360,9 @@ onMounted(() => {
   if (props.autoConnect) {
     connect()
   }
+
+  // 监听页面可见性变化
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 // 清理
@@ -368,7 +374,28 @@ onUnmounted(() => {
     resizeObserver.disconnect()
     resizeObserver = null
   }
+
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
+
+// 页面可见性变化处理
+function handleVisibilityChange() {
+  const wasVisible = isPageVisible
+  isPageVisible = !document.hidden
+
+  if (isPageVisible && !wasVisible) {
+    // 页面从后台切回前台，立即刷新 session
+    if (currentSessionId && props.deviceId && connected.value) {
+      deviceApi.refreshSession(props.deviceId, currentSessionId).catch((err: any) => {
+        const msg = err?.response?.data?.message || err?.message || ''
+        if (msg.includes('session expired') || msg.includes('reconnect')) {
+          // session 已过期，重新获取
+          reconnect()
+        }
+      })
+    }
+  }
+}
 
 // 监听设备变化
 watch(() => props.deviceId, async (newId, oldId) => {
@@ -439,7 +466,12 @@ async function connect() {
     if (currentSessionId) {
       lockRefreshTimer = setInterval(() => {
         if (currentSessionId && props.deviceId) {
-          deviceApi.refreshSession(props.deviceId, currentSessionId).catch(() => {})
+          deviceApi.refreshSession(props.deviceId, currentSessionId).catch((err: any) => {
+            const msg = err?.response?.data?.message || err?.message || ''
+            if (msg.includes('session expired') || msg.includes('reconnect')) {
+              reconnect()
+            }
+          })
         }
       }, 10000)
     }

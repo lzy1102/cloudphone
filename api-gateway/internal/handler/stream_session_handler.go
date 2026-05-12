@@ -259,7 +259,7 @@ func (h *StreamSessionHandler) RefreshSession(c *gin.Context) {
 		return
 	}
 
-	if err := h.streamClient.RefreshDeviceLock(c.Request.Context(), device.DeviceID, req.SessionID, 30*time.Second); err != nil {
+	if err := h.streamClient.RefreshDeviceLock(c.Request.Context(), device.DeviceID, req.SessionID, 120*time.Second); err != nil {
 		// 锁不匹配时视为已过期，需要前端重新获取 session
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "lock not held") || strings.Contains(errMsg, "lock not acquired") {
