@@ -145,6 +145,9 @@
                   <VideoPause v-else />
                 </el-icon>
               </el-button>
+              <el-button size="small" type="primary" @click="showEditNameDialog(row)">
+                <el-icon><Edit /></el-icon>
+              </el-button>
               <el-button size="small" type="info" @click="showBackupDialog(row)" v-if="isAdmin">
                 <el-icon><Folder /></el-icon>
               </el-button>
@@ -291,6 +294,19 @@
       </template>
     </el-dialog>
 
+    <!-- 编辑设备名称对话框 -->
+    <el-dialog v-model="editNameDialogVisible" title="编辑设备名称" width="400px">
+      <el-form :model="editNameForm" :rules="editNameRules" ref="editNameFormRef" label-width="80px">
+        <el-form-item label="设备名称" prop="name">
+          <el-input v-model="editNameForm.name" placeholder="请输入设备名称" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editNameDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveDeviceName" :loading="savingName">保存</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 备份对话框 -->
     <el-dialog v-model="backupDialogVisible" title="创建备份" width="400px">
       <el-form :model="backupForm" label-width="80px">
@@ -319,7 +335,7 @@ import { ref, reactive, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
-  Plus, Search, View, VideoPlay, VideoPause, Folder, Delete
+  Plus, Search, View, VideoPlay, VideoPause, Folder, Delete, Edit
 } from '@element-plus/icons-vue'
 import { deviceApi } from '@/api/device'
 import { backupApi } from '@/api/backup'
@@ -410,6 +426,21 @@ const proxies = ref<Proxy[]>([])
 
 // Agent 列表
 const agents = ref<Agent[]>([])
+
+// 编辑设备名称对话框
+const editNameDialogVisible = ref(false)
+const editNameFormRef = ref<FormInstance>()
+const editNameForm = reactive({
+  deviceId: '',
+  name: '',
+})
+const editNameRules: FormRules = {
+  name: [
+    { required: true, message: '请输入设备名称', trigger: 'blur' },
+    { min: 2, max: 50, message: '设备名称长度应为 2-50 个字符', trigger: 'blur' },
+  ],
+}
+const savingName = ref(false)
 
 // 备份对话框
 const backupDialogVisible = ref(false)
@@ -814,6 +845,38 @@ async function batchDelete() {
     if (error !== 'cancel') {
       // 错误已由 executeWithFeedback 处理
     }
+  }
+}
+
+// 显示编辑设备名称对话框
+function showEditNameDialog(device: Device) {
+  editNameForm.deviceId = device.id
+  editNameForm.name = device.name
+  editNameDialogVisible.value = true
+}
+
+// 保存设备名称
+async function saveDeviceName() {
+  const valid = await editNameFormRef.value?.validate()
+  if (!valid) return
+
+  savingName.value = true
+  try {
+    const result = await executeWithFeedback(
+      `update-device-name-${editNameForm.deviceId}`,
+      () => deviceApi.update(editNameForm.deviceId, { name: editNameForm.name.trim() }),
+      {
+        title: '更新设备名称',
+        successMessage: '设备名称已更新',
+        errorMessage: '更新设备名称失败',
+      }
+    )
+    if (result) {
+      editNameDialogVisible.value = false
+      fetchDevices()
+    }
+  } finally {
+    savingName.value = false
   }
 }
 
