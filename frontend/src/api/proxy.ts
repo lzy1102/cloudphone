@@ -3,7 +3,7 @@ import { request, ApiResponse } from './request'
 export interface Proxy {
   id: string
   name: string
-  type: 'http' | 'https' | 'socks5'
+  type: 'http' | 'https' | 'socks5' | 'socks5h'
   host: string
   port: number
   username?: string
@@ -23,7 +23,7 @@ export interface Proxy {
 
 export interface CreateProxyRequest {
   name: string
-  type: 'http' | 'https' | 'socks5'
+  type: 'http' | 'https' | 'socks5' | 'socks5h'
   host: string
   port: number
   username?: string

@@ -166,6 +166,7 @@
             <el-form-item label="类型" prop="type">
               <el-select v-model="form.type" style="width: 100%">
                 <el-option label="SOCKS5" value="socks5" />
+                <el-option label="SOCKS5H" value="socks5h" />
                 <el-option label="HTTP" value="http" />
                 <el-option label="HTTPS" value="https" />
               </el-select>
@@ -205,7 +206,7 @@
             <el-alert type="info" :closable="false" class="import-tips">
               <template #title>支持格式（每行一个）</template>
               <div class="format-examples">
-                <code>socks5://user:pass@host:port</code>
+                <code>socks5:// or socks5h://user:pass@host:port</code>
                 <code>http://host:port</code>
                 <code>host:port</code> (默认类型)
                 <code>host:port:user:pass</code>
@@ -222,6 +223,7 @@
               <el-form-item label="默认类型">
                 <el-select v-model="batchType" style="width: 120px">
                   <el-option label="SOCKS5" value="socks5" />
+                  <el-option label="SOCKS5H" value="socks5h" />
                   <el-option label="HTTP" value="http" />
                 </el-select>
               </el-form-item>
@@ -270,6 +272,7 @@
         <el-form-item label="默认类型">
           <el-select v-model="importType" style="width: 120px">
             <el-option label="SOCKS5" value="socks5" />
+            <el-option label="SOCKS5H" value="socks5h" />
             <el-option label="HTTP" value="http" />
           </el-select>
         </el-form-item>
@@ -380,14 +383,14 @@ const submitting = ref(false)
 
 // 批量粘贴 (在添加对话框中)
 const batchText = ref('')
-const batchType = ref<'socks5' | 'http'>('socks5')
+const batchType = ref<'socks5' | 'socks5h' | 'http'>('socks5')
 const batchRegion = ref('')
 const batchParsedCount = computed(() => parseProxies(batchText.value, batchType.value, batchRegion.value).length)
 
 // 批量导入 (独立对话框)
 const importDialogVisible = ref(false)
 const importText = ref('')
-const importType = ref<'socks5' | 'http'>('socks5')
+const importType = ref<'socks5' | 'socks5h' | 'http'>('socks5')
 const importRegion = ref('')
 const importing = ref(false)
 const parsedCount = computed(() => parseProxies(importText.value, importType.value, importRegion.value).length)
@@ -482,7 +485,7 @@ function showEditDialog(proxy: Proxy) {
     host: proxy.host,
     port: proxy.port,
     username: proxy.username || '',
-    password: '',
+    password: proxy.password || '',
     dns: proxy.dns || '',
     region: proxy.region || '',
   })
@@ -653,7 +656,7 @@ function parseProxies(text: string, defaultType: string = 'socks5', defaultRegio
     try {
       let proxy: CreateProxyRequest = {
         name: '',
-        type: defaultType as 'http' | 'https' | 'socks5',
+        type: defaultType as 'http' | 'https' | 'socks5' | 'socks5h',
         host: '',
         port: 0,
         region: defaultRegion,
@@ -662,7 +665,7 @@ function parseProxies(text: string, defaultType: string = 'socks5', defaultRegio
       // URL 格式: protocol://user:pass@host:port
       if (line.includes('://')) {
         const url = new URL(line)
-        proxy.type = url.protocol.replace(':', '') as 'http' | 'https' | 'socks5'
+        proxy.type = url.protocol.replace(':', '') as 'http' | 'https' | 'socks5' | 'socks5h'
         proxy.host = url.hostname
         proxy.port = parseInt(url.port) || 1080
         if (url.username) proxy.username = url.username
@@ -734,6 +737,7 @@ function getProxyName(id: string) {
 function getTypeTag(type: string) {
   const map: Record<string, string> = {
     socks5: 'primary',
+    socks5h: 'primary',
     http: 'success',
     https: 'warning',
   }

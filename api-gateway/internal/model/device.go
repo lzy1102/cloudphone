@@ -66,7 +66,7 @@ type DeviceProxy struct {
 	Enabled bool   `bson:"enabled" json:"enabled"`
 	ProxyID string `bson:"proxy_id,omitempty" json:"proxy_id,omitempty"`
 	Name    string `bson:"name,omitempty" json:"name,omitempty"`
-	Type    string `bson:"type,omitempty" json:"type,omitempty"` // http, https, socks5
+	Type    string `bson:"type,omitempty" json:"type,omitempty"` // http, https, socks5, socks5h
 	Host    string `bson:"host,omitempty" json:"host,omitempty"`
 	Port    int    `bson:"port,omitempty" json:"port,omitempty"`
 	URL     string `bson:"url,omitempty" json:"url,omitempty"`     // 完整代理URL: socks5://user:pass@host:port
@@ -151,11 +151,11 @@ type Proxy struct {
 	ID         primitive.ObjectID  `bson:"_id,omitempty" json:"id"`
 	UserID     primitive.ObjectID  `bson:"user_id" json:"user_id"`
 	Name       string              `bson:"name" json:"name"`
-	Type       string              `bson:"type" json:"type"` // http, https, socks5
+	Type       string              `bson:"type" json:"type"` // http, https, socks5, socks5h
 	Host       string              `bson:"host" json:"host"`
 	Port       int                 `bson:"port" json:"port"`
 	Username   string              `bson:"username,omitempty" json:"username,omitempty"`
-	Password   string              `bson:"password,omitempty" json:"-"`
+	Password   string              `bson:"password,omitempty" json:"password,omitempty"`
 	URL        string              `bson:"url,omitempty" json:"url,omitempty"`      // 完整代理URL
 	DNS        string              `bson:"dns,omitempty" json:"dns,omitempty"`      // DNS 服务器
 	Region     string              `bson:"region,omitempty" json:"region,omitempty"` // 地区标签

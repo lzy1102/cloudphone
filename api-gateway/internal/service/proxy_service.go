@@ -82,7 +82,12 @@ func (s *ProxyService) TestProxy(ctx context.Context, id primitive.ObjectID) (*m
 	client := &http.Client{
 		Transport: &http.Transport{
 			Proxy: func(req *http.Request) (*url.URL, error) {
-				return url.Parse(proxy.URL)
+				proxyURL := proxy.URL
+				// socks5h -> socks5: Go net/http supports socks5 but not socks5h scheme
+				if len(proxyURL) >= 8 && proxyURL[:8] == "socks5h:" {
+					proxyURL = "socks5:" + proxyURL[8:]
+				}
+				return url.Parse(proxyURL)
 			},
 		},
 		Timeout: 10 * time.Second,
