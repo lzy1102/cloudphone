@@ -141,20 +141,22 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 		}
 	}
 
+	now := time.Now()
 	// 创建设备模型
 	device := &model.Device{
-		DeviceID:  generateDeviceID(),
-		UserID:    userID,
-		Name:      req.Name,
-		Platform:  platform,
-		Status:    model.DeviceStatusCreating,
-		AgentID:   agentID,
-		AgentURL:  agentHost,
-		Config:    &req.Config,
-		Proxy:     req.Proxy,
-		Tags:      req.Tags,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		DeviceID:   generateDeviceID(),
+		UserID:     userID,
+		Name:       req.Name,
+		Platform:   platform,
+		Status:     model.DeviceStatusCreating,
+		AgentID:    agentID,
+		AgentURL:   agentHost,
+		Config:     &req.Config,
+		Proxy:      req.Proxy,
+		Tags:       req.Tags,
+		LastActive: now,
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 
 	// 处理可选的 GroupID
@@ -342,7 +344,8 @@ func (s *DeviceLifecycleService) StartDevice(ctx context.Context, id, userID pri
 	device.Status = model.DeviceStatusRunning
 	now := time.Now()
 	device.StartedAt = &now
-	device.UpdatedAt = time.Now()
+	device.LastActive = now
+	device.UpdatedAt = now
 
 	return s.deviceRepo.Update(ctx, device)
 }
@@ -387,7 +390,8 @@ func (s *DeviceLifecycleService) startDeviceInternal(ctx context.Context, device
 	device.Status = model.DeviceStatusRunning
 	now := time.Now()
 	device.StartedAt = &now
-	device.UpdatedAt = time.Now()
+	device.LastActive = now
+	device.UpdatedAt = now
 
 	return s.deviceRepo.Update(ctx, device)
 }
@@ -454,7 +458,9 @@ func (s *DeviceLifecycleService) RestartDevice(ctx context.Context, id, userID p
 		return apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("设备重启失败: %s", errMsg))
 	}
 
-	device.UpdatedAt = time.Now()
+	now := time.Now()
+	device.LastActive = now
+	device.UpdatedAt = now
 	return s.deviceRepo.Update(ctx, device)
 }
 
