@@ -530,13 +530,48 @@ export class FrameDecoder {
    */
   private renderFrame(frame: globalThis.VideoFrame): void {
     try {
-      this.ctx.drawImage(
-        frame as any,
-        0,
-        0,
-        this.canvas.width,
-        this.canvas.height
-      )
+      const canvas = this.canvas
+      const ctx = this.ctx
+      const frameW = frame.displayWidth || frame.width || canvas.width
+      const frameH = frame.displayHeight || frame.height || canvas.height
+
+      // 检查是否启用 contain 模式（保持比例，留黑边）
+      const objectFit = canvas.dataset.objectFit
+      if (objectFit === 'contain' && frameW > 0 && frameH > 0) {
+        const canvasW = canvas.width
+        const canvasH = canvas.height
+        const canvasRatio = canvasW / canvasH
+        const frameRatio = frameW / frameH
+
+        let drawW: number, drawH: number, drawX: number, drawY: number
+        if (frameRatio > canvasRatio) {
+          // 视频更宽，以宽度为准，上下留黑边
+          drawW = canvasW
+          drawH = canvasW / frameRatio
+          drawX = 0
+          drawY = (canvasH - drawH) / 2
+        } else {
+          // 视频更高，以高度为准，左右留黑边
+          drawH = canvasH
+          drawW = canvasH * frameRatio
+          drawX = (canvasW - drawW) / 2
+          drawY = 0
+        }
+
+        // 清空画布（填充黑色背景）
+        ctx.fillStyle = '#000'
+        ctx.fillRect(0, 0, canvasW, canvasH)
+        ctx.drawImage(frame as any, drawX, drawY, drawW, drawH)
+      } else {
+        ctx.drawImage(
+          frame as any,
+          0,
+          0,
+          canvas.width,
+          canvas.height
+        )
+      }
+
       if (!this._hasRenderedFirstFrame) {
         this._hasRenderedFirstFrame = true
         if (this.onFirstRender) {

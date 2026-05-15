@@ -19,7 +19,7 @@
         class="preview-canvas"
         :class="{ 'video-fade-in': firstFrameRendered }"
         v-show="connected"
-        :style="canvasStyle"
+        data-object-fit="contain"
       />
     </div>
 
@@ -58,6 +58,7 @@ import { VideoPause } from '@element-plus/icons-vue'
 import { VideoStreamPlayer } from '@/modules/video-stream'
 import type { StreamSession, StreamStats } from '@/modules/video-stream'
 import { screenToDeviceWithObjectFit } from '@/utils/coords'
+import { deviceApi } from '@/api/device'
 
 interface Props {
   deviceId: string
@@ -98,23 +99,11 @@ const firstFrameRendered = ref(false)
 
 const fps = ref(0)
 const latency = ref(0)
-const videoWidth = ref(0)
-const videoHeight = ref(0)
-
-const canvasStyle = computed(() => {
-  if (!videoWidth.value || !videoHeight.value) return {}
-  const ratio = videoWidth.value / videoHeight.value
-  return {
-    aspectRatio: `${ratio}`,
-    maxWidth: '100%',
-    maxHeight: '100%',
-    width: 'auto',
-    height: 'auto',
-  }
-})
 
 let player: VideoStreamPlayer | null = null
 let isUnmounted = false
+let currentSessionId: string = ''
+let lockRefreshTimer: ReturnType<typeof setInterval> | null = null
 
 interface InputState {
   isDown: boolean
@@ -157,6 +146,7 @@ function connect() {
   loading.value = true
   connected.value = false
   firstFrameRendered.value = false
+  currentSessionId = props.session.session_id
 
   player = new VideoStreamPlayer(props.deviceId, canvasRef.value, 'websocket')
 
@@ -164,6 +154,21 @@ function connect() {
     loading.value = false
     connected.value = true
     emit('connect', props.deviceId, protocol)
+
+    // 启动 session 刷新定时器（每 10 秒）
+    if (currentSessionId) {
+      lockRefreshTimer = setInterval(() => {
+        if (currentSessionId && props.deviceId) {
+          deviceApi.refreshSession(props.deviceId, currentSessionId).catch((err: any) => {
+            const msg = err?.response?.data?.message || err?.message || ''
+            if (msg.includes('session expired') || msg.includes('reconnect')) {
+              disconnect()
+              connect()
+            }
+          })
+        }
+      }, 10000)
+    }
   })
 
   player.on('disconnect', () => {
@@ -182,8 +187,15 @@ function connect() {
 
   player.on('firstFrame', () => {
     firstFrameRendered.value = true
-    videoWidth.value = player?.videoWidth || 0
-    videoHeight.value = player?.videoHeight || 0
+    // 调整 canvas 内部尺寸以匹配容器实际像素尺寸
+    const canvas = canvasRef.value
+    if (canvas) {
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        canvas.width = Math.round(rect.width)
+        canvas.height = Math.round(rect.height)
+      }
+    }
   })
 
   player.on('stats', (stats: StreamStats) => {
@@ -229,12 +241,17 @@ function clearReconnectTimer() {
 
 function disconnect() {
   clearReconnectTimer()
+  if (lockRefreshTimer) {
+    clearInterval(lockRefreshTimer)
+    lockRefreshTimer = null
+  }
   if (player) {
     player.disconnect()
     player = null
   }
   connected.value = false
   firstFrameRendered.value = false
+  currentSessionId = ''
 }
 
 function getCoords(screenX: number, screenY: number): { x: number; y: number } {
@@ -371,11 +388,6 @@ function onKeyUp(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  if (canvasRef.value) {
-    canvasRef.value.width = props.width
-    canvasRef.value.height = props.height
-  }
-
   if (props.autoConnect) {
     connect()
   }
@@ -435,6 +447,8 @@ defineExpose({
 }
 
 .preview-canvas {
+  width: 100%;
+  height: 100%;
   opacity: 0;
   transition: opacity 0.4s ease;
 }
