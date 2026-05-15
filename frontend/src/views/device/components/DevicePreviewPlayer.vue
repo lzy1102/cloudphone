@@ -13,12 +13,15 @@
     @keydown="onKeyDown"
     @keyup="onKeyUp"
   >
-    <canvas
-      ref="canvasRef"
-      class="preview-canvas"
-      :class="{ 'video-fade-in': firstFrameRendered }"
-      v-show="connected"
-    />
+    <div class="canvas-wrapper">
+      <canvas
+        ref="canvasRef"
+        class="preview-canvas"
+        :class="{ 'video-fade-in': firstFrameRendered }"
+        v-show="connected"
+        :style="canvasStyle"
+      />
+    </div>
 
     <transition name="preview-loading-fade">
     <div v-if="loading || !firstFrameRendered" class="loading-overlay">
@@ -54,7 +57,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { VideoPause } from '@element-plus/icons-vue'
 import { VideoStreamPlayer } from '@/modules/video-stream'
 import type { StreamSession, StreamStats } from '@/modules/video-stream'
-import { screenToDeviceCoords } from '@/utils/coords'
+import { screenToDeviceWithObjectFit } from '@/utils/coords'
 
 interface Props {
   deviceId: string
@@ -95,6 +98,20 @@ const firstFrameRendered = ref(false)
 
 const fps = ref(0)
 const latency = ref(0)
+const videoWidth = ref(0)
+const videoHeight = ref(0)
+
+const canvasStyle = computed(() => {
+  if (!videoWidth.value || !videoHeight.value) return {}
+  const ratio = videoWidth.value / videoHeight.value
+  return {
+    aspectRatio: `${ratio}`,
+    maxWidth: '100%',
+    maxHeight: '100%',
+    width: 'auto',
+    height: 'auto',
+  }
+})
 
 let player: VideoStreamPlayer | null = null
 let isUnmounted = false
@@ -165,6 +182,8 @@ function connect() {
 
   player.on('firstFrame', () => {
     firstFrameRendered.value = true
+    videoWidth.value = player?.videoWidth || 0
+    videoHeight.value = player?.videoHeight || 0
   })
 
   player.on('stats', (stats: StreamStats) => {
@@ -221,7 +240,9 @@ function disconnect() {
 function getCoords(screenX: number, screenY: number): { x: number; y: number } {
   const targetEl = canvasRef.value
   if (!targetEl) return { x: 0, y: 0 }
-  return screenToDeviceCoords(screenX, screenY, targetEl) ?? { x: 0, y: 0 }
+  const videoW = player?.videoWidth || props.deviceWidth
+  const videoH = player?.videoHeight || props.deviceHeight
+  return screenToDeviceWithObjectFit(screenX, screenY, targetEl, videoW, videoH)
 }
 
 function onMouseDown(e: MouseEvent) {
@@ -405,10 +426,15 @@ defineExpose({
   transform: scale(1.02);
 }
 
+.canvas-wrapper {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .preview-canvas {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
   opacity: 0;
   transition: opacity 0.4s ease;
 }
