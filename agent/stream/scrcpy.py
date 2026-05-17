@@ -241,7 +241,28 @@ class ScrcpyClient:
             return False
 
     async def _push_server(self, device_serial: str) -> None:
-        """推送 scrcpy server 到设备"""
+        """推送 scrcpy server 到设备，如果文件不存在则重新推送"""
+        import os
+
+        # 先检查设备上是否已有 scrcpy-server.jar
+        check_cmd = [
+            self.adb_path, "-s", device_serial,
+            "shell", "ls -la /data/local/tmp/scrcpy-server.jar 2>/dev/null && echo EXISTS || echo MISSING"
+        ]
+        check_process = await asyncio.create_subprocess_exec(
+            *check_cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        check_stdout, _ = await check_process.communicate()
+        check_result = check_stdout.decode().strip()
+
+        if "EXISTS" in check_result:
+            logger.info(f"[SCRCPY_PUSH] 设备上已存在 scrcpy-server.jar，跳过推送")
+            return
+
+        logger.warning(f"[SCRCPY_PUSH] 设备上 scrcpy-server.jar 不存在，重新推送...")
+
         cmd = [
             self.adb_path, "-s", device_serial,
             "push", self.scrcpy_server_path,
