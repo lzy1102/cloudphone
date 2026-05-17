@@ -144,7 +144,11 @@ func (h *Hub) ConnectUserByJWT(claims *jwt.SessionClaims, userConn *UserConnecti
 				// 关闭旧的用户连接
 				if s.UserConn != nil {
 					s.UserConn.Conn.Close()
-					close(s.UserConn.Send)
+					// 安全关闭 channel，防止重复关闭导致 panic
+					func() {
+						defer func() { recover() }()
+						close(s.UserConn.Send)
+					}()
 					s.UserConn = nil
 				}
 
@@ -238,7 +242,11 @@ func (h *Hub) ConnectAgentByJWT(claims *jwt.SessionClaims, agentConn *AgentConne
 				// 关闭旧的 Agent 连接
 				if s.AgentConn != nil {
 					s.AgentConn.Conn.Close()
-					close(s.AgentConn.Send)
+					// 安全关闭 channel，防止重复关闭导致 panic
+					func() {
+						defer func() { recover() }()
+						close(s.AgentConn.Send)
+					}()
 					s.AgentConn = nil
 				}
 

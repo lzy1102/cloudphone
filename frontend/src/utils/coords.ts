@@ -13,7 +13,7 @@ export function screenToDeviceCoords(screenX: number, screenY: number, element: 
   }
 }
 
-export function getObjectFitContentRect(el: HTMLElement, naturalWidth: number, naturalHeight: number) {
+export function getObjectFitContentRect(el: HTMLElement, naturalWidth: number, naturalHeight: number, fit: 'contain' | 'cover' = 'contain') {
   const rect = el.getBoundingClientRect()
   const elWidth = rect.width
   const elHeight = rect.height
@@ -23,17 +23,27 @@ export function getObjectFitContentRect(el: HTMLElement, naturalWidth: number, n
   const elRatio = elWidth / elHeight
   const contentRatio = naturalWidth / naturalHeight
   let contentWidth: number, contentHeight: number
-  if (contentRatio > elRatio) {
-    contentWidth = elWidth
-    contentHeight = elWidth / contentRatio
+  if (fit === 'cover') {
+    if (contentRatio > elRatio) {
+      contentHeight = elHeight
+      contentWidth = elHeight * contentRatio
+    } else {
+      contentWidth = elWidth
+      contentHeight = elWidth / contentRatio
+    }
   } else {
-    contentHeight = elHeight
-    contentWidth = elHeight * contentRatio
+    if (contentRatio > elRatio) {
+      contentWidth = elWidth
+      contentHeight = elWidth / contentRatio
+    } else {
+      contentHeight = elHeight
+      contentWidth = elHeight * contentRatio
+    }
   }
   return { left: (elWidth - contentWidth) / 2, top: (elHeight - contentHeight) / 2, width: contentWidth, height: contentHeight }
 }
 
-export function screenToDeviceWithObjectFit(screenX: number, screenY: number, element: HTMLElement, videoWidth: number, videoHeight: number): { x: number; y: number } {
+export function screenToDeviceWithObjectFit(screenX: number, screenY: number, element: HTMLElement, videoWidth: number, videoHeight: number, fit: 'contain' | 'cover' = 'contain'): { x: number; y: number } {
   const rect = element.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 }
 
@@ -45,16 +55,17 @@ export function screenToDeviceWithObjectFit(screenX: number, screenY: number, el
   if (element instanceof HTMLVideoElement) {
     const naturalW = element.videoWidth || videoWidth
     const naturalH = element.videoHeight || videoHeight
-    const contentRect = getObjectFitContentRect(element, naturalW, naturalH)
+    const contentRect = getObjectFitContentRect(element, naturalW, naturalH, fit)
     contentX = relX - contentRect.left
     contentY = relY - contentRect.top
     contentW = contentRect.width
     contentH = contentRect.height
   } else {
-    contentX = relX
-    contentY = relY
-    contentW = rect.width
-    contentH = rect.height
+    const contentRect = getObjectFitContentRect(element, videoWidth, videoHeight, fit)
+    contentX = relX - contentRect.left
+    contentY = relY - contentRect.top
+    contentW = contentRect.width
+    contentH = contentRect.height
   }
 
   if (contentW <= 0 || contentH <= 0) return { x: 0, y: 0 }

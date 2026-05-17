@@ -19,7 +19,7 @@
         class="preview-canvas"
         :class="{ 'video-fade-in': firstFrameRendered }"
         v-show="connected"
-        data-object-fit="contain"
+        data-object-fit="cover"
       />
     </div>
 
@@ -187,15 +187,6 @@ function connect() {
 
   player.on('firstFrame', () => {
     firstFrameRendered.value = true
-    // 调整 canvas 内部尺寸以匹配容器实际像素尺寸
-    const canvas = canvasRef.value
-    if (canvas) {
-      const rect = canvas.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) {
-        canvas.width = Math.round(rect.width)
-        canvas.height = Math.round(rect.height)
-      }
-    }
   })
 
   player.on('stats', (stats: StreamStats) => {
@@ -259,7 +250,7 @@ function getCoords(screenX: number, screenY: number): { x: number; y: number } {
   if (!targetEl) return { x: 0, y: 0 }
   const videoW = player?.videoWidth || props.deviceWidth
   const videoH = player?.videoHeight || props.deviceHeight
-  return screenToDeviceWithObjectFit(screenX, screenY, targetEl, videoW, videoH)
+  return screenToDeviceWithObjectFit(screenX, screenY, targetEl, videoW, videoH, 'cover')
 }
 
 function onMouseDown(e: MouseEvent) {
@@ -427,7 +418,7 @@ defineExpose({
   position: relative;
   width: 100%;
   height: 100%;
-  background: #000;
+  background: #f0f2f5;
   border-radius: 4px;
   overflow: hidden;
   cursor: pointer;
@@ -444,11 +435,13 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
 .preview-canvas {
   width: 100%;
   height: 100%;
+  object-fit: cover;
   opacity: 0;
   transition: opacity 0.4s ease;
 }
