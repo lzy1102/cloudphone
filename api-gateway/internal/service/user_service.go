@@ -116,16 +116,6 @@ func (s *UserService) UpdateUserRole(ctx context.Context, id primitive.ObjectID,
 		model.RoleAdmin:  true,
 		model.RoleUser:   true,
 		model.RoleTrial:  true,
-		// 兼容已废弃角色
-		model.RoleSuperAdmin: true,
-		model.RoleEnterprise: true,
-		model.RoleReseller:   true,
-		model.RoleOperator:   true,
-		model.RoleFinance:    true,
-		model.RoleSupport:    true,
-		model.RoleSales:      true,
-		model.RoleAuditor:    true,
-		model.RoleVIP:        true,
 	}
 
 	if !validRoles[role] {

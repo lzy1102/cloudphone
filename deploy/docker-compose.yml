@@ -69,9 +69,7 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
-    # ports:
-    #   - "8081:8080"    # Agent 无 HTTP 端口 (已移除)
-    #   - "50051:50051"  # gRPC 端口 (已移除)
+
 
   # Agent 节点 2 - 多 Agent 场景 (生产环境可选)
   # 注意: 测试环境建议注释掉 agent-2，  # agent-2:

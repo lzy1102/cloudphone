@@ -108,18 +108,7 @@ const (
 	RoleTrial = "trial" // 试用用户
 )
 
-// 已废弃角色常量 (保留用于兼容旧数据，但不再用于新用户)
-const (
-	RoleSuperAdmin = "super_admin" // 超级管理员 (已废弃，统一使用 admin)
-	RoleOperator   = "operator"    // 已废弃
-	RoleFinance    = "finance"     // 已废弃
-	RoleSupport    = "support"     // 已废弃
-	RoleSales      = "sales"       // 已废弃
-	RoleAuditor    = "auditor"     // 已废弃
-	RoleReseller   = "reseller"    // 已废弃
-	RoleEnterprise = "enterprise"  // 已废弃
-	RoleVIP        = "vip"         // 已废弃
-)
+
 
 // Session 会话模型 (独立集合存储)
 type Session struct {
@@ -171,106 +160,7 @@ func DefaultQuota(role string) *UserQuota {
 			MaxTeamMembers:     0,
 			MaxConcurrentTasks: 1,
 		},
-		// 兼容已废弃角色
-		RoleSuperAdmin: {
-			MaxDevices:         999,
-			MaxRunningDevices:  999,
-			MaxBackups:         999,
-			MaxStorageGB:       9999,
-			MaxDailyBackups:    999,
-			MaxProxies:         999,
-			MaxScripts:         999,
-			MaxTeamMembers:     999,
-			MaxConcurrentTasks: 999,
-		},
-		RoleEnterprise: {
-			MaxDevices:         50,
-			MaxRunningDevices:  20,
-			MaxBackups:         200,
-			MaxStorageGB:       500,
-			MaxDailyBackups:    50,
-			MaxProxies:         50,
-			MaxScripts:         100,
-			MaxTeamMembers:     20,
-			MaxConcurrentTasks: 20,
-		},
-		RoleReseller: {
-			MaxDevices:         100,
-			MaxRunningDevices:  30,
-			MaxBackups:         500,
-			MaxStorageGB:       1000,
-			MaxDailyBackups:    100,
-			MaxProxies:         100,
-			MaxScripts:         50,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 30,
-		},
-		RoleOperator: {
-			MaxDevices:         200,
-			MaxRunningDevices:  100,
-			MaxBackups:         200,
-			MaxStorageGB:       1000,
-			MaxDailyBackups:    100,
-			MaxProxies:         50,
-			MaxScripts:         50,
-			MaxTeamMembers:     50,
-			MaxConcurrentTasks: 50,
-		},
-		RoleFinance: {
-			MaxDevices:         10,
-			MaxRunningDevices:  5,
-			MaxBackups:         50,
-			MaxStorageGB:       200,
-			MaxDailyBackups:    20,
-			MaxProxies:         10,
-			MaxScripts:         20,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 5,
-		},
-		RoleSupport: {
-			MaxDevices:         10,
-			MaxRunningDevices:  5,
-			MaxBackups:         50,
-			MaxStorageGB:       200,
-			MaxDailyBackups:    20,
-			MaxProxies:         10,
-			MaxScripts:         20,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 5,
-		},
-		RoleSales: {
-			MaxDevices:         10,
-			MaxRunningDevices:  5,
-			MaxBackups:         50,
-			MaxStorageGB:       200,
-			MaxDailyBackups:    20,
-			MaxProxies:         10,
-			MaxScripts:         20,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 5,
-		},
-		RoleAuditor: {
-			MaxDevices:         10,
-			MaxRunningDevices:  5,
-			MaxBackups:         50,
-			MaxStorageGB:       200,
-			MaxDailyBackups:    20,
-			MaxProxies:         10,
-			MaxScripts:         20,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 5,
-		},
-		RoleVIP: {
-			MaxDevices:         10,
-			MaxRunningDevices:  5,
-			MaxBackups:         50,
-			MaxStorageGB:       200,
-			MaxDailyBackups:    20,
-			MaxProxies:         10,
-			MaxScripts:         20,
-			MaxTeamMembers:     0,
-			MaxConcurrentTasks: 5,
-		},
+
 	}
 
 	if quota, ok := quotas[role]; ok {
