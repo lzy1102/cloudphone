@@ -130,9 +130,16 @@
             {{ formatDate(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="180">
           <template #default="{ row }">
             <el-button-group>
+              <el-button
+                size="small"
+                type="info"
+                @click="showTaskLog(row)"
+              >
+                <el-icon><View /></el-icon>
+              </el-button>
               <el-button
                 v-if="row.status === 'failed' || row.status === 'cancelled'"
                 size="small"
@@ -154,6 +161,24 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <!-- 任务日志对话框 -->
+    <el-dialog v-model="taskLogVisible" title="任务执行日志" width="700px">
+      <div class="task-log-header">
+        <el-tag :type="getTaskStatusType(selectedTask?.status)">{{ getTaskStatusText(selectedTask?.status) }}</el-tag>
+        <span class="task-log-time">{{ selectedTask?.started_at ? formatDate(selectedTask.started_at) : '-' }} → {{ selectedTask?.completed_at ? formatDate(selectedTask.completed_at) : '-' }}</span>
+      </div>
+      <div class="task-log-content">
+        <div class="log-section">
+          <div class="log-label">执行结果：</div>
+          <pre class="log-text">{{ selectedTask?.result || '无输出' }}</pre>
+        </div>
+        <div class="log-section" v-if="selectedTask?.error">
+          <div class="log-label log-error">错误信息：</div>
+          <pre class="log-text log-error-text">{{ selectedTask.error }}</pre>
+        </div>
+      </div>
+    </el-dialog>
 
     <el-dialog v-model="scriptDialogVisible" :title="editingScript ? '编辑脚本' : '新建脚本'" width="800px">
       <el-form :model="scriptForm" :rules="scriptRules" ref="scriptFormRef" label-width="100px">
@@ -260,7 +285,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
-  Plus, Document, Edit, VideoPlay, VideoPause, Clock, Delete, Upload
+  Plus, Document, Edit, VideoPlay, VideoPause, Clock, Delete, Upload, View
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device } from '@/api/device'
 import {
@@ -304,6 +329,36 @@ const runForm = reactive({
 })
 const availableDevices = ref<Device[]>([])
 const running = ref(false)
+
+const taskLogVisible = ref(false)
+const selectedTask = ref<AutomationTask | null>(null)
+
+function showTaskLog(task: AutomationTask) {
+  selectedTask.value = task
+  taskLogVisible.value = true
+}
+
+function getTaskStatusType(status: string): '' | 'success' | 'warning' | 'info' | 'danger' {
+  const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger'> = {
+    pending: 'info',
+    running: 'warning',
+    completed: 'success',
+    failed: 'danger',
+    cancelled: 'info',
+  }
+  return map[status] || 'info'
+}
+
+function getTaskStatusText(status: string): string {
+  const map: Record<string, string> = {
+    pending: '等待中',
+    running: '运行中',
+    completed: '已完成',
+    failed: '失败',
+    cancelled: '已取消',
+  }
+  return map[status] || status
+}
 
 const scheduleDialogVisible = ref(false)
 const scheduleFormRef = ref<FormInstance>()
@@ -663,5 +718,56 @@ onMounted(() => {
 .code-editor :deep(textarea) {
   font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
   font-size: 13px;
+}
+
+.task-log-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.task-log-time {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.task-log-content {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.log-section {
+  margin-bottom: 16px;
+}
+
+.log-label {
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 8px;
+  color: var(--el-text-color-regular);
+}
+
+.log-label.log-error {
+  color: var(--el-color-danger);
+}
+
+.log-text {
+  background: var(--el-fill-color-light);
+  padding: 12px;
+  border-radius: 4px;
+  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.log-error-text {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
 }
 </style>

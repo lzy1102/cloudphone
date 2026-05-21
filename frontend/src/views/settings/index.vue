@@ -91,22 +91,31 @@
           </template>
           <el-table :data="apiKeys" stripe>
             <el-table-column prop="name" label="名称" width="150" />
-            <el-table-column prop="key" label="Key" min-width="300">
+            <el-table-column prop="key" label="Key" min-width="200">
               <template #default="{ row }">
                 <div class="api-key-cell">
-                  <code>{{ row.key }}</code>
+                  <code>{{ maskApiKey(row.key) }}</code>
                   <el-button size="small" link @click="copyApiKey(row.key)">
                     <el-icon><CopyDocument /></el-icon>
                   </el-button>
                 </div>
               </template>
             </el-table-column>
-            <el-table-column prop="created_at" label="创建时间" width="180">
+            <el-table-column prop="permissions" label="权限" width="120">
               <template #default="{ row }">
-                {{ formatDate(row.created_at) }}
+                <el-tag v-for="p in (row.permissions || [])" :key="p" size="small" style="margin-right: 4px;">{{ p }}</el-tag>
+                <span v-if="!row.permissions?.length" style="color: #909399;">全部</span>
               </template>
             </el-table-column>
-            <el-table-column prop="last_used_at" label="最后使用" width="180">
+            <el-table-column prop="expires_at" label="过期时间" width="130">
+              <template #default="{ row }">
+                <el-tag v-if="row.expires_at" :type="isApiKeyExpired(row.expires_at) ? 'danger' : 'success'" size="small">
+                  {{ formatDate(row.expires_at) }}
+                </el-tag>
+                <span v-else style="color: #909399;">永久</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="last_used_at" label="最后使用" width="130">
               <template #default="{ row }">
                 {{ row.last_used_at ? formatDate(row.last_used_at) : '从未使用' }}
               </template>
@@ -416,6 +425,15 @@ async function createApiKey() {
 function copyApiKey(key: string) {
   navigator.clipboard.writeText(key)
   ElMessage.success('已复制到剪贴板')
+}
+
+function maskApiKey(key: string): string {
+  if (!key || key.length < 12) return '***'
+  return key.substring(0, 6) + '...' + key.substring(key.length - 4)
+}
+
+function isApiKeyExpired(expiresAt: string): boolean {
+  return new Date(expiresAt) < new Date()
 }
 
 // 删除 API Key

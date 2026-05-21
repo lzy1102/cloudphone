@@ -5,9 +5,11 @@
         <div class="card-header">
           <span>通知中心</span>
           <div class="header-actions">
-            <el-button size="small" @click="markAllAsRead" :loading="markingAll">
-              全部标记已读
-            </el-button>
+            <el-badge :value="unreadCount" :hidden="unreadCount === 0" class="unread-badge">
+              <el-button size="small" @click="markAllAsRead" :loading="markingAll">
+                全部标记已读
+              </el-button>
+            </el-badge>
             <el-button size="small" @click="openSettings">
               <el-icon><Setting /></el-icon>
               通知设置
@@ -16,9 +18,8 @@
         </div>
       </template>
 
-      <!-- 通知筛选 -->
       <div class="filter-bar">
-        <el-radio-group v-model="filter.type" @change="loadNotifications">
+        <el-radio-group v-model="filterType" @change="onFilterChange">
           <el-radio-button value="all">全部</el-radio-button>
           <el-radio-button value="unread">未读</el-radio-button>
           <el-radio-button value="system">系统</el-radio-button>
@@ -28,7 +29,6 @@
         </el-radio-group>
       </div>
 
-      <!-- 通知列表 -->
       <div class="notifications-list" v-loading="loading">
         <el-empty v-if="notifications.length === 0" description="暂无通知" />
         <div v-else class="notification-item" :class="{ unread: !n.is_read }" v-for="n in notifications" :key="n.id">
@@ -37,7 +37,7 @@
             <el-icon v-else-if="n.type === 'device'" :size="24"><Iphone /></el-icon>
             <el-icon v-else-if="n.type === 'billing'" :size="24"><Wallet /></el-icon>
             <el-icon v-else-if="n.type === 'security'" :size="24"><Lock /></el-icon>
-            <el-icon v-else :size="24"><Notification /></el-icon>
+            <el-icon v-else :size="24"><BellIcon /></el-icon>
           </div>
           <div class="notification-content">
             <div class="notification-header">
@@ -57,36 +57,27 @@
         </div>
       </div>
 
-      <!-- 分页 -->
       <el-pagination
         v-if="total > 0"
         v-model:current-page="currentPage"
         v-model:page-size="pageSize"
         :total="total"
         :page-sizes="[10, 20, 50]"
-        layout="prev, pager, next"
+        layout="total, prev, pager, next"
         background
         @current-change="loadNotifications"
+        @size-change="onPageSizeChange"
       />
     </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Bell, Iphone, Wallet, Lock, Notification, Setting } from '@element-plus/icons-vue'
+import { Bell, Iphone, Wallet, Lock, Notification as BellIcon, Setting } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
-
-interface Notification {
-  id: string
-  type: string
-  title: string
-  content: string
-  is_read: boolean
-  priority: number
-  created_at: string
-}
+import { notificationApi, type Notification } from '@/api/notification'
 
 const router = useRouter()
 const loading = ref(false)
@@ -95,80 +86,56 @@ const notifications = ref<Notification[]>([])
 const total = ref(0)
 const currentPage = ref(1)
 const pageSize = ref(20)
+const unreadCount = ref(0)
+const filterType = ref('all')
 
-const filter = reactive({
-  type: 'all',
-})
-
-// 加载通知
 async function loadNotifications() {
   loading.value = true
   try {
-    // const res = await notificationApi.list({
-    //   page: currentPage.value,
-    //   page_size: pageSize.value,
-    //   type: filter.type === 'all' ? undefined : filter.type,
-    //   is_read: filter.type === 'unread' ? false : undefined,
-    // })
-    // notifications.value = res.data.items
-    // total.value = res.data.total
-
-    // 模拟数据
-    notifications.value = [
-      {
-        id: '1',
-        type: 'system',
-        title: '系统维护通知',
-        content: '系统将于今晚 22:00-23:00 进行例行维护，请提前保存您的工作。',
-        is_read: false,
-        priority: 1,
-        created_at: new Date().toISOString(),
-      },
-      {
-        id: '2',
-        type: 'device',
-        title: '设备状态变更',
-        content: '设备 Device-001 已从运行状态变为停止状态。',
-        is_read: false,
-        priority: 2,
-        created_at: new Date(Date.now() - 3600000).toISOString(),
-      },
-      {
-        id: '3',
-        type: 'billing',
-        title: '余额不足提醒',
-        content: '您的账户余额已不足 10 元，请及时充值以避免服务中断。',
-        is_read: true,
-        priority: 3,
-        created_at: new Date(Date.now() - 86400000).toISOString(),
-      },
-    ]
-    total.value = 3
+    const params: Record<string, unknown> = {
+      page: currentPage.value,
+      page_size: pageSize.value,
+    }
+    if (filterType.value !== 'all') {
+      if (filterType.value === 'unread') {
+        params.is_read = false
+      } else {
+        params.type = filterType.value
+      }
+    }
+    const res = await notificationApi.list(params)
+    notifications.value = res.data.items || []
+    total.value = res.data.total || 0
+    updateUnreadCount()
   } catch (error) {
-    ElMessage.error('加载失败')
+    ElMessage.error('加载通知失败')
   } finally {
     loading.value = false
   }
 }
 
-// 标记已读
 async function markAsRead(notification: Notification) {
   try {
-    // await notificationApi.markAsRead(notification.id)
+    await notificationApi.markAsRead([notification.id])
     notification.is_read = true
+    unreadCount.value = Math.max(0, unreadCount.value - 1)
     ElMessage.success('已标记为已读')
   } catch (error) {
     ElMessage.error('操作失败')
   }
 }
 
-// 全部标记已读
 async function markAllAsRead() {
+  if (unreadCount.value === 0) {
+    ElMessage.info('没有未读通知')
+    return
+  }
   try {
     await ElMessageBox.confirm('确定将所有未读通知标记为已读吗？')
     markingAll.value = true
-    // await notificationApi.markAllAsRead()
+    await notificationApi.markAllAsRead()
     notifications.value.forEach(n => n.is_read = true)
+    unreadCount.value = 0
     ElMessage.success('操作成功')
   } catch (error) {
     if (error !== 'cancel') {
@@ -179,12 +146,15 @@ async function markAllAsRead() {
   }
 }
 
-// 删除通知
 async function deleteNotification(notification: Notification) {
   try {
     await ElMessageBox.confirm('确定删除此通知吗？')
-    // await notificationApi.delete(notification.id)
+    await notificationApi.delete(notification.id)
+    if (!notification.is_read) {
+      unreadCount.value = Math.max(0, unreadCount.value - 1)
+    }
     notifications.value = notifications.value.filter(n => n.id !== notification.id)
+    total.value = Math.max(0, total.value - 1)
     ElMessage.success('删除成功')
   } catch (error) {
     if (error !== 'cancel') {
@@ -193,12 +163,24 @@ async function deleteNotification(notification: Notification) {
   }
 }
 
-// 打开设置
+function onFilterChange() {
+  currentPage.value = 1
+  loadNotifications()
+}
+
+function onPageSizeChange() {
+  currentPage.value = 1
+  loadNotifications()
+}
+
+function updateUnreadCount() {
+  unreadCount.value = notifications.value.filter(n => !n.is_read).length
+}
+
 function openSettings() {
   router.push('/settings?tab=notifications')
 }
 
-// 格式化时间
 function formatTime(date?: string) {
   if (!date) return '-'
   const d = new Date(date)
@@ -231,6 +213,10 @@ onMounted(() => {
 .header-actions {
   display: flex;
   gap: 10px;
+}
+
+.unread-badge {
+  margin-right: 8px;
 }
 
 .filter-bar {

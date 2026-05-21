@@ -136,6 +136,37 @@
       </el-table>
     </el-card>
 
+    <!-- 设备使用统计 -->
+    <el-card class="device-stats-card">
+      <template #header>
+        <div class="card-header">
+          <span>设备使用统计</span>
+          <el-radio-group v-model="statsRange" size="small" @change="loadDeviceStats">
+            <el-radio-button value="7d">近7天</el-radio-button>
+            <el-radio-button value="30d">近30天</el-radio-button>
+          </el-radio-group>
+        </div>
+      </template>
+      <div v-loading="statsLoading" class="device-stats-grid">
+        <div v-if="deviceStats.length === 0" class="empty-stats">
+          <el-empty description="暂无使用数据" />
+        </div>
+        <div v-else class="device-stat-item" v-for="stat in deviceStats" :key="stat.device_id">
+          <div class="stat-header">
+            <span class="stat-device-name">{{ stat.device_name }}</span>
+            <span class="stat-device-hours">{{ stat.total_hours.toFixed(1) }} 小时</span>
+          </div>
+          <div class="stat-bar-bg">
+            <div class="stat-bar" :style="{ width: stat.percentage + '%' }" />
+          </div>
+          <div class="stat-footer">
+            <span class="stat-cost">¥{{ stat.total_cost.toFixed(2) }}</span>
+            <span class="stat-sessions">{{ stat.session_count }} 次会话</span>
+          </div>
+        </div>
+      </div>
+    </el-card>
+
     <!-- 充值对话框 -->
     <el-dialog v-model="rechargeDialogVisible" title="账户充值" width="400px">
       <el-form :model="rechargeForm" label-width="80px">
@@ -202,6 +233,55 @@ const pagination = reactive({
 // 会话记录
 const sessions = ref<any[]>([])
 const sessionsLoading = ref(false)
+
+// 设备使用统计
+interface DeviceUsageStat {
+  device_id: string
+  device_name: string
+  total_hours: number
+  total_cost: number
+  session_count: number
+  percentage: number
+}
+
+const statsRange = ref<'7d' | '30d'>('7d')
+const statsLoading = ref(false)
+const deviceStats = ref<DeviceUsageStat[]>([])
+
+async function loadDeviceStats() {
+  statsLoading.value = true
+  try {
+    const res = await billingApi.getUsage({ days: statsRange.value === '7d' ? 7 : 30 })
+    const dailyUsage = res.data?.daily_usage || []
+    const deviceMap = new Map<string, DeviceUsageStat>()
+
+    for (const day of dailyUsage) {
+      const devices = day.devices || []
+      for (const dev of devices) {
+        const existing = deviceMap.get(dev.device_id) || {
+          device_id: dev.device_id,
+          device_name: dev.device_name || 'Unknown',
+          total_hours: 0,
+          total_cost: 0,
+          session_count: 0,
+          percentage: 0,
+        }
+        existing.total_hours += (dev.usage_minutes || 0) / 60
+        existing.total_cost += dev.cost || 0
+        existing.session_count += dev.sessions || 0
+        deviceMap.set(dev.device_id, existing)
+      }
+    }
+
+    const stats = Array.from(deviceMap.values()).sort((a, b) => b.total_hours - a.total_hours)
+    const maxHours = Math.max(...stats.map(s => s.total_hours), 1)
+    deviceStats.value = stats.map(s => ({ ...s, percentage: (s.total_hours / maxHours) * 100 }))
+  } catch {
+    deviceStats.value = []
+  } finally {
+    statsLoading.value = false
+  }
+}
 
 // 充值
 const rechargeDialogVisible = ref(false)
@@ -354,6 +434,7 @@ onMounted(() => {
   fetchSettings()
   fetchTransactions()
   fetchSessions()
+  loadDeviceStats()
 })
 </script>
 
@@ -405,5 +486,72 @@ onMounted(() => {
 .pagination {
   margin-top: 20px;
   justify-content: flex-end;
+}
+
+.device-stats-card {
+  margin-top: 20px;
+}
+
+.device-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.empty-stats {
+  grid-column: 1 / -1;
+  padding: 40px 0;
+}
+
+.device-stat-item {
+  padding: 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+}
+
+.stat-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.stat-device-name {
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.stat-device-hours {
+  font-size: 13px;
+  color: var(--el-color-primary);
+  font-weight: 500;
+}
+
+.stat-bar-bg {
+  height: 8px;
+  background: var(--el-fill-color);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.stat-bar {
+  height: 100%;
+  background: linear-gradient(90deg, var(--el-color-primary), var(--el-color-primary-light-3));
+  border-radius: 4px;
+  transition: width 0.3s ease;
+}
+
+.stat-footer {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.stat-cost {
+  color: var(--el-text-color-regular);
+  font-weight: 500;
 }
 </style>
