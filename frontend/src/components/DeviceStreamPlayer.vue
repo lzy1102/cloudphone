@@ -990,8 +990,9 @@ defineExpose({
 }
 .video-wrapper {
   position: relative;
-  aspect-ratio: 9 / 16;
-  height: min(calc(100vh - 160px), 640px);
+  width: 100%;
+  height: auto;
+  max-height: min(85vh, 960px);
   background: #000;
   border-radius: 8px;
   overflow: hidden;
@@ -1005,12 +1006,14 @@ defineExpose({
   display: flex;
   justify-content: center;
   align-items: center;
+  aspect-ratio: 9 / 16;
+  max-height: inherit;
 }
 .webrtc-video {
   display: block;
   cursor: pointer;
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   opacity: 0;
   transition: opacity 0.4s ease;
@@ -1021,8 +1024,8 @@ defineExpose({
 .video-canvas {
   display: block;
   cursor: pointer;
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   opacity: 0;
   transition: opacity 0.4s ease;

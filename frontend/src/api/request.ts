@@ -5,6 +5,12 @@ import Cookie from 'js-cookie'
 import router from '@/router'
 import { appConfig } from '@/config'
 
+// 自定义 API 错误类型，携带后端返回的完整信息
+interface ApiError extends Error {
+  code?: number
+  data?: any
+}
+
 const service: AxiosInstance = axios.create({
   baseURL: appConfig.api.baseURL,
   timeout: appConfig.api.timeout,
@@ -44,10 +50,12 @@ service.interceptors.response.use(
 
     const { data } = response
 
-    // 业务错误处理
+    // 业务错误处理 - 将后端错误信息附加到 Error 对象
     if (data.code && data.code !== 0) {
-      ElMessage.error(data.message || '请求失败')
-      return Promise.reject(new Error(data.message || '请求失败'))
+      const error = new Error(data.message || '请求失败') as ApiError
+      error.code = data.code
+      error.data = data
+      return Promise.reject(error)
     }
 
     return data
@@ -58,6 +66,9 @@ service.interceptors.response.use(
     const { response } = error
 
     if (response) {
+      const responseData = response.data as any
+      const detailMessage = responseData?.message || responseData?.error || ''
+
       switch (response.status) {
         case 401:
           // 未授权，跳转登录
@@ -71,19 +82,27 @@ service.interceptors.response.use(
           })
           break
         case 403:
-          ElMessage.error('没有权限访问')
+          error.message = detailMessage || '没有权限访问'
           break
         case 404:
-          ElMessage.error('资源不存在')
+          error.message = detailMessage || '资源不存在'
+          break
+        case 409:
+          error.message = detailMessage || '操作冲突'
+          break
+        case 422:
+          error.message = detailMessage || '请求参数错误'
           break
         case 500:
-          ElMessage.error('服务器错误')
+          error.message = detailMessage || '服务器内部错误'
           break
         default:
-          ElMessage.error((response.data as any)?.message || '请求失败')
+          error.message = detailMessage || `请求失败 (HTTP ${response.status})`
       }
+    } else if (error.code === 'ECONNABORTED') {
+      error.message = '请求超时，请检查网络连接'
     } else {
-      ElMessage.error('网络错误，请检查网络连接')
+      error.message = '网络错误，请检查网络连接'
     }
 
     return Promise.reject(error)

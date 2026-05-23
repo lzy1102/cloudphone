@@ -73,6 +73,8 @@ export function useColorPicker(options: ColorPickerOptions) {
 
   const screenshotCanvas = ref<HTMLCanvasElement | null>(null)
   const screenshotUrl = ref('')
+  const screenshotNaturalWidth = ref(0)
+  const screenshotNaturalHeight = ref(0)
 
   const magnifier = ref<MagnifierData>({ pixels: [], centerX: 0, centerY: 0 })
 
@@ -128,9 +130,6 @@ export function useColorPicker(options: ColorPickerOptions) {
   const cmpColorExCode = computed(() => {
     if (pickedPoints.value.length === 0) return ''
     const sim = similarity.value
-    const regionStr = region.value
-      ? `${region.value.x1},${region.value.y1},${region.value.x2},${region.value.y2}`
-      : '0,0,0,0'
     return `cmpColorEx("${cmpColorExStr.value}",${sim})`
   })
 
@@ -198,7 +197,6 @@ ${regionStr}        None,
 
   function getDeviceCoords(e: MouseEvent) {
     const overlay = e.currentTarget as HTMLElement
-    const overlayRect = overlay.getBoundingClientRect()
     const deviceWidth = getDeviceWidth()
     const deviceHeight = getDeviceHeight()
 
@@ -209,35 +207,21 @@ ${regionStr}        None,
     const imgRef = getScreenshotImgRef()
     if (screenshotUrl.value && imgRef) {
       targetEl = imgRef
-      naturalW = imgRef.naturalWidth || deviceWidth
-      naturalH = imgRef.naturalHeight || deviceHeight
-    } else {
-      const parentEl = overlay.parentElement
-      if (parentEl) {
-        const allEls = parentEl.querySelectorAll('video, canvas')
-        for (let i = 0; i < allEls.length; i++) {
-          const el = allEls[i] as HTMLElement
-          if (el.offsetWidth > 0 || el.offsetHeight > 0 || (el instanceof HTMLCanvasElement && el.width > 0)) {
-            targetEl = el
-            break
-          }
-        }
-        if (!targetEl && allEls.length > 0) {
-          targetEl = allEls[allEls.length - 1] as HTMLElement
-        }
-      }
+      naturalW = screenshotNaturalWidth.value || deviceWidth
+      naturalH = screenshotNaturalHeight.value || deviceHeight
     }
 
     let contentX: number, contentY: number, contentW: number, contentH: number
 
     if (targetEl) {
       const targetRect = targetEl.getBoundingClientRect()
-      const contentRect = getObjectFitContentRect(targetEl, naturalW, naturalH)
+      const contentRect = getObjectFitContentRect(targetEl, naturalW, naturalH, 'contain')
       contentX = e.clientX - targetRect.left - contentRect.left
       contentY = e.clientY - targetRect.top - contentRect.top
       contentW = contentRect.width
       contentH = contentRect.height
     } else {
+      const overlayRect = overlay.getBoundingClientRect()
       contentX = e.clientX - overlayRect.left
       contentY = e.clientY - overlayRect.top
       contentW = overlayRect.width
@@ -259,64 +243,63 @@ ${regionStr}        None,
     }
   }
 
-  function captureFrame() {
-    const overlay = getOverlayEl()
-    const deviceWidth = getDeviceWidth()
-    const deviceHeight = getDeviceHeight()
-
-    if (!overlay) {
-      ElMessage.error('未找到取色器覆盖层')
-      return
-    }
-
-    const parentEl = overlay.parentElement
-    if (!parentEl) {
-      ElMessage.error('未找到父容器')
-      return
-    }
-
-    let videoEl: HTMLElement | null = null
-    const allVideoEls = parentEl.querySelectorAll('video, canvas')
-    for (let i = 0; i < allVideoEls.length; i++) {
-      const el = allVideoEls[i] as HTMLElement
-      if (el.offsetWidth > 0 || el.offsetHeight > 0 || (el instanceof HTMLCanvasElement && el.width > 0)) {
-        videoEl = el
-        break
+  async function captureFrame() {
+    const deviceId = getDeviceId()
+    try {
+      const resp = await deviceApi.capture(deviceId)
+      if (resp.data?.url) {
+        screenshotUrl.value = resp.data.url
+        await loadScreenshotToCanvas(resp.data.url)
+      } else {
+        ElMessage.error('截图失败')
       }
+    } catch {
+      ElMessage.error('截图请求失败')
     }
-    if (!videoEl && allVideoEls.length > 0) {
-      videoEl = allVideoEls[allVideoEls.length - 1] as HTMLElement
-    }
+  }
 
-    if (!videoEl) {
-      ElMessage.error('未找到视频元素')
-      return
-    }
-
-    const captureCanvas = document.createElement('canvas')
-    const ctx = captureCanvas.getContext('2d')
-    if (!ctx) return
-
-    if (videoEl instanceof HTMLVideoElement) {
-      if (videoEl.readyState < 2) {
-        ElMessage.error('视频尚未加载，请稍后重试')
-        return
+  function loadScreenshotToCanvas(url: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      img.onload = () => {
+        screenshotNaturalWidth.value = img.naturalWidth
+        screenshotNaturalHeight.value = img.naturalHeight
+        const canvas = document.createElement('canvas')
+        canvas.width = img.naturalWidth
+        canvas.height = img.naturalHeight
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.drawImage(img, 0, 0)
+          screenshotCanvas.value = canvas
+        }
+        resolve()
       }
-      captureCanvas.width = videoEl.videoWidth || deviceWidth
-      captureCanvas.height = videoEl.videoHeight || deviceHeight
-      ctx.drawImage(videoEl, 0, 0, captureCanvas.width, captureCanvas.height)
-    } else if (videoEl instanceof HTMLCanvasElement) {
-      if (videoEl.width <= 0 || videoEl.height <= 0) {
-        ElMessage.error('视频画布尚未就绪，请稍后重试')
-        return
+      img.onerror = () => {
+        ElMessage.error('截图加载失败')
+        reject()
       }
-      captureCanvas.width = videoEl.width
-      captureCanvas.height = videoEl.height
-      ctx.drawImage(videoEl, 0, 0, captureCanvas.width, captureCanvas.height)
-    }
+      img.src = url
+    })
+  }
 
-    screenshotCanvas.value = captureCanvas
-    screenshotUrl.value = captureCanvas.toDataURL('image/png')
+  async function fetchColorAt(x: number, y: number): Promise<{ hex: string; rgb: [number, number, number] } | null> {
+    try {
+      const resp = await deviceApi.pickColor(getDeviceId(), x, y)
+      if (resp.data?.color) {
+        const c = resp.data.color
+        const hex = c.hex.toUpperCase()
+        return { hex, rgb: c.rgb }
+      }
+    } catch {
+      // 如果 API 失败，回退到 canvas 读取
+    }
+    // 回退：从 canvas 读取
+    const rgb = readPixelRGB(x, y)
+    if (!rgb) return null
+    const [r, g, b] = rgb
+    const hex = ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()
+    return { hex, rgb }
   }
 
   function readPixelRGB(deviceX: number, deviceY: number): [number, number, number] | null {
@@ -346,7 +329,7 @@ ${regionStr}        None,
     return ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()
   }
 
-  function updateMagnifier(deviceX: number, deviceY: number) {
+  async function updateMagnifier(deviceX: number, deviceY: number) {
     const canvas = screenshotCanvas.value
     if (!canvas) return
 
@@ -377,9 +360,9 @@ ${regionStr}        None,
     magnifier.value = { pixels, centerX: deviceX, centerY: deviceY }
   }
 
-  function recapture(e?: MouseEvent) {
+  async function recapture(e?: MouseEvent) {
     e?.stopPropagation()
-    captureFrame()
+    await captureFrame()
   }
 
   function addPoint(deviceX: number, deviceY: number, hex: string) {
@@ -487,39 +470,34 @@ ${regionStr}        None,
     }
   }
 
-  function pickAtCursor() {
-    if (!screenshotCanvas.value) return
-    const hex = readPixelColor(cursorDeviceX.value, cursorDeviceY.value)
-    if (hex) {
-      addPoint(cursorDeviceX.value, cursorDeviceY.value, hex)
+  async function pickAtCursor() {
+    const color = await fetchColorAt(cursorDeviceX.value, cursorDeviceY.value)
+    if (color) {
+      addPoint(cursorDeviceX.value, cursorDeviceY.value, color.hex)
     }
   }
 
-  function handleMouseMove(e: MouseEvent) {
+  async function handleMouseMove(e: MouseEvent) {
     if (!getActive()) return
     const overlay = e.currentTarget as HTMLElement
     const overlayRect = overlay.getBoundingClientRect()
     cursorX.value = e.clientX - overlayRect.left
     cursorY.value = e.clientY - overlayRect.top
 
-    if (screenshotCanvas.value) {
-      const { deviceX, deviceY } = getDeviceCoords(e)
-      cursorDeviceX.value = deviceX
-      cursorDeviceY.value = deviceY
-      const hex = readPixelColor(deviceX, deviceY)
-      if (hex) {
-        cursorColor.value = '#' + hex
-      }
-      const rgb = readPixelRGB(deviceX, deviceY)
-      if (rgb) {
-        cursorRGB.value = rgb
-      }
-      updateMagnifier(deviceX, deviceY)
+    const { deviceX, deviceY } = getDeviceCoords(e)
+    cursorDeviceX.value = deviceX
+    cursorDeviceY.value = deviceY
 
-      if (selectingRegion.value && regionStart.value) {
-        regionEnd.value = { screenX: cursorX.value, screenY: cursorY.value, deviceX, deviceY }
-        updateRegionPreview()
-      }
+    const color = await fetchColorAt(deviceX, deviceY)
+    if (color) {
+      cursorColor.value = '#' + color.hex
+      cursorRGB.value = color.rgb
+    }
+    updateMagnifier(deviceX, deviceY)
+
+    if (selectingRegion.value && regionStart.value) {
+      regionEnd.value = { screenX: cursorX.value, screenY: cursorY.value, deviceX, deviceY }
+      updateRegionPreview()
     }
   }
 
@@ -540,7 +518,7 @@ ${regionStr}        None,
     }
   }
 
-  function handleClick(e: MouseEvent) {
+  async function handleClick(e: MouseEvent) {
     if (!getActive()) return
     e.preventDefault()
     e.stopPropagation()
@@ -563,28 +541,28 @@ ${regionStr}        None,
     }
 
     if (e.ctrlKey || e.metaKey) {
-      const hex = readPixelColor(deviceX, deviceY)
-      if (hex) {
-        addPoint(deviceX, deviceY, hex)
-        return { x: deviceX, y: deviceY, hex }
+      const color = await fetchColorAt(deviceX, deviceY)
+      if (color) {
+        addPoint(deviceX, deviceY, color.hex)
+        return { x: deviceX, y: deviceY, hex: color.hex }
       }
       return null
     }
   }
 
-  function handleContextMenu(e: MouseEvent) {
+  async function handleContextMenu(e: MouseEvent) {
     if (!getActive() || !screenshotCanvas.value) return
     e.preventDefault()
     e.stopPropagation()
 
     const { deviceX, deviceY } = getDeviceCoords(e)
-    const hex = readPixelColor(deviceX, deviceY)
-    if (hex) {
-      addPoint(deviceX, deviceY, hex)
+    const color = await fetchColorAt(deviceX, deviceY)
+    if (color) {
+      addPoint(deviceX, deviceY, color.hex)
     }
   }
 
-  function handleKeyDown(e: KeyboardEvent) {
+  async function handleKeyDown(e: KeyboardEvent) {
     if (!getActive() || !screenshotCanvas.value) return
 
     const step = e.shiftKey ? 10 : 1
@@ -598,10 +576,11 @@ ${regionStr}        None,
       if (e.key === 'ArrowLeft') cursorDeviceX.value = Math.max(0, cursorDeviceX.value - step)
       if (e.key === 'ArrowRight') cursorDeviceX.value = Math.min(deviceWidth, cursorDeviceX.value + step)
 
-      const hex = readPixelColor(cursorDeviceX.value, cursorDeviceY.value)
-      if (hex) cursorColor.value = '#' + hex
-      const rgb = readPixelRGB(cursorDeviceX.value, cursorDeviceY.value)
-      if (rgb) cursorRGB.value = rgb
+      const color = await fetchColorAt(cursorDeviceX.value, cursorDeviceY.value)
+      if (color) {
+        cursorColor.value = '#' + color.hex
+        cursorRGB.value = color.rgb
+      }
       updateMagnifier(cursorDeviceX.value, cursorDeviceY.value)
       return
     }
@@ -632,6 +611,8 @@ ${regionStr}        None,
     } else {
       screenshotCanvas.value = null
       screenshotUrl.value = ''
+      screenshotNaturalWidth.value = 0
+      screenshotNaturalHeight.value = 0
       cursorColor.value = '#000000'
       selectingRegion.value = false
       regionStart.value = null
@@ -657,6 +638,8 @@ ${regionStr}        None,
     similarity,
     screenshotCanvas,
     screenshotUrl,
+    screenshotNaturalWidth,
+    screenshotNaturalHeight,
     magnifier,
     magnifierPixelSize: MAGNIFIER_PIXEL_SIZE,
     magnifierGridSize: MAGNIFIER_SIZE,

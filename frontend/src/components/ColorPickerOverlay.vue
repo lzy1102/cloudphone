@@ -40,7 +40,7 @@
       </div>
       <div class="magnifier-info">
         <span class="info-coord">({{ picker.cursorDeviceX.value }}, {{ picker.cursorDeviceY.value }})</span>
-        <span class="info-color" :style="{ color: picker.cursorColor.value }">{{ picker.formatColor(picker.readPixelColor(picker.cursorDeviceX.value, picker.cursorDeviceY.value) || '') }}</span>
+        <span class="info-color" :style="{ color: picker.cursorColor.value }">{{ picker.formatColor(picker.cursorColor.value.replace('#', '')) }}</span>
         <span class="info-rgb">R{{ picker.cursorRGB.value[0] }} G{{ picker.cursorRGB.value[1] }} B{{ picker.cursorRGB.value[2] }}</span>
       </div>
     </div>
@@ -168,6 +168,7 @@ import { ref, computed } from 'vue'
 import { Delete, Close } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useColorPicker, type PickedPoint } from '@/composables/useColorPicker'
+import { getObjectFitContentRect } from '@/utils/coords'
 
 const props = defineProps<{
   active: boolean
@@ -214,21 +215,9 @@ function getPointMarkerStyle(pt: PickedPoint) {
   if (!imgRef) return { display: 'none' }
 
   const imgRect = imgRef.getBoundingClientRect()
-  const contentRect = (() => {
-    const naturalW = imgRef.naturalWidth || props.deviceWidth
-    const naturalH = imgRef.naturalHeight || props.deviceHeight
-    const elRatio = imgRect.width / imgRect.height
-    const contentRatio = naturalW / naturalH
-    let contentW: number, contentH: number
-    if (contentRatio > elRatio) {
-      contentW = imgRect.width
-      contentH = imgRect.width / contentRatio
-    } else {
-      contentH = imgRect.height
-      contentW = imgRect.height * contentRatio
-    }
-    return { left: (imgRect.width - contentW) / 2, top: (imgRect.height - contentH) / 2, width: contentW, height: contentH }
-  })()
+  const naturalW = imgRef.naturalWidth || props.deviceWidth
+  const naturalH = imgRef.naturalHeight || props.deviceHeight
+  const contentRect = getObjectFitContentRect(imgRef, naturalW, naturalH, 'contain')
 
   const relX = (pt.deviceX / props.deviceWidth) * contentRect.width + contentRect.left
   const relY = (pt.deviceY / props.deviceHeight) * contentRect.height + contentRect.top
@@ -240,25 +229,14 @@ const regionOverlayStyle = computed(() => {
   const r = picker.region.value
   if (!r || !screenshotImgRef.value) return { display: 'none' }
   const imgRef = screenshotImgRef.value
-  const imgRect = imgRef.getBoundingClientRect()
   const naturalW = imgRef.naturalWidth || props.deviceWidth
   const naturalH = imgRef.naturalHeight || props.deviceHeight
-  const elRatio = imgRect.width / imgRect.height
-  const contentRatio = naturalW / naturalH
-  let contentW: number, contentH: number
-  if (contentRatio > elRatio) {
-    contentW = imgRect.width
-    contentH = imgRect.width / contentRatio
-  } else {
-    contentH = imgRect.height
-    contentW = imgRect.height * contentRatio
-  }
-  const offsetX = (imgRect.width - contentW) / 2
-  const offsetY = (imgRect.height - contentH) / 2
-  const left = (r.x1 / props.deviceWidth) * contentW + offsetX
-  const top = (r.y1 / props.deviceHeight) * contentH + offsetY
-  const width = ((r.x2 - r.x1) / props.deviceWidth) * contentW
-  const height = ((r.y2 - r.y1) / props.deviceHeight) * contentH
+  const contentRect = getObjectFitContentRect(imgRef, naturalW, naturalH, 'contain')
+
+  const left = (r.x1 / props.deviceWidth) * contentRect.width + contentRect.left
+  const top = (r.y1 / props.deviceHeight) * contentRect.height + contentRect.top
+  const width = ((r.x2 - r.x1) / props.deviceWidth) * contentRect.width
+  const height = ((r.y2 - r.y1) / props.deviceHeight) * contentRect.height
   return { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }
 })
 

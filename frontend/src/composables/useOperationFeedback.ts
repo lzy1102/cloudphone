@@ -94,14 +94,19 @@ export function useOperationFeedback() {
     if (state) {
       state.loading = false
       state.status = 'error'
-      state.message = message
-      state.error = typeof error === 'string' ? error : (error?.message || error?.toString() || '未知错误')
-      state.solution = getSolutionForError(error)
+      // 优先使用后端返回的具体错误消息
+      const specificMessage = error?.message || (typeof error === 'string' ? error : '未知错误')
+      state.message = specificMessage !== message ? specificMessage : message
+      state.error = specificMessage
+      state.solution = getSolutionForError(specificMessage)
     }
     
-    // 显示错误消息
+    // 显示错误消息 - 使用后端具体消息，而非默认消息
+    const displayMessage = state?.solution
+      ? `${state?.message}\n${state.solution}`
+      : (state?.message || message)
     ElMessage.error({
-      message: state?.solution ? `${message}: ${state.solution}` : message,
+      message: displayMessage,
       duration: appConfig.feedback.errorDuration
     })
   }

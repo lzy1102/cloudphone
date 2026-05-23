@@ -11,6 +11,7 @@ export class VideoStreamPlayer {
   private _deviceId: string
   private _canvas: HTMLCanvasElement
   private _protocol: Protocol
+  private _preview: boolean
   private _state: ConnectionState = 'disconnected'
   private _client: UnifiedDeviceClient | null = null
   private _decoder: FrameDecoder | null = null
@@ -26,11 +27,17 @@ export class VideoStreamPlayer {
   private _videoWidth = 0
   private _videoHeight = 0
   private _listeners: Map<string, Set<EventCallback>> = new Map()
+  private _lastFrameTime = 0
+  private _previewFrameInterval = 0
 
-  constructor(deviceId: string, canvas: HTMLCanvasElement, protocol: Protocol = 'auto') {
+  constructor(deviceId: string, canvas: HTMLCanvasElement, protocol: Protocol = 'auto', preview = false) {
     this._deviceId = deviceId
     this._canvas = canvas
     this._protocol = protocol
+    this._preview = preview
+    if (preview) {
+      this._previewFrameInterval = Math.round(1000 / 15)
+    }
   }
 
   get deviceId(): string { return this._deviceId }
@@ -260,12 +267,25 @@ export class VideoStreamPlayer {
     this._fpsCounter++
     this._bytesReceived += frame.data.byteLength
 
+    if (this._preview) {
+      const now = performance.now()
+      if (now - this._lastFrameTime < this._previewFrameInterval) return
+      this._lastFrameTime = now
+    }
+
     if (frame.width && frame.height && !this._videoWidth) {
       this._videoWidth = frame.width
       this._videoHeight = frame.height
       if (this._canvas) {
-        this._canvas.width = frame.width
-        this._canvas.height = frame.height
+        if (this._preview) {
+          const maxW = 360
+          const scale = maxW / frame.width
+          this._canvas.width = maxW
+          this._canvas.height = Math.round(frame.height * scale)
+        } else {
+          this._canvas.width = frame.width
+          this._canvas.height = frame.height
+        }
       }
     }
 
