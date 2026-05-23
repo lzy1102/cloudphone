@@ -992,22 +992,18 @@ defineExpose({
   position: relative;
   width: 100%;
   height: auto;
-  max-height: min(85vh, 960px);
-  background: #000;
   border-radius: 8px;
   overflow: hidden;
   display: flex;
   justify-content: center;
-  align-items: center;
 }
 .zoom-container {
-  width: 100%;
-  height: 100%;
+  height: min(85vh, 960px);
+  width: auto;
+  aspect-ratio: 9 / 16;
   display: flex;
   justify-content: center;
   align-items: center;
-  aspect-ratio: 9 / 16;
-  max-height: inherit;
 }
 .webrtc-video {
   display: block;
