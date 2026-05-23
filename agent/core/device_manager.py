@@ -97,7 +97,8 @@ class DeviceManager:
 
     def __init__(self, message_bus=None):
         self._devices: Dict[str, Device] = {}
-        self._lock = asyncio.Lock()
+        self._lock = asyncio.Lock()          # 全局锁：设备列表增删
+        self._device_locks: Dict[str, asyncio.Lock] = {}  # per-device 锁：单设备操作串行
         self._android_manager: Optional[AndroidContainerManager] = None
         self._streams: Dict[str, dict] = {}
         self._status_reporter: Optional[StatusReporter] = None
@@ -107,6 +108,11 @@ class DeviceManager:
         self._file_manager = FileManager(self)
         self._location_manager = LocationManager(self)
         self._app_manager = AppManager(self)
+
+    def _get_device_lock(self, device_id: str) -> asyncio.Lock:
+        if device_id not in self._device_locks:
+            self._device_locks[device_id] = asyncio.Lock()
+        return self._device_locks[device_id]
 
     async def initialize(self) -> None:
         if self._initialized:
@@ -161,25 +167,36 @@ class DeviceManager:
         settings = get_settings()
         await self._restore_devices_from_containers()
 
-        response = await self._bus.request(
-            f"device.list.{settings.agent_id}",
-            {"agent_id": settings.agent_id},
-            timeout=5.0,
-        )
+        # 重试 3 次，应对 API Gateway / NATS 瞬断
+        max_retries = 3
+        loaded = False
+        for attempt in range(1, max_retries + 1):
+            response = await self._bus.request(
+                f"device.list.{settings.agent_id}",
+                {"agent_id": settings.agent_id},
+                timeout=5.0,
+            )
 
-        if response and response.get("success"):
-            devices_data = response.get("devices", [])
-            loaded_count = 0
-            for doc in devices_data:
-                device_id = doc.get("device_id")
-                if device_id and device_id not in self._devices:
-                    device = Device(**doc)
-                    self._devices[device.device_id] = device
-                    loaded_count += 1
-            logger.info(f"Loaded {loaded_count} additional devices from API Gateway")
-            await self._sync_android_manager_devices()
-        else:
-            logger.warning("Failed to load devices from API Gateway, using container-based devices only")
+            if response and response.get("success"):
+                devices_data = response.get("devices", [])
+                loaded_count = 0
+                for doc in devices_data:
+                    device_id = doc.get("device_id")
+                    if device_id and device_id not in self._devices:
+                        device = Device(**doc)
+                        self._devices[device.device_id] = device
+                        loaded_count += 1
+                logger.info(f"Loaded {loaded_count} additional devices from API Gateway (attempt {attempt})")
+                await self._sync_android_manager_devices()
+                loaded = True
+                break
+
+            if attempt < max_retries:
+                wait = 2 ** attempt
+                logger.warning(f"Failed to load devices from API Gateway (attempt {attempt}/{max_retries}), retrying in {wait}s...")
+                await asyncio.sleep(wait)
+            else:
+                logger.warning("Failed to load devices from API Gateway after 3 retries, using container-based devices only")
 
         logger.info(f"Total devices in memory: {len(self._devices)}")
 
@@ -396,7 +413,7 @@ class DeviceManager:
         else:
             raise ValueError(f"Device {device_id} not ready after {max_wait} seconds")
 
-        async with self._lock:
+        async with self._get_device_lock(device_id):
             device = self._devices.get(device_id)
             if device is None:
                 raise ValueError(f"Device not found: {device_id}")
@@ -459,7 +476,7 @@ class DeviceManager:
             logger.error(f"Failed to start container: {e}")
 
     async def stop_device(self, device_id: str) -> Device:
-        async with self._lock:
+        async with self._get_device_lock(device_id):
             device = self._devices.get(device_id)
             if device is None:
                 raise ValueError(f"Device not found: {device_id}")
