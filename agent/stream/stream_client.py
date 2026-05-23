@@ -52,6 +52,7 @@ class StreamConnection:
 
     # 重连参数
     _retry_count: int = 0  # 当前重试次数
+    _reconnect_enabled: bool = True  # 是否允许重连（scrcpy 停止后设为 False）
     _monitor_task: Optional[asyncio.Task] = None  # 连接监控任务
     _receive_task: Optional[asyncio.Task] = None  # 控制消息接收任务
 
