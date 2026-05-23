@@ -83,7 +83,7 @@
           <div v-if="device && device.status === 'running'" class="stream-container" style="position: relative;">
             <div class="stream-scale-control" v-if="!isMobile">
               <span class="scale-label">缩放</span>
-              <el-slider v-model="streamScale" :min="50" :max="150" :step="10" :show-tooltip="false" style="width: 120px;" @input="applyStreamScale" />
+              <el-slider v-model="streamScale" :min="50" :max="150" :step="10" :show-tooltip="false" style="width: 120px;" />
               <span class="scale-value">{{ streamScale }}%</span>
               <el-button size="small" text @click="resetStreamScale">重置</el-button>
             </div>
@@ -303,16 +303,16 @@ const loading = ref(true)
 const connected = ref(false)
 const colorPickerActive = ref(false)
 
-// 视频流缩放
+// 视频流缩放 — 直接控制包裹层宽度，无需 CSS transform
 const streamScale = ref(100)
-const streamScalerStyle = computed(() => ({
-  transform: `scale(${streamScale.value / 100})`,
-  transformOrigin: 'top center',
-}))
+const streamScalerStyle = computed(() => {
+  const pct = streamScale.value
+  return {
+    width: `${pct}%`,
+    margin: '0 auto',
+  }
+})
 
-function applyStreamScale() {
-  // scale 由 computed 自动更新
-}
 function resetStreamScale() {
   streamScale.value = 100
 }
@@ -778,7 +778,8 @@ watch(deviceId, (newId, oldId) => {
 
 .stream-container {
   position: relative;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .stream-scale-control {
@@ -808,7 +809,7 @@ watch(deviceId, (newId, oldId) => {
 }
 
 .stream-scaler {
-  transition: transform 0.2s ease;
+  transition: width 0.15s ease;
 }
 
 .stream-placeholder p {
