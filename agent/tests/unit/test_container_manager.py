@@ -566,5 +566,90 @@ class TestBackupRestore:
         assert result is False
 
 
+class TestDeviceSpoof:
+    """测试设备伪装功能"""
+
+    @pytest.mark.asyncio
+    async def test_build_spoof_params_no_profile(self, manager):
+        """测试无 profile 时返回空列表"""
+        result = manager._build_spoof_params(None)
+        assert result == []
+
+        result = manager._build_spoof_params("nonexistent")
+        assert result == []
+
+    def test_build_spoof_params_has_serial(self, manager):
+        """测试 spoof 参数包含随机 serial"""
+        result = manager._build_spoof_params("xiaomi_10")
+        serials = [p for p in result if p.startswith("ro.serialno=")]
+        assert len(serials) == 1
+        serial = serials[0]
+        assert serial.startswith("ro.serialno=CP")
+        assert len(serial) == len("ro.serialno=CP") + 12
+
+    def test_build_spoof_params_random_serial(self, manager):
+        """测试每次调用生成不同的 serial"""
+        result1 = manager._build_spoof_params("xiaomi_10")
+        result2 = manager._build_spoof_params("xiaomi_10")
+        s1 = [p for p in result1 if p.startswith("ro.serialno=")][0]
+        s2 = [p for p in result2 if p.startswith("ro.serialno=")][0]
+        assert s1 != s2, "serial 应该每次不同"
+
+    def test_build_spoof_params_different_profiles(self, manager):
+        """测试不同 profile 参数不同"""
+        r1 = manager._build_spoof_params("xiaomi_10")
+        r2 = manager._build_spoof_params("samsung_s21")
+        assert r1 != r2
+
+    @pytest.mark.asyncio
+    async def test_apply_spoof_random_serial_and_android_id(self, manager, mock_adb_client):
+        """测试启动后伪装使用随机 serial 和 android_id"""
+        config = AndroidDeviceConfig(name="test", internal_network=True)
+        device_info = AndroidDeviceInfo(
+            id="device-spoof",
+            name="Spoof Device",
+            status=AndroidDeviceStatus.RUNNING,
+            container_id="container-spoof",
+            image="redroid/redroid:12.0.0_64only-latest",
+            ports={},
+            adb_serial="cloudphone-spoof:5555",
+            created_at=datetime.now(),
+            config=config,
+        )
+        manager._devices["device-spoof"] = device_info
+        mock_adb_client.shell.reset_mock()
+
+        await manager._apply_spoof_after_boot("device-spoof", "pixel_6")
+
+        serial_calls = [
+            c for c in mock_adb_client.shell.call_args_list
+            if "setprop ro.serialno" in str(c)
+        ]
+        assert len(serial_calls) == 1
+        serial_cmd = serial_calls[0][0][1]
+        serial_val = serial_cmd.split()[-1]
+        assert serial_val.startswith("CP")
+        assert len(serial_val) == 14
+
+        id_calls = [
+            c for c in mock_adb_client.shell.call_args_list
+            if "settings put secure android_id" in str(c)
+        ]
+        assert len(id_calls) == 1
+        id_cmd = id_calls[0][0][1]
+        android_id_val = id_cmd.split()[-1]
+        assert len(android_id_val) == 16
+
+        mock_adb_client.shell.reset_mock()
+        await manager._apply_spoof_after_boot("device-spoof", "pixel_6")
+
+        serial_calls2 = [
+            c for c in mock_adb_client.shell.call_args_list
+            if "setprop ro.serialno" in str(c)
+        ]
+        serial_val2 = serial_calls2[0][0][1].split()[-1]
+        assert serial_val != serial_val2, "serial 应随机"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

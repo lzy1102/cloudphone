@@ -5,6 +5,7 @@ Android 容器管理器
 import asyncio
 import hashlib
 import os
+import uuid
 import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional
@@ -176,7 +177,7 @@ class AndroidContainerManager:
             "persist.sys.timezone=Asia/Shanghai",
             "persist.sys.language=zh",
             "persist.sys.country=CN",
-            f"ro.serialno=CP{hashlib.md5(p['model'].encode()).hexdigest()[:12].upper()}",
+            f"ro.serialno=CP{uuid.uuid4().hex[:12].upper()}",
             f"ro.ril.devicename={p['model']}",
             "ro.telephony.default_network=10",
             "gsm.operator.numeric=46000",
@@ -203,8 +204,8 @@ class AndroidContainerManager:
                 return
 
             p = self.DEVICE_PROFILES[profile_name]
-            serial = f"CP{hashlib.md5(device_id.encode()).hexdigest()[:12].upper()}"
-            android_id = hashlib.md5((device_id + "_android_id").encode()).hexdigest()[:16]
+            serial = f"CP{uuid.uuid4().hex[:12].upper()}"
+            android_id = uuid.uuid4().hex[:16]
 
             adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
             adb_serial = f"{adb_host}:{device.ports.get(PortType.ADB, 5555)}"
