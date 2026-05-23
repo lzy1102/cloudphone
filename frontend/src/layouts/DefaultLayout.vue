@@ -213,6 +213,7 @@ async function handleCommand(command: string) {
   background-color: #304156;
   transition: width 0.3s;
   overflow-x: hidden;
+  transform: translateZ(0);
 
   .logo {
     height: 60px;
