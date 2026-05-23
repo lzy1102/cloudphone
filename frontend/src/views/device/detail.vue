@@ -80,14 +80,7 @@
               </div>
             </div>
           </template>
-          <div v-if="device && device.status === 'running'" class="stream-container" style="position: relative;">
-            <div class="stream-scale-control" v-if="!isMobile">
-              <span class="scale-label">缩放</span>
-              <el-slider v-model="streamScale" :min="50" :max="150" :step="10" :show-tooltip="false" style="width: 120px;" />
-              <span class="scale-value">{{ streamScale }}%</span>
-              <el-button size="small" text @click="resetStreamScale">重置</el-button>
-            </div>
-            <div class="stream-scaler" :style="streamScalerStyle">
+          <div v-if="device && device.status === 'running'" class="stream-container">
             <DeviceStreamPlayer
               ref="streamPlayerRef"
               :device-id="deviceId"
@@ -111,7 +104,6 @@
                 />
               </template>
             </DeviceStreamPlayer>
-            </div>
           </div>
           <div v-else class="stream-placeholder">
             <el-icon :size="64" color="#909399"><VideoCamera /></el-icon>
@@ -302,20 +294,6 @@ const device = ref<Device | null>(null)
 const loading = ref(true)
 const connected = ref(false)
 const colorPickerActive = ref(false)
-
-// 视频流缩放 — 直接控制包裹层宽度，无需 CSS transform
-const streamScale = ref(100)
-const streamScalerStyle = computed(() => {
-  const pct = streamScale.value
-  return {
-    width: `${pct}%`,
-    margin: '0 auto',
-  }
-})
-
-function resetStreamScale() {
-  streamScale.value = 100
-}
 
 function toggleColorPicker() {
   colorPickerActive.value = !colorPickerActive.value
@@ -778,38 +756,7 @@ watch(deviceId, (newId, oldId) => {
 
 .stream-container {
   position: relative;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.stream-scale-control {
-  position: absolute;
-  top: 8px;
-  right: 12px;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(0, 0, 0, 0.6);
-  padding: 4px 12px;
-  border-radius: 16px;
-  backdrop-filter: blur(4px);
-}
-
-.scale-label, .scale-value {
-  font-size: 12px;
-  color: #fff;
-  white-space: nowrap;
-}
-
-.scale-value {
-  min-width: 36px;
-  text-align: center;
-  font-weight: 600;
-}
-
-.stream-scaler {
-  transition: width 0.15s ease;
+  overflow: hidden;
 }
 
 .stream-placeholder p {
