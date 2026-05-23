@@ -10,6 +10,7 @@ class BaseManager:
         return get_adb_client()
 
     async def _get_serial(self, device_id: str) -> Optional[str]:
+        import os
         device = self._dm._devices.get(device_id)
         if not device:
             return None
@@ -18,11 +19,10 @@ class BaseManager:
             return None
 
         adb_client = self._get_adb_client()
-        host = "host.docker.internal"
-        connected = await adb_client.connect(host, port)
-        if not connected:
-            host = "localhost"
+        adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
+        hosts = [adb_host, 'host.docker.internal', 'localhost']
+        for host in hosts:
             connected = await adb_client.connect(host, port)
-            if not connected:
-                return None
-        return f"{host}:{port}"
+            if connected:
+                return f"{host}:{port}"
+        return None
