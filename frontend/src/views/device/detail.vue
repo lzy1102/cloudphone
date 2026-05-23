@@ -265,32 +265,6 @@
       </template>
     </el-dialog>
 
-    <!-- 新用户引导 -->
-    <Teleport to="body">
-      <div v-if="tour.active" class="tour-overlay" @click.self="tour.skipTour">
-        <div class="tour-card">
-          <div class="tour-header">
-            <span class="tour-title">{{ tour.steps[tour.currentStep]?.title }}</span>
-            <el-button text size="small" @click="tour.skipTour">跳过</el-button>
-          </div>
-          <div class="tour-body">
-            <p>{{ tour.steps[tour.currentStep]?.content }}</p>
-            <div class="tour-progress">
-              <span class="tour-step">{{ tour.currentStep + 1 }} / {{ tour.steps.length }}</span>
-              <div class="tour-dots">
-                <span v-for="(_, i) in tour.steps" :key="i" class="tour-dot" :class="{ active: i === tour.currentStep }" @click="tour.currentStep = i; tour.highlightStep(i)" />
-              </div>
-            </div>
-          </div>
-          <div class="tour-footer">
-            <el-button size="small" @click="tour.prevStep" :disabled="tour.currentStep === 0">上一步</el-button>
-            <el-button size="small" type="primary" @click="tour.nextStep">
-              {{ tour.currentStep === tour.steps.length - 1 ? '开始使用' : '下一步' }}
-            </el-button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
   </div>
 </template>
 
@@ -311,7 +285,6 @@ import ColorPickerOverlay from '@/components/ColorPickerOverlay.vue'
 import FileBrowser from '@/components/FileBrowser.vue'
 import { useOperationFeedback } from '@/composables/useOperationFeedback'
 import { useMobile } from '@/composables/useMobile'
-import { useOnboardingTour } from '@/composables/useOnboardingTour'
 
 defineOptions({ name: 'DeviceDetail' })
 
@@ -319,7 +292,6 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const { isMobile } = useMobile()
-const tour = useOnboardingTour()
 
 // 操作反馈服务
 const { executeWithFeedback } = useOperationFeedback()
@@ -654,10 +626,6 @@ onMounted(() => {
   if (isAdmin.value) {
     fetchBackups()
   }
-  // 新手引导已禁用
-  // if (tour.shouldShow()) {
-  //   setTimeout(() => tour.startTour(), 800)
-  // }
 })
 
 const pushFromLibVisible = ref(false)
@@ -942,92 +910,5 @@ watch(deviceId, (newId, oldId) => {
   .file-browser-card {
     margin-bottom: 12px;
   }
-}
-
-/* 新用户引导 */
-.tour-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  backdrop-filter: blur(2px);
-}
-
-.tour-card {
-  background: var(--el-bg-color);
-  border-radius: 12px;
-  padding: 24px;
-  max-width: 420px;
-  width: 90%;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
-}
-
-.tour-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-}
-
-.tour-title {
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.tour-body p {
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--el-text-color-regular);
-  margin: 0 0 16px;
-}
-
-.tour-progress {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.tour-step {
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-}
-
-.tour-dots {
-  display: flex;
-  gap: 6px;
-}
-
-.tour-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--el-border-color);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.tour-dot.active {
-  background: var(--el-color-primary);
-  transform: scale(1.3);
-}
-
-.tour-footer {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--el-border-color-lighter);
-}
-
-/* 引导高亮目标 */
-.tour-highlight {
-  position: relative;
-  z-index: 10000;
-  box-shadow: 0 0 0 4px var(--el-color-primary), 0 0 20px rgba(64, 158, 255, 0.3);
-  border-radius: 8px;
-  transition: box-shadow 0.3s ease;
 }
 </style>
