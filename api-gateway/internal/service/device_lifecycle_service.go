@@ -431,7 +431,7 @@ func (s *DeviceLifecycleService) StopDevice(ctx context.Context, id, userID prim
 	return s.deviceRepo.Update(ctx, device)
 }
 
-// RestartDevice 重启设备
+// RestartDevice 异步重启设备（即发即忘，不等待 Agent 响应）
 func (s *DeviceLifecycleService) RestartDevice(ctx context.Context, id, userID primitive.ObjectID) error {
 	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
 	if err != nil {
@@ -442,26 +442,11 @@ func (s *DeviceLifecycleService) RestartDevice(ctx context.Context, id, userID p
 		return apperrors.ErrDeviceNotRunning
 	}
 
-	agentResp, err := s.agentMgr.Client().RestartDevice(ctx, device.AgentID, device.DeviceID)
-	if err != nil {
+	if err := s.agentMgr.Client().PublishCommand(ctx, device.AgentID, "device.restart", map[string]string{"device_id": device.DeviceID}); err != nil {
 		return apperrors.ErrAgentUnavailable
 	}
 
-	if !agentResp.Success || agentResp.Error != "" {
-		errMsg := agentResp.Error
-		if errMsg == "" {
-			errMsg = "agent reported restart failure"
-		}
-		device.Status = model.DeviceStatusError
-		device.UpdatedAt = time.Now()
-		_ = s.deviceRepo.Update(ctx, device)
-		return apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("设备重启失败: %s", errMsg))
-	}
-
-	now := time.Now()
-	device.LastActive = now
-	device.UpdatedAt = now
-	return s.deviceRepo.Update(ctx, device)
+	return nil
 }
 
 // BatchStart 批量启动设备

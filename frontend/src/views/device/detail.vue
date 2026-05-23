@@ -479,7 +479,7 @@ async function toggleDevice() {
   }
 }
 
-// 重启设备
+// 重启设备（异步，不等待重启完成）
 async function restartDevice() {
   if (!device.value) return
 
@@ -490,6 +490,28 @@ async function restartDevice() {
   })
   if (result) {
     fetchDevice()
+    pollDeviceUntilRunning(device.value.id)
+  }
+}
+
+async function pollDeviceUntilRunning(deviceId: string) {
+  const maxAttempts = 30
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise(r => setTimeout(r, 3000))
+    try {
+      const res = await deviceApi.get(deviceId)
+      if (res.data?.status === 'running') {
+        ElMessage.success('设备已重启')
+        fetchDevice()
+        return
+      }
+      if (res.data?.status === 'error') {
+        ElMessage.error('设备重启失败')
+        return
+      }
+    } catch {
+      // 忽略轮询期间的临时错误
+    }
   }
 }
 

@@ -174,7 +174,7 @@ func (h *DeviceHandler) Stop(c *gin.Context) {
 	})
 }
 
-// Restart 重启设备
+// Restart 异步重启设备
 func (h *DeviceHandler) Restart(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	id, err := primitive.ObjectIDFromHex(c.Param("id"))
@@ -188,7 +188,7 @@ func (h *DeviceHandler) Restart(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{
+	response.Accepted(c, gin.H{
 		"message": "设备重启中",
 	})
 }

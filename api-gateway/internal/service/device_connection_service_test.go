@@ -132,6 +132,11 @@ type MockAgentClientForConnection struct {
 	mock.Mock
 }
 
+func (m *MockAgentClientForConnection) PublishCommand(ctx context.Context, agentID, command string, payload interface{}) error {
+	args := m.Called(ctx, agentID, command, payload)
+	return args.Error(0)
+}
+
 func (m *MockAgentClientForConnection) SendCommand(ctx context.Context, agentID, command string, payload interface{}, response interface{}) error {
 	args := m.Called(ctx, agentID, command, payload, response)
 	return args.Error(0)

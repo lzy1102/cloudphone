@@ -69,6 +69,15 @@ func NoContent(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// Accepted 请求已接受（异步处理）
+func Accepted(c *gin.Context, data interface{}) {
+	c.JSON(http.StatusAccepted, Response{
+		Code:    0,
+		Message: "accepted",
+		Data:    data,
+	})
+}
+
 // Error 错误响应
 func Error(c *gin.Context, err error) {
 	appErr := errors.GetAppError(err)

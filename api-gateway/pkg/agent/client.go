@@ -13,6 +13,7 @@ import (
 // AgentClientInterface Agent 客户端接口
 type AgentClientInterface interface {
 	SendCommand(ctx context.Context, agentID, command string, payload interface{}, response interface{}) error
+	PublishCommand(ctx context.Context, agentID, command string, payload interface{}) error
 	CreateDevice(ctx context.Context, agentID string, req *DeviceRequest) (*DeviceResponse, error)
 	StartDevice(ctx context.Context, agentID, deviceID string) (*DeviceResponse, error)
 	StopDevice(ctx context.Context, agentID, deviceID string) (*DeviceResponse, error)
@@ -249,6 +250,16 @@ func (c *Client) SendCommand(ctx context.Context, agentID, command string, paylo
 	}
 
 	return nil
+}
+
+// PublishCommand 发送命令到指定 Agent（即发即忘，不等待响应）
+func (c *Client) PublishCommand(ctx context.Context, agentID, command string, payload interface{}) error {
+	subject := fmt.Sprintf("command.%s.%s", agentID, command)
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("failed to marshal payload: %w", err)
+	}
+	return c.nc.Publish(subject, data)
 }
 
 // BroadcastCommand 广播命令到所有 Agent

@@ -158,6 +158,11 @@ func (m *MockAgentClientForLifecycle) DeleteDevice(ctx context.Context, agentID,
 	return args.Error(0)
 }
 
+func (m *MockAgentClientForLifecycle) PublishCommand(ctx context.Context, agentID, command string, payload interface{}) error {
+	args := m.Called(ctx, agentID, command, payload)
+	return args.Error(0)
+}
+
 func (m *MockAgentClientForLifecycle) SendCommand(ctx context.Context, agentID, command string, payload interface{}, response interface{}) error {
 	args := m.Called(ctx, agentID, command, payload, response)
 	return args.Error(0)
