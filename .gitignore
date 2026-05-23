@@ -217,3 +217,10 @@ bin/
 .claude/
 *.jsonl
 deploy.tar.gz
+
+# ==================== OpenCode / IDE ====================
+.omo/
+
+# ==================== Build artifacts ====================
+frontend/dist.zip
+*.timestamp-*.mjs
