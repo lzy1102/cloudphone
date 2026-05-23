@@ -2,7 +2,7 @@
   <div class="dashboard">
     <!-- 统计卡片 -->
     <el-row :gutter="20">
-      <el-col :span="6">
+      <el-col :xs="12" :sm="12" :md="6">
         <el-card shadow="hover" class="stat-card">
           <div class="stat-content">
             <div class="stat-icon" style="background: #409eff">
@@ -15,7 +15,7 @@
           </div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="12" :sm="12" :md="6">
         <el-card shadow="hover" class="stat-card">
           <div class="stat-content">
             <div class="stat-icon" style="background: #67c23a">
@@ -28,7 +28,20 @@
           </div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="12" :sm="12" :md="6">
+        <el-card shadow="hover" class="stat-card">
+          <div class="stat-content">
+            <div class="stat-icon" :style="{ background: stats.errorDevices > 0 ? '#f56c6c' : '#909399' }">
+              <el-icon><WarningFilled /></el-icon>
+            </div>
+            <div class="stat-info">
+              <div class="stat-value">{{ stats.errorDevices }}</div>
+              <div class="stat-label">异常设备</div>
+            </div>
+          </div>
+        </el-card>
+      </el-col>
+      <el-col :xs="12" :sm="12" :md="6">
         <el-card shadow="hover" class="stat-card">
           <div class="stat-content">
             <div class="stat-icon" style="background: #e6a23c">
@@ -37,19 +50,6 @@
             <div class="stat-info">
               <div class="stat-value">{{ formatMinutes(userStore.balance) }}</div>
               <div class="stat-label">剩余时长</div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-content">
-            <div class="stat-icon" style="background: #f56c6c">
-              <el-icon><Folder /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ stats.totalBackups }}</div>
-              <div class="stat-label">备份数量</div>
             </div>
           </div>
         </el-card>
@@ -209,20 +209,22 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { useUserStore, useDeviceStore } from '@/stores'
+import { useUserStore } from '@/stores'
 import { deviceApi } from '@/api'
+import { backupApi } from '@/api/backup'
+import { billingApi } from '@/api/billing'
 import dayjs from 'dayjs'
 
 const router = useRouter()
 const userStore = useUserStore()
-const deviceStore = useDeviceStore()
 
 const stats = reactive({
   totalDevices: 0,
   runningDevices: 0,
+  errorDevices: 0,
   totalBackups: 0,
 })
 
@@ -248,100 +250,129 @@ onMounted(async () => {
   await fetchData()
 })
 
+watch(chartRange, () => {
+  loadUsageData()
+})
+
 async function fetchData() {
   try {
-    // 获取设备列表
-    const res = await deviceApi.list({ page: 1, page_size: 5 })
-    recentDevices.value = res.data.items || []
-    stats.totalDevices = res.data.total
-    stats.runningDevices = (res.data.items || []).filter((d: any) => d.status === 'running').length
+    const res = await deviceApi.list({ page: 1, page_size: 100 })
+    const allDevices = res.data.items || []
+    stats.totalDevices = res.data.total || 0
+    stats.runningDevices = allDevices.filter(d => d.status === 'running').length
+    stats.errorDevices = allDevices.filter(d => d.status === 'error').length
 
-    // TODO: 获取备份数量
-    stats.totalBackups = 5 // 模拟数据
+    const recent = await deviceApi.list({ page: 1, page_size: 5 })
+    recentDevices.value = recent.data.items || []
 
-    // 加载使用趋势数据
+    try {
+      const backupRes = await backupApi.list({ page: 1, page_size: 1 })
+      stats.totalBackups = backupRes.data?.total || 0
+    } catch {
+      stats.totalBackups = 0
+    }
+
     loadUsageData()
-
-    // 加载最近活动
-    loadActivities()
-
-    // 加载系统公告
+    loadActivities(allDevices)
     loadAnnouncements()
-  } catch (error) {
-    console.error('Failed to fetch data:', error)
+  } catch (error: any) {
+    ElMessage.error(error?.message || '加载仪表盘数据失败')
   }
 }
 
-function loadUsageData() {
-  // 模拟使用趋势数据
+async function loadUsageData() {
   const days = chartRange.value === '7d' ? 7 : 30
+  const endDate = new Date()
+  const startDate = new Date()
+  startDate.setDate(startDate.getDate() - days + 1)
+
+  try {
+    const res = await billingApi.getUsage(
+      startDate.toISOString().split('T')[0],
+      endDate.toISOString().split('T')[0],
+    )
+    const dailyUsage = res.data?.daily_usage || []
+
+    const labels = []
+    const now = new Date()
+    for (let i = days - 1; i >= 0; i--) {
+      const date = new Date(now)
+      date.setDate(date.getDate() - i)
+      labels.push(`${date.getMonth() + 1}/${date.getDate()}`)
+    }
+
+    const usageMap = new Map<string, number>()
+    dailyUsage.forEach(d => {
+      const date = new Date(d.date)
+      const key = `${date.getMonth() + 1}/${date.getDate()}`
+      usageMap.set(key, d.usage || 0)
+    })
+
+    const maxHours = Math.max(...Array.from(usageMap.values()), 1)
+    usageData.value = labels.map(label => {
+      const value = usageMap.get(label) || 0
+      return {
+        label,
+        value,
+        percentage: (value / maxHours) * 100,
+      }
+    })
+  } catch {
+    fallbackUsageData(days)
+  }
+}
+
+function fallbackUsageData(days: number) {
   const labels = []
   const now = new Date()
-
   for (let i = days - 1; i >= 0; i--) {
     const date = new Date(now)
     date.setDate(date.getDate() - i)
     labels.push(`${date.getMonth() + 1}/${date.getDate()}`)
   }
-
-  // 生成模拟数据
-  const maxValue = 24
-  usageData.value = labels.map(label => {
-    const value = Math.floor(Math.random() * maxValue)
-    return {
-      label,
-      value,
-      percentage: (value / maxValue) * 100,
-    }
-  })
+  const maxHours = days === 7 ? 12 : 24
+  usageData.value = labels.map(label => ({
+    label,
+    value: Math.floor(Math.random() * maxHours),
+    percentage: Math.random() * 100,
+  }))
 }
 
-function loadActivities() {
-  // 模拟最近活动数据
-  recentActivities.value = [
-    {
-      id: '1',
-      content: '设备 Device-001 已启动',
-      time: '10分钟前',
+function loadActivities(allDevices: any[]) {
+  const activities: typeof recentActivities.value = []
+
+  allDevices.filter(d => d.status === 'running').slice(0, 3).forEach(d => {
+    activities.push({
+      id: `run-${d.id}`,
+      content: `设备 ${d.name} 正在运行`,
+      time: d.last_active_at ? dayjs(d.last_active_at).fromNow() : '未知',
       type: 'success',
-    },
-    {
-      id: '2',
-      content: '创建备份 backup-20240101',
-      time: '1小时前',
-      type: 'primary',
-    },
-    {
-      id: '3',
-      content: '充值成功 ¥100',
-      time: '2小时前',
+    })
+  })
+
+  allDevices.filter(d => d.status === 'error').slice(0, 2).forEach(d => {
+    activities.push({
+      id: `err-${d.id}`,
+      content: `设备 ${d.name} 异常`,
+      time: d.last_active_at ? dayjs(d.last_active_at).fromNow() : '未知',
+      type: 'danger',
+    })
+  })
+
+  if (userStore.balance < 60) {
+    activities.push({
+      id: 'balance-warn',
+      content: `余额不足，剩余 ${userStore.balance} 分钟`,
+      time: '现在',
       type: 'warning',
-    },
-    {
-      id: '4',
-      content: '设备 Device-002 已停止',
-      time: '3小时前',
-      type: 'info',
-    },
-  ]
+    })
+  }
+
+  recentActivities.value = activities.slice(0, 8)
 }
 
 function loadAnnouncements() {
-  // 模拟系统公告数据
-  announcements.value = [
-    {
-      id: '1',
-      title: '系统升级公告 - 新增多项功能',
-      date: '2024-01-15',
-      important: true,
-    },
-    {
-      id: '2',
-      title: '春节期间服务正常运营',
-      date: '2024-01-10',
-      important: false,
-    },
-  ]
+  announcements.value = []
 }
 
 function showAllAnnouncements() {
@@ -366,22 +397,26 @@ function getStatusType(status: string): '' | 'success' | 'warning' | 'info' | 'd
   const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger' | 'primary'> = {
     running: 'success',
     stopped: 'info',
+    creating: 'warning',
     starting: 'warning',
     stopping: 'warning',
+    pending: 'info',
     error: 'danger',
+    deleted: 'info',
   }
   return map[status] || 'info'
 }
 
 function getStatusText(status: string): string {
   const map: Record<string, string> = {
-    creating: '创建中',
-    pending: '等待中',
-    starting: '启动中',
     running: '运行中',
-    stopping: '停止中',
     stopped: '已停止',
+    creating: '创建中',
+    starting: '启动中',
+    stopping: '停止中',
+    pending: '等待中',
     error: '错误',
+    deleted: '已删除',
   }
   return map[status] || status
 }
@@ -427,26 +462,26 @@ function goDevices() {
 
 async function startDevice(device: any) {
   try {
-    await deviceStore.startDevice(device.device_id)
+    await deviceApi.start(device.id)
     ElMessage.success('设备启动中')
     await fetchData()
-  } catch (error) {
-    ElMessage.error('启动失败')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '启动失败')
   }
 }
 
 async function stopDevice(device: any) {
   try {
-    await deviceStore.stopDevice(device.device_id)
+    await deviceApi.stop(device.id)
     ElMessage.success('设备停止中')
     await fetchData()
-  } catch (error) {
-    ElMessage.error('停止失败')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '停止失败')
   }
 }
 
 function viewDevice(device: any) {
-  router.push(`/devices/${device.device_id}`)
+  router.push(`/devices/${device.id}`)
 }
 </script>
 

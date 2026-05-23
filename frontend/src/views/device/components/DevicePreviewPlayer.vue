@@ -148,7 +148,7 @@ function connect() {
   firstFrameRendered.value = false
   currentSessionId = props.session.session_id
 
-  player = new VideoStreamPlayer(props.deviceId, canvasRef.value, 'websocket')
+  player = new VideoStreamPlayer(props.deviceId, canvasRef.value, 'websocket', true)
 
   player.on('connect', (protocol) => {
     loading.value = false

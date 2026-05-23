@@ -57,9 +57,14 @@
         class="device-cell"
         :class="{ 
           selected: selectedDevices.has(deviceId), 
-          error: state.status === 'error',
-          'base-device': deviceId === baseDeviceId
+          error: state.connectionStatus === 'error',
+          'base-device': deviceId === baseDeviceId,
+          dragging: dragSourceId === deviceId
         }"
+        draggable="true"
+        @dragstart="handleDragStart($event, deviceId)"
+        @dragover.prevent
+        @drop="handleDrop($event, deviceId)"
       >
         <div class="device-header" @click="handleDeviceClick(deviceId)">
           <el-checkbox
@@ -75,8 +80,8 @@
           <el-tag v-if="deviceId === baseDeviceId" type="primary" size="small">
             基准
           </el-tag>
-          <el-tag :type="getStatusTagType(state.status)" size="small">
-            {{ getStatusText(state.status) }}
+          <el-tag :type="getDeviceStatusTagType(state.deviceStatus)" size="small">
+            {{ getDeviceStatusText(state.deviceStatus) }}
           </el-tag>
           <el-button
             v-if="selectedDevices.has(deviceId)"
@@ -104,7 +109,7 @@
           />
           <div v-else class="preview-placeholder">
             <el-icon :size="32"><VideoCamera /></el-icon>
-            <span>{{ getPlaceholderText(state.status) }}</span>
+            <span>{{ getPlaceholderText(state.connectionStatus) }}</span>
           </div>
         </div>
       </div>
@@ -252,20 +257,21 @@ import DevicePreviewPlayer from './components/DevicePreviewPlayer.vue'
 
 defineOptions({ name: 'DeviceMultiView' })
 
-// 设备连接状态
+// 设备状态
 interface DeviceState {
   id: string
   deviceId: string
   name: string
   platform?: string
-  status: 'connecting' | 'connected' | 'disconnected' | 'error'
+  deviceStatus: string
+  connectionStatus: 'connecting' | 'connected' | 'disconnected' | 'error'
   session?: StreamSession
   error?: string
 }
 
 // Grid size
 const gridSize = ref<4 | 9 | 16>(4)
-const maxDevices = 9
+const maxDevices = computed(() => gridSize.value)
 
 // Device states
 const deviceStates = reactive<Map<string, DeviceState>>(new Map())
@@ -352,7 +358,8 @@ async function confirmAddDevices(){
           deviceId: device.device_id,
           name: device.name,
           platform: device.platform,
-          status: 'connecting',
+          deviceStatus: device.status || 'running',
+          connectionStatus: 'connecting',
           session: {
             session_id: session.session_id,
             user_token: session.user_token,
@@ -367,7 +374,8 @@ async function confirmAddDevices(){
           deviceId: device.device_id,
           name: device.name,
           platform: device.platform,
-          status: 'error',
+          deviceStatus: device.status || 'error',
+          connectionStatus: 'error',
           error: errorMsg,
         })
       }
@@ -409,6 +417,33 @@ function handleDeviceClick(deviceId: string){
   }
 }
 
+// 拖拽排序
+const dragSourceId = ref<string>('')
+
+function handleDragStart(event: DragEvent, deviceId: string) {
+  dragSourceId.value = deviceId
+  event.dataTransfer?.setData('text/plain', deviceId)
+}
+
+function handleDrop(event: DragEvent, targetId: string) {
+  event.preventDefault()
+  const sourceId = dragSourceId.value
+  if (!sourceId || sourceId === targetId) return
+
+  const entries = Array.from(deviceStates.entries())
+  const sourceIdx = entries.findIndex(([id]) => id === sourceId)
+  const targetIdx = entries.findIndex(([id]) => id === targetId)
+  if (sourceIdx < 0 || targetIdx < 0) return
+
+  const [movedEntry] = entries.splice(sourceIdx, 1)
+  entries.splice(targetIdx, 0, movedEntry)
+
+  deviceStates.clear()
+  entries.forEach(([id, state]) => deviceStates.set(id, state))
+
+  ElMessage.success('设备位置已调整')
+}
+
 // Set base device
 function setBaseDevice(deviceId: string){
   baseDeviceId.value = deviceId
@@ -419,7 +454,7 @@ function setBaseDevice(deviceId: string){
 function handleDeviceConnect(deviceId: string, protocol: 'webrtc' | 'websocket'){
   const state = deviceStates.get(deviceId)
   if (state){
-    state.status = 'connected'
+    state.connectionStatus = 'connected'
   }
 }
 
@@ -427,7 +462,7 @@ function handleDeviceConnect(deviceId: string, protocol: 'webrtc' | 'websocket')
 function handleDeviceDisconnect(deviceId: string){
   const state = deviceStates.get(deviceId)
   if (state){
-    state.status = 'disconnected'
+    state.connectionStatus = 'disconnected'
   }
 }
 
@@ -435,7 +470,7 @@ function handleDeviceDisconnect(deviceId: string){
 function handleDeviceError(deviceId: string, error: Error){
   const state = deviceStates.get(deviceId)
   if (state){
-    state.status = 'error'
+    state.connectionStatus = 'error'
     state.error = error.message
   }
 }
@@ -521,7 +556,7 @@ async function refreshAll(){
           user_ws_url: session.user_ws_url,
           expires_at: session.expires_at,
         } as StreamSession
-        state.status = 'connecting'
+        state.connectionStatus = 'connecting'
         state.error = undefined
       }
     }
@@ -532,7 +567,7 @@ async function refreshAll(){
   }
 }
 
-// Get status tag type
+// Get status tag type (connection status)
 function getStatusTagType(status: string): '' | 'success' | 'warning' | 'info' | 'danger'{
   const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger'> = {
     connected: 'success',
@@ -543,13 +578,43 @@ function getStatusTagType(status: string): '' | 'success' | 'warning' | 'info' |
   return map[status] || 'info'
 }
 
-// Get status text
+// Get status text (connection status)
 function getStatusText(status: string): string{
   const map: Record<string, string> = {
     connected: '已连接',
     connecting: '连接中',
     disconnected: '已断开',
     error: '错误',
+  }
+  return map[status] || status
+}
+
+// Get device status tag type
+function getDeviceStatusTagType(status: string): '' | 'success' | 'warning' | 'info' | 'danger' {
+  const map: Record<string, '' | 'success' | 'warning' | 'info' | 'danger'> = {
+    running: 'success',
+    stopped: 'info',
+    creating: 'warning',
+    starting: 'warning',
+    stopping: 'warning',
+    pending: 'info',
+    error: 'danger',
+    deleted: 'info',
+  }
+  return map[status] || 'info'
+}
+
+// Get device status text
+function getDeviceStatusText(status: string): string {
+  const map: Record<string, string> = {
+    running: '运行中',
+    stopped: '已停止',
+    creating: '创建中',
+    starting: '启动中',
+    stopping: '停止中',
+    pending: '等待中',
+    error: '错误',
+    deleted: '已删除',
   }
   return map[status] || status
 }
@@ -769,11 +834,23 @@ async function confirmPushFromLib() {
   border-radius: 8px;
   overflow: hidden;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  transition: box-shadow 0.2s, border-color 0.2s;
+  transition: box-shadow 0.2s, border-color 0.2s, transform 0.2s;
   border: 2px solid transparent;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  cursor: grab;
+}
+
+.device-cell:active{
+  cursor: grabbing;
+}
+
+.device-cell.dragging{
+  opacity: 0.5;
+  transform: scale(0.95);
+  border-color: var(--el-color-primary);
+  border-style: dashed;
 }
 
 .device-cell:hover{

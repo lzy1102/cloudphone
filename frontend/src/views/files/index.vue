@@ -33,8 +33,17 @@
         <el-table-column label="文件名" min-width="300">
           <template #default="{ row }">
             <div class="file-info">
-              <el-icon :size="24" color="#409eff"><Document /></el-icon>
-              <span class="file-name">{{ row.file_name }}</span>
+              <el-icon v-if="isImage(row.file_name)" :size="24" color="#67c23a" style="cursor:pointer" @click="previewImage(row)">
+                <Picture />
+              </el-icon>
+              <el-icon v-else-if="isVideo(row.file_name)" :size="24" color="#e6a23c">
+                <VideoCamera />
+              </el-icon>
+              <el-icon v-else-if="isApk(row.file_name)" :size="24" color="#409eff">
+                <Files />
+              </el-icon>
+              <el-icon v-else :size="24" color="#909399"><Document /></el-icon>
+              <span class="file-name" :class="{ 'clickable': isImage(row.file_name) }" @click="isImage(row.file_name) && previewImage(row)">{{ row.file_name }}</span>
             </div>
           </template>
         </el-table-column>
@@ -140,15 +149,23 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 图片预览 -->
+    <el-dialog v-model="imagePreviewVisible" :title="previewFileName" width="80%" top="5vh" :close-on-click-modal="true">
+      <div class="image-preview-container">
+        <img :src="previewImageUrl" :alt="previewFileName" class="preview-image" />
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Upload, Refresh, Delete, Document, Search, Iphone } from '@element-plus/icons-vue'
+import { Upload, Refresh, Delete, Document, Search, Iphone, Picture, VideoCamera, Files } from '@element-plus/icons-vue'
 import { fileLibraryApi, type FileLibraryItem } from '@/api/fileLibrary'
 import { deviceApi } from '@/api/device'
+import { appConfig } from '@/config'
 
 const loading = ref(false)
 const uploading = ref(false)
@@ -167,6 +184,37 @@ const pushDeviceId = ref('')
 const pushRemotePath = ref('/sdcard/Download/')
 const pushPathCustom = ref('')
 const runningDevices = ref<any[]>([])
+
+const imagePreviewVisible = ref(false)
+const previewImageUrl = ref('')
+const previewFileName = ref('')
+
+const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg', '.ico']
+const VIDEO_EXTS = ['.mp4', '.webm', '.avi', '.mov', '.mkv', '.flv']
+const APK_EXTS = ['.apk', '.xapk', '.zip']
+
+function getExt(name: string): string {
+  const idx = name.lastIndexOf('.')
+  return idx >= 0 ? name.substring(idx).toLowerCase() : ''
+}
+
+function isImage(name: string): boolean {
+  return IMAGE_EXTS.includes(getExt(name))
+}
+
+function isVideo(name: string): boolean {
+  return VIDEO_EXTS.includes(getExt(name))
+}
+
+function isApk(name: string): boolean {
+  return APK_EXTS.includes(getExt(name))
+}
+
+function previewImage(row: any) {
+  previewFileName.value = row.file_name
+  previewImageUrl.value = `${appConfig.api.baseURL}/files/${row.id}/preview?t=${Date.now()}`
+  imagePreviewVisible.value = true
+}
 
 const pushPathOptions = [
   { label: 'Download（下载目录）', value: '/sdcard/Download/' },
@@ -365,6 +413,29 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.file-name.clickable {
+  cursor: pointer;
+  color: var(--el-color-primary);
+}
+
+.file-name.clickable:hover {
+  text-decoration: underline;
+}
+
+.image-preview-container {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 60vh;
+}
+
+.preview-image {
+  max-width: 100%;
+  max-height: 80vh;
+  object-fit: contain;
+  border-radius: 8px;
 }
 
 .pagination-bar {
