@@ -109,6 +109,8 @@ docker-compose -f docker-compose.api.yml up -d
 | `AGENT_HOST` | Agent 外部地址 (可选) | `192.168.1.100` |
 | `NATS_URL` | NATS 服务器地址 | `nats://111.231.192.204:4222` |
 
+> **ADB_HOST 说明**: Agent 默认使用 `host.docker.internal` 连接 redroid ADB。在 Docker Desktop for Linux 上该地址解析到 `198.18.0.x`，可能无法正确处理 ADB 协议握手。如果遇到 ADB 连接 `offline` 问题，添加 `-e ADB_HOST=172.17.0.1`（Docker bridge 网关）。
+
 #### 方式 1: 使用 docker run 命令
 **北京机房 (192.168.1.100):**
 ```bash

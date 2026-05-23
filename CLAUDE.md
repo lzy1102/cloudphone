@@ -119,6 +119,7 @@ bash deploy/scripts/setup-agent-host.sh --fix
 | `ANDROID_KVM_AUTO_DETECT` | `true` | 自动检测 KVM |
 | `ANDROID_USE_GPU` | `true` | GPU 加速 |
 | `ANDROID_GPU_AUTO_DETECT` | `true` | 自动检测 GPU |
+| `ADB_HOST` | `host.docker.internal` | ADB 连接地址，Docker Desktop for Linux 需改为 `172.17.0.1` |
 
 ### Docker Compose Files
 
@@ -220,6 +221,7 @@ Agent 容器 (cloudphone 网络)
 - 不能通过容器名直接连接 ADB（redroid 内核不接受发往 bridge IP 的 TCP）
 - 宿主机必须有 binderfs 挂载（否则 Android 启动崩溃）
 - `--network host` + `--privileged` + KVM = 内核崩溃（必须用 bridge 网络）
+- Docker Desktop for Linux 上 `host.docker.internal` 解析到 `198.18.0.81`，该 IP 无法正确处理 ADB 协议握手（TCP 可连但 adbd 不响应）。此时需设置 `ADB_HOST=172.17.0.1`（Docker bridge 网关）
 
 ### Redroid GPU 加速
 

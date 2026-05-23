@@ -34,6 +34,7 @@ services:
       - AGENT_PLATFORM=${AGENT_PLATFORM:-android}
       - NATS_URL=${NATS_URL:-nats://admin:cloudphone123@nats:4222}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - ADB_HOST=${ADB_HOST:-host.docker.internal}
       - ANDROID_MAX_DEVICES=${ANDROID_MAX_DEVICES:-50}
       - ANDROID_USE_KVM=${ANDROID_USE_KVM:-true}
       - ANDROID_KVM_AUTO_DETECT=${ANDROID_KVM_AUTO_DETECT:-true}
