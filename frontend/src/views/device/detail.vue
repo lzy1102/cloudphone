@@ -454,45 +454,43 @@ async function fetchBackups() {
   }
 }
 
-// 启动/停止设备
+// 启动/停止设备（异步，不阻塞 UI）
 async function toggleDevice() {
   if (!device.value) return
 
+  const id = device.value.id
   if (device.value.status === 'running') {
-    const result = await executeWithFeedback(`stop-device-${device.value.id}`, () => deviceApi.stop(device.value.id), {
-      title: '停止设备',
-      successMessage: '设备停止中',
-      errorMessage: '设备停止失败'
-    })
-    if (result) {
+    try {
+      await deviceApi.stop(id)
+      ElMessage.info('设备停止中')
       fetchDevice()
-      pollDeviceUntilStatus(device.value.id, 'stopped', '设备已停止')
+      pollDeviceUntilStatus(id, 'stopped', '设备已停止')
+    } catch (e: any) {
+      ElMessage.error(e?.message || '设备停止失败')
     }
   } else {
-    const result = await executeWithFeedback(`start-device-${device.value.id}`, () => deviceApi.start(device.value.id), {
-      title: '启动设备',
-      successMessage: '设备启动中',
-      errorMessage: '设备启动失败'
-    })
-    if (result) {
+    try {
+      await deviceApi.start(id)
+      ElMessage.info('设备启动中')
       fetchDevice()
-      pollDeviceUntilStatus(device.value.id, 'running', '设备已启动')
+      pollDeviceUntilStatus(id, 'running', '设备已启动')
+    } catch (e: any) {
+      ElMessage.error(e?.message || '设备启动失败')
     }
   }
 }
 
-// 重启设备（异步，不等待重启完成）
+// 重启设备（异步，不阻塞 UI）
 async function restartDevice() {
   if (!device.value) return
 
-  const result = await executeWithFeedback(`restart-device-${device.value.id}`, () => deviceApi.restart(device.value.id), {
-    title: '重启设备',
-    successMessage: '设备重启中',
-    errorMessage: '重启失败'
-  })
-  if (result) {
+  try {
+    await deviceApi.restart(device.value.id)
+    ElMessage.info('设备重启中')
     fetchDevice()
     pollDeviceUntilStatus(device.value.id, 'running', '设备已重启')
+  } catch (e: any) {
+    ElMessage.error(e?.message || '设备重启失败')
   }
 }
 
