@@ -461,20 +461,22 @@ async function toggleDevice() {
   if (device.value.status === 'running') {
     const result = await executeWithFeedback(`stop-device-${device.value.id}`, () => deviceApi.stop(device.value.id), {
       title: '停止设备',
-      successMessage: '设备已停止',
+      successMessage: '设备停止中',
       errorMessage: '设备停止失败'
     })
     if (result) {
       fetchDevice()
+      pollDeviceUntilStatus(device.value.id, 'stopped', '设备已停止')
     }
   } else {
     const result = await executeWithFeedback(`start-device-${device.value.id}`, () => deviceApi.start(device.value.id), {
       title: '启动设备',
-      successMessage: '设备已启动',
+      successMessage: '设备启动中',
       errorMessage: '设备启动失败'
     })
     if (result) {
       fetchDevice()
+      pollDeviceUntilStatus(device.value.id, 'running', '设备已启动')
     }
   }
 }
@@ -490,23 +492,23 @@ async function restartDevice() {
   })
   if (result) {
     fetchDevice()
-    pollDeviceUntilRunning(device.value.id)
+    pollDeviceUntilStatus(device.value.id, 'running', '设备已重启')
   }
 }
 
-async function pollDeviceUntilRunning(deviceId: string) {
+async function pollDeviceUntilStatus(deviceId: string, targetStatus: string, successMessage: string) {
   const maxAttempts = 30
   for (let i = 0; i < maxAttempts; i++) {
     await new Promise(r => setTimeout(r, 3000))
     try {
       const res = await deviceApi.get(deviceId)
-      if (res.data?.status === 'running') {
-        ElMessage.success('设备已重启')
+      if (res.data?.status === targetStatus) {
+        ElMessage.success(successMessage)
         fetchDevice()
         return
       }
       if (res.data?.status === 'error') {
-        ElMessage.error('设备重启失败')
+        ElMessage.error('设备操作失败')
         return
       }
     } catch {

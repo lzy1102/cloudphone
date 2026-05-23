@@ -672,12 +672,15 @@ async function handleBatchCommand(command: string){
     switch (command) {
       case 'start':
         await deviceApi.batchStart(selectedIds)
+        ElMessage.success('批量启动命令已提交')
         break
       case 'stop':
         await deviceApi.batchStop(selectedIds)
+        ElMessage.success('批量停止命令已提交')
         break
       case 'restart':
         await deviceApi.batchRestart(selectedIds)
+        ElMessage.success('批量重启命令已提交')
         break
       case 'capture':
         const result = await deviceApi.batchCapture(selectedIds)
@@ -693,7 +696,6 @@ async function handleBatchCommand(command: string){
         ElMessage.warning('未知命令')
         return
     }
-    ElMessage.success('批量操作成功')
     
     setTimeout(() => {
       refreshAll()
