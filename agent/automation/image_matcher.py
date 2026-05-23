@@ -399,11 +399,11 @@ class ImageMatcher:
         x_end, y_end = w, h
 
         if region:
-            rx, ry, rw, rh = region
-            x_start = max(0, rx)
-            y_start = max(0, ry)
-            x_end = min(w, rx + rw)
-            y_end = min(h, ry + rh)
+            rx1, ry1, rx2, ry2 = region
+            x_start = max(0, rx1)
+            y_start = max(0, ry1)
+            x_end = min(w, rx2)
+            y_end = min(h, ry2)
 
         roi = screenshot[y_start:y_end, x_start:x_end]
         roi_h, roi_w = roi.shape[:2]
