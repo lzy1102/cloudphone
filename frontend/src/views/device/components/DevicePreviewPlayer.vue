@@ -19,7 +19,6 @@
         class="preview-canvas"
         :class="{ 'video-fade-in': firstFrameRendered }"
         v-show="connected"
-        data-object-fit="cover"
       />
     </div>
 
@@ -250,7 +249,7 @@ function getCoords(screenX: number, screenY: number): { x: number; y: number } {
   if (!targetEl) return { x: 0, y: 0 }
   const videoW = player?.videoWidth || props.deviceWidth
   const videoH = player?.videoHeight || props.deviceHeight
-  return screenToDeviceWithObjectFit(screenX, screenY, targetEl, videoW, videoH, 'cover')
+  return screenToDeviceWithObjectFit(screenX, screenY, targetEl, videoW, videoH, 'contain')
 }
 
 function onMouseDown(e: MouseEvent) {
@@ -441,7 +440,7 @@ defineExpose({
 .preview-canvas {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   opacity: 0;
   transition: opacity 0.4s ease;
 }

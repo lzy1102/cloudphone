@@ -3,6 +3,11 @@
     <!-- 顶部工具栏 -->
     <div class="toolbar">
       <div class="toolbar-left">
+        <el-button @click="goBack">
+          <el-icon><ArrowLeft /></el-icon>
+          返回
+        </el-button>
+        <el-divider direction="vertical" />
         <el-button @click="showDeviceSelector">
           <el-icon><Plus /></el-icon>
           添加设备
@@ -247,15 +252,22 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
-  Plus, Minus, Refresh, VideoCamera, ArrowDown, Monitor, Iphone
+  Plus, Minus, Refresh, VideoCamera, ArrowDown, Monitor, Iphone, ArrowLeft
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device, type StreamSession } from '@/api/device'
 import { fileLibraryApi } from '@/api/fileLibrary'
 import DevicePreviewPlayer from './components/DevicePreviewPlayer.vue'
 
 defineOptions({ name: 'DeviceMultiView' })
+
+const router = useRouter()
+
+function goBack() {
+  router.push('/devices')
+}
 
 // 设备状态
 interface DeviceState {
