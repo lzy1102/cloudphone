@@ -26,7 +26,14 @@ class CommandHandler:
         self._image_matcher = ImageMatcher(device_manager)
 
     async def handle(self, msg: Msg) -> None:
-        """处理命令"""
+        """
+        处理命令 - 并发调度
+
+        用 asyncio.create_task 将处理器放入独立 Task，不阻塞 NATS 订阅回调。
+        nats-py 的订阅回调 (`self._cb(msg)`) 是顺序执行的，如果直接 await
+        长时间操作（如 APK 下载+安装），会导致后续所有命令（如 stream.start）
+        排队等待，直到当前命令完成。
+        """
         try:
             subject = msg.subject
             # subject 格式: command.{agent_id}.{category}.{action}
@@ -46,7 +53,6 @@ class CommandHandler:
             logger.info(f"[CMD] subject: {subject}")
             logger.info(f"[CMD] category: {category}, action: {action}")
             logger.info(f"[CMD] command_id: {command_id}")
-            logger.info(f"[CMD] data keys: {list(data.keys())}")
 
             # 对于 stream.start 命令，打印更详细的信息
             if category == "stream" and action == "start":
@@ -62,14 +68,9 @@ class CommandHandler:
             handler = getattr(self, handler_name, None)
 
             if handler:
-                logger.info(f"[CMD] 调用处理器: {handler_name}")
-                result = await handler(data)
-                result["command_id"] = command_id
-
-                # 响应结果
-                if msg.reply:
-                    await msg.respond(json.dumps(result, default=str).encode())
-                    logger.info(f"[CMD] 已发送响应: success={result.get('success')}")
+                logger.info(f"[CMD] 调度处理器: {handler_name} (并发)")
+                # 创建独立 Task 处理 — NATS 订阅回调立即返回，不阻塞后续消息
+                asyncio.create_task(self._execute_handler(handler, data, command_id, msg))
             else:
                 logger.warning(f"[CMD] 未知命令: {category}.{action}")
                 if msg.reply:
@@ -78,6 +79,30 @@ class CommandHandler:
                         "error": f"Unknown command: {category}.{action}",
                         "command_id": command_id,
                     }).encode())
+
+        except Exception as e:
+            logger.error(f"[CMD] 调度命令失败: {e}", exc_info=True)
+            if msg.reply:
+                await msg.respond(json.dumps({
+                    "success": False,
+                    "error": str(e),
+                }).encode())
+
+    async def _execute_handler(self, handler, data, command_id, msg):
+        try:
+            result = await handler(data)
+            result["command_id"] = command_id
+
+            if msg.reply:
+                await msg.respond(json.dumps(result, default=str).encode())
+                logger.info(f"[CMD] 已发送响应: success={result.get('success')}")
+        except Exception as e:
+            logger.error(f"[CMD] 处理器执行失败: {e}", exc_info=True)
+            if msg.reply:
+                await msg.respond(json.dumps({
+                    "success": False,
+                    "error": str(e),
+                }).encode())
 
             # 确认消息
             await msg.ack()
