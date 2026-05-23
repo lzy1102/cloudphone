@@ -289,7 +289,7 @@ func (s *DeviceLifecycleService) DeleteDevice(ctx context.Context, id, userID pr
 	return s.deviceRepo.Delete(ctx, id)
 }
 
-// StartDevice 启动设备
+// StartDevice 异步启动设备（即发即忘，不等待 Agent 响应）
 func (s *DeviceLifecycleService) StartDevice(ctx context.Context, id, userID primitive.ObjectID) error {
 	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
 	if err != nil {
@@ -322,32 +322,19 @@ func (s *DeviceLifecycleService) StartDevice(ctx context.Context, id, userID pri
 		)
 	}
 
-	// 发送启动命令到 Agent
-	agentResp, err := s.agentMgr.Client().StartDevice(ctx, device.AgentID, device.DeviceID)
-	if err != nil {
+	if err := s.agentMgr.Client().PublishCommand(ctx, device.AgentID, "device.start", map[string]string{"device_id": device.DeviceID}); err != nil {
 		return apperrors.ErrAgentUnavailable
 	}
 
-	// 检查 Agent 响应
-	if !agentResp.Success || agentResp.Error != "" {
-		errMsg := agentResp.Error
-		if errMsg == "" {
-			errMsg = "agent reported start failure"
-		}
-		device.Status = model.DeviceStatusError
-		device.UpdatedAt = time.Now()
-		_ = s.deviceRepo.Update(ctx, device)
-		return apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("设备启动失败: %s", errMsg))
-	}
-
-	// 更新设备状态
-	device.Status = model.DeviceStatusRunning
+	// 乐观更新状态为 starting，事件处理器稍后会更新为 running
 	now := time.Now()
+	device.Status = model.DeviceStatusStarting
 	device.StartedAt = &now
 	device.LastActive = now
 	device.UpdatedAt = now
+	_ = s.deviceRepo.Update(ctx, device)
 
-	return s.deviceRepo.Update(ctx, device)
+	return nil
 }
 
 // startDeviceInternal 内部启动设备方法（复用已获取的 device 和 user）
@@ -371,32 +358,21 @@ func (s *DeviceLifecycleService) startDeviceInternal(ctx context.Context, device
 		)
 	}
 
-	agentResp, err := s.agentMgr.Client().StartDevice(ctx, device.AgentID, device.DeviceID)
-	if err != nil {
+	if err := s.agentMgr.Client().PublishCommand(ctx, device.AgentID, "device.start", map[string]string{"device_id": device.DeviceID}); err != nil {
 		return apperrors.ErrAgentUnavailable
 	}
 
-	if !agentResp.Success || agentResp.Error != "" {
-		errMsg := agentResp.Error
-		if errMsg == "" {
-			errMsg = "agent reported start failure"
-		}
-		device.Status = model.DeviceStatusError
-		device.UpdatedAt = time.Now()
-		_ = s.deviceRepo.Update(ctx, device)
-		return apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("设备启动失败: %s", errMsg))
-	}
-
-	device.Status = model.DeviceStatusRunning
 	now := time.Now()
+	device.Status = model.DeviceStatusStarting
 	device.StartedAt = &now
 	device.LastActive = now
 	device.UpdatedAt = now
+	_ = s.deviceRepo.Update(ctx, device)
 
-	return s.deviceRepo.Update(ctx, device)
+	return nil
 }
 
-// StopDevice 停止设备
+// StopDevice 异步停止设备（即发即忘，不等待 Agent 响应）
 func (s *DeviceLifecycleService) StopDevice(ctx context.Context, id, userID primitive.ObjectID) error {
 	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
 	if err != nil {
@@ -407,28 +383,15 @@ func (s *DeviceLifecycleService) StopDevice(ctx context.Context, id, userID prim
 		return apperrors.ErrDeviceNotRunning
 	}
 
-	agentResp, err := s.agentMgr.Client().StopDevice(ctx, device.AgentID, device.DeviceID)
-	if err != nil {
+	if err := s.agentMgr.Client().PublishCommand(ctx, device.AgentID, "device.stop", map[string]string{"device_id": device.DeviceID}); err != nil {
 		return apperrors.ErrAgentUnavailable
 	}
 
-	if !agentResp.Success || agentResp.Error != "" {
-		errMsg := agentResp.Error
-		if errMsg == "" {
-			errMsg = "agent reported stop failure"
-		}
-		device.Status = model.DeviceStatusError
-		device.UpdatedAt = time.Now()
-		_ = s.deviceRepo.Update(ctx, device)
-		return apperrors.ErrAgentUnavailable.WithMessage(fmt.Sprintf("设备停止失败: %s", errMsg))
-	}
-
-	device.Status = model.DeviceStatusStopped
-	now := time.Now()
-	device.StoppedAt = &now
+	device.Status = model.DeviceStatusStopping
 	device.UpdatedAt = time.Now()
+	_ = s.deviceRepo.Update(ctx, device)
 
-	return s.deviceRepo.Update(ctx, device)
+	return nil
 }
 
 // RestartDevice 异步重启设备（即发即忘，不等待 Agent 响应）

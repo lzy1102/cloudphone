@@ -150,7 +150,7 @@ func (h *DeviceHandler) Start(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{
+	response.Accepted(c, gin.H{
 		"message": "设备启动中",
 	})
 }
@@ -169,7 +169,7 @@ func (h *DeviceHandler) Stop(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{
+	response.Accepted(c, gin.H{
 		"message": "设备停止中",
 	})
 }
@@ -245,7 +245,7 @@ func (h *DeviceHandler) BatchStart(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{
+	response.Accepted(c, gin.H{
 		"message": "批量启动中",
 	})
 }
@@ -274,7 +274,7 @@ func (h *DeviceHandler) BatchStop(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{
+	response.Accepted(c, gin.H{
 		"message": "批量停止中",
 	})
 }
