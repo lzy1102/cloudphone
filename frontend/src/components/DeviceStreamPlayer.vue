@@ -990,12 +990,10 @@ defineExpose({
 }
 .video-wrapper {
   position: relative;
-  width: 100%;
-  height: auto;
+  width: fit-content;
+  margin: 0 auto;
   border-radius: 8px;
   overflow: hidden;
-  display: flex;
-  justify-content: center;
 }
 .zoom-container {
   height: min(85vh, 960px);

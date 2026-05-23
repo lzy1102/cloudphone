@@ -58,8 +58,8 @@
       </template>
     </el-page-header>
 
-    <el-row :gutter="isMobile ? 0 : 20" class="content">
-      <el-col :xs="24" :sm="24" :md="16" :lg="16">
+    <div class="content" :class="{ 'is-mobile': isMobile }">
+      <div class="video-section">
         <el-card class="stream-card">
           <template #header>
             <div class="card-header">
@@ -112,10 +112,10 @@
           </div>
         </el-card>
 
-      </el-col>
+      </div>
 
       <!-- 右侧：设备信息 -->
-      <el-col :xs="24" :sm="24" :md="8" :lg="8">
+      <div class="info-section">
         <div id="color-picker-panel-target" class="color-picker-panel-target"></div>
 
         <el-card class="info-card">
@@ -187,8 +187,8 @@
           </template>
           <FileBrowser :device-id="deviceId" :table-height="300" />
         </el-card>
-      </el-col>
-    </el-row>
+      </div>
+    </div>
 
     <!-- 备份对话框 -->
     <el-dialog v-model="backupDialogVisible" title="创建备份" width="400px">
@@ -723,6 +723,30 @@ watch(deviceId, (newId, oldId) => {
 
 .content {
   margin-top: 20px;
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  align-items: flex-start;
+}
+
+.content.is-mobile {
+  flex-direction: column;
+  align-items: center;
+}
+
+.video-section {
+  flex: 0 0 auto;
+}
+
+.info-section {
+  flex: 0 0 auto;
+  min-width: 280px;
+  max-width: 380px;
+}
+
+.content.is-mobile .info-section {
+  width: 100%;
+  max-width: 100%;
 }
 
 .card-header {
@@ -842,6 +866,14 @@ watch(deviceId, (newId, oldId) => {
 
   .content {
     margin-top: 12px;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .info-section {
+    width: 100%;
+    max-width: 100%;
+    min-width: auto;
   }
 
   .stream-card :deep(.el-card__header) {
