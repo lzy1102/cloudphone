@@ -34,10 +34,10 @@
         </el-dropdown>
       </div>
       <div class="toolbar-center">
-        <el-radio-group v-model="gridSize" size="small">
-          <el-radio-button value="4">2x2</el-radio-button>
-          <el-radio-button value="9">3x3</el-radio-button>
-          <el-radio-button value="16">4x4</el-radio-button>
+        <el-radio-group v-model="columnsPerRow" size="small">
+          <el-radio-button :value="2">2列</el-radio-button>
+          <el-radio-button :value="3">3列</el-radio-button>
+          <el-radio-button :value="4">4列</el-radio-button>
         </el-radio-group>
       </div>
       <div class="toolbar-right">
@@ -230,9 +230,6 @@
         </el-table>
         <div class="selected-info">
           已选择 {{ selectedNewDevices.length }} 个设备
-          <span v-if="selectedNewDevices.length + deviceStates.size > maxDevices" class="warning">
-            (超出最大限制 {{ maxDevices }} 个)
-          </span>
         </div>
       </div>
       <template #footer>
@@ -240,7 +237,7 @@
         <el-button
           type="primary"
           @click="confirmAddDevices"
-          :disabled="selectedNewDevices.length === 0 || selectedNewDevices.length + deviceStates.size > maxDevices"
+          :disabled="selectedNewDevices.length === 0"
         >
           确认添加
         </el-button>
@@ -281,9 +278,8 @@ interface DeviceState {
   error?: string
 }
 
-// Grid size
-const gridSize = ref<4 | 9 | 16>(4)
-const maxDevices = computed(() => gridSize.value)
+// Columns per row
+const columnsPerRow = ref(2)
 
 // Device states
 const deviceStates = reactive<Map<string, DeviceState>>(new Map())
@@ -307,12 +303,8 @@ const availableDevices = ref<Device[]>([])
 const loadingDevices = ref(false)
 const selectedNewDevices = ref<Device[]>([])
 
-// Grid class
-const gridClass = computed(() => {
-  if (gridSize.value === 4) return 'grid-2x2'
-  if (gridSize.value === 9) return 'grid-3x3'
-  return 'grid-4x4'
-})
+// Grid class - dynamic columns
+const gridClass = computed(() => `grid-cols-${columnsPerRow.value}`)
 
 // 预览尺寸由aspect-ratio自动调整
 
@@ -345,12 +337,6 @@ function handleSelectionChange(selection: Device[]){
 // Confirm add devices
 async function confirmAddDevices(){
   if (selectedNewDevices.value.length === 0) return
-
-  const totalDevices = deviceStates.size + selectedNewDevices.value.length
-  if (totalDevices > maxDevices){
-    ElMessage.warning(`最多同时查看 ${maxDevices} 个设备`)
-    return
-  }
 
   deviceSelectorVisible.value = false
 
@@ -828,18 +814,18 @@ async function confirmPushFromLib() {
   gap: 16px;
   overflow: auto;
   align-content: start;
-  grid-auto-rows: 1fr;
+  align-items: start;
 }
 
-.grid-2x2{
+.grid-cols-2{
   grid-template-columns: repeat(2, 1fr);
 }
 
-.grid-3x3{
+.grid-cols-3{
   grid-template-columns: repeat(3, 1fr);
 }
 
-.grid-4x4{
+.grid-cols-4{
   grid-template-columns: repeat(4, 1fr);
 }
 

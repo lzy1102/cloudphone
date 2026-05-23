@@ -278,7 +278,7 @@ export class VideoStreamPlayer {
       this._videoHeight = frame.height
       if (this._canvas) {
         if (this._preview) {
-          const maxW = 360
+          const maxW = 600
           const scale = maxW / frame.width
           this._canvas.width = maxW
           this._canvas.height = Math.round(frame.height * scale)

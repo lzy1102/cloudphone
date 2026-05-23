@@ -1,6 +1,7 @@
 <template>
   <div
     class="preview-player"
+    :style="previewStyle"
     ref="containerRef"
     @mousedown="onMouseDown"
     @mousemove="onMouseMove"
@@ -18,6 +19,7 @@
         ref="canvasRef"
         class="preview-canvas"
         :class="{ 'video-fade-in': firstFrameRendered }"
+        data-object-fit="contain"
         v-show="connected"
       />
     </div>
@@ -98,6 +100,15 @@ const firstFrameRendered = ref(false)
 
 const fps = ref(0)
 const latency = ref(0)
+const playerVideoWidth = ref(0)
+const playerVideoHeight = ref(0)
+
+const previewStyle = computed(() => {
+  if (playerVideoWidth.value > 0 && playerVideoHeight.value > 0) {
+    return { aspectRatio: `${playerVideoWidth.value} / ${playerVideoHeight.value}` }
+  }
+  return {}
+})
 
 let player: VideoStreamPlayer | null = null
 let isUnmounted = false
@@ -191,6 +202,10 @@ function connect() {
   player.on('stats', (stats: StreamStats) => {
     fps.value = stats.fps
     latency.value = Math.round(stats.latency)
+    if (stats.videoWidth && stats.videoHeight) {
+      playerVideoWidth.value = stats.videoWidth
+      playerVideoHeight.value = stats.videoHeight
+    }
   })
 
   player.connect({
@@ -416,7 +431,7 @@ defineExpose({
 .preview-player {
   position: relative;
   width: 100%;
-  height: 100%;
+  aspect-ratio: 9 / 16;
   background: #f0f2f5;
   border-radius: 4px;
   overflow: hidden;
@@ -440,7 +455,6 @@ defineExpose({
 .preview-canvas {
   width: 100%;
   height: 100%;
-  object-fit: contain;
   opacity: 0;
   transition: opacity 0.4s ease;
 }

@@ -654,9 +654,10 @@ onMounted(() => {
   if (isAdmin.value) {
     fetchBackups()
   }
-  if (tour.shouldShow()) {
-    setTimeout(() => tour.startTour(), 800)
-  }
+  // 新手引导已禁用
+  // if (tour.shouldShow()) {
+  //   setTimeout(() => tour.startTour(), 800)
+  // }
 })
 
 const pushFromLibVisible = ref(false)
