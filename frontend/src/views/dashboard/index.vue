@@ -217,6 +217,8 @@ import { deviceApi } from '@/api'
 import { backupApi } from '@/api/backup'
 import { billingApi } from '@/api/billing'
 import dayjs from 'dayjs'
+import relativeTime from 'dayjs/plugin/relativeTime'
+dayjs.extend(relativeTime)
 
 const router = useRouter()
 const userStore = useUserStore()
