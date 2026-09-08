@@ -15,15 +15,15 @@ import (
 // Session 会话，管理一对连接
 // 元数据从 JWT 解析，不在此存储
 type Session struct {
-	ID            string            // 会话 ID (从 JWT)
-	DeviceID      string            // 设备 ID (从 JWT)
-	UserID        string            // 用户 ID (从 JWT, 可能为空)
-	AgentID       string            // Agent ID (从 JWT, 可能为空)
-	UserConn      *UserConnection   // 用户连接（最多一个）
-	AgentConn     *AgentConnection  // Agent 连接
-	CreatedAt     time.Time         // 创建时间
-	ExpiresAt     time.Time         // 过期时间
-	UserConnected bool              // 用户是否已连接
+	ID            string           // 会话 ID (从 JWT)
+	DeviceID      string           // 设备 ID (从 JWT)
+	UserID        string           // 用户 ID (从 JWT, 可能为空)
+	AgentID       string           // Agent ID (从 JWT, 可能为空)
+	UserConn      *UserConnection  // 用户连接（最多一个）
+	AgentConn     *AgentConnection // Agent 连接
+	CreatedAt     time.Time        // 创建时间
+	ExpiresAt     time.Time        // 过期时间
+	UserConnected bool             // 用户是否已连接
 }
 
 // UserConnection 用户 WebSocket 连接
@@ -82,6 +82,7 @@ type HubStats struct {
 	totalBytesRecv   int64
 	totalMessagesIn  int64
 	totalMessagesOut int64
+	totalDropped     int64 // 缓冲满主动丢弃的消息数
 }
 
 // NewHub 创建 Hub
@@ -459,6 +460,8 @@ func (h *Hub) RouteToAgent(sessionID string, data []byte) bool {
 }
 
 // RouteToUser 路由消息到用户
+// 缓冲满时平滑追帧：只丢弃最旧帧、保留最新的若干帧，
+// 避免原来一次性清空整个队列导致的画面跳跃
 func (h *Hub) RouteToUser(sessionID string, data []byte) bool {
 	if session, ok := h.GetSession(sessionID); ok {
 		if session.UserConn != nil {
@@ -467,23 +470,51 @@ func (h *Hub) RouteToUser(sessionID string, data []byte) bool {
 				h.recordBytesSent(len(data))
 				return true
 			default:
-				// 缓冲满时，清空整个缓冲队列以腾出空间
+				// keepLatest 必须小于缓冲容量，否则腾位后仍放不下新帧
+				keepLatest := 2
+				if c := cap(session.UserConn.Send); c-1 < keepLatest {
+					keepLatest = c - 1
+				}
+				if keepLatest < 0 {
+					keepLatest = 0
+				}
+				// 取出积压的旧帧，只保留最新的 keepLatest 帧
+				var queued [][]byte
 				drained := 0
 				for {
 					select {
-					case <-session.UserConn.Send:
+					case m := <-session.UserConn.Send:
+						queued = append(queued, m)
 						drained++
 					default:
-						goto trySend
+						goto compact
 					}
 				}
-			trySend:
+			compact:
+				start := len(queued) - keepLatest
+				if start < 0 {
+					start = 0
+				}
+				dropped := start
+				for _, m := range queued[start:] {
+					session.UserConn.Send <- m // 刚腾空，必定成功
+				}
+				if dropped > 0 {
+					h.recordDropped(dropped)
+				}
 				select {
 				case session.UserConn.Send <- data:
 					h.recordBytesSent(len(data))
+					if drained > keepLatest {
+						h.log.Debug("User catch-up: dropped stale frames",
+							zap.String("session_id", sessionID),
+							zap.Int("dropped", dropped),
+							zap.Int("kept", len(queued)-start),
+						)
+					}
 					return true
 				default:
-					h.log.Warn("User send buffer full after drain",
+					h.log.Warn("User send buffer full after compact",
 						zap.String("session_id", sessionID),
 						zap.Int("drained", drained),
 					)
@@ -506,6 +537,12 @@ func (h *Hub) recordBytesSent(n int) {
 	h.stats.mu.Lock()
 	h.stats.totalBytesSent += int64(n)
 	h.stats.totalMessagesOut++
+	h.stats.mu.Unlock()
+}
+
+func (h *Hub) recordDropped(n int) {
+	h.stats.mu.Lock()
+	h.stats.totalDropped += int64(n)
 	h.stats.mu.Unlock()
 }
 
@@ -544,5 +581,6 @@ func (h *Hub) GetStats() map[string]interface{} {
 		"bytes_recv":      h.stats.totalBytesRecv,
 		"messages_in":     h.stats.totalMessagesIn,
 		"messages_out":    h.stats.totalMessagesOut,
+		"dropped":         h.stats.totalDropped,
 	}
 }

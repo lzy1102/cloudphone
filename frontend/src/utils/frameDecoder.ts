@@ -38,9 +38,7 @@ export interface FrameDecoderConfig {
   maxLatency: number         // 最大可接受延迟 (ms)
   enableDropping: boolean    // 是否启用智能丢帧
   monitorStats: boolean      // 是否启用性能监控
-  maxBufferSize: number      // 最大帧缓冲数量
   usePerformanceNow: boolean // 使用 performance.now() 获得更精确时间戳
-  enableFrameBuffer: boolean // 启用智能帧缓冲
 }
 
 /**
@@ -51,9 +49,7 @@ const DEFAULT_CONFIG: FrameDecoderConfig = {
   maxLatency: appConfig.decoder.maxLatency,
   enableDropping: true,
   monitorStats: true,
-  maxBufferSize: appConfig.decoder.maxBufferSize,
   usePerformanceNow: true,
-  enableFrameBuffer: false,  // 暂时禁用，等待进一步测试
 }
 
 /**
@@ -99,9 +95,6 @@ export class FrameDecoder {
   private decodeQueueSize = 0
   private readonly maxDecodeQueueSize = 10
 
-  // 帧缓冲集成
-  private frameBuffer: SmartFrameBuffer | null = null
-
   private _firstFrameLocalTime: number = 0
   private _firstFrameServerTime: number = 0
 
@@ -121,15 +114,6 @@ export class FrameDecoder {
       throw new Error('Failed to get 2D context')
     }
     this.ctx = ctx
-
-    // 创建智能帧缓冲（如果启用）
-    if (this.config.enableFrameBuffer) {
-      this.frameBuffer = new SmartFrameBuffer(
-        this.config.targetLatency,
-        this.config.maxLatency,
-        this.config.maxBufferSize
-      )
-    }
 
     // 不在构造函数中初始化解码器，等待检测到实际的编解码器
     console.log('[FrameDecoder] Initialized, waiting for codec detection from first keyframe')
@@ -752,187 +736,7 @@ export class FrameDecoder {
   }
 }
 
-/**
- * 智能帧缓冲 - 基于延迟的动态缓冲
- */
-export class SmartFrameBuffer {
-  private buffer: VideoFrame[] = []
-  private readonly targetLatency: number
-  private readonly maxLatency: number
-  private readonly maxBufferSize: number
 
-  // 统计
-  private stats = {
-    totalPushed: 0,
-    totalDropped: 0,
-    totalReturned: 0,
-  }
-
-  constructor(targetLatency: number = 30, maxLatency: number = 50, maxBufferSize: number = 4) {
-    this.targetLatency = targetLatency
-    this.maxLatency = maxLatency
-    this.maxBufferSize = maxBufferSize
-  }
-
-  /**
-   * 添加帧到缓冲
-   * 返回 true 表示帧被接受，false 表示帧被丢弃
-   */
-  push(frame: VideoFrame): boolean {
-    this.stats.totalPushed++
-
-    const now = Date.now()
-    const frameLatency = now - frame.timestamp
-
-    // 丢弃超过最大延迟的帧
-    if (frameLatency > this.maxLatency) {
-      this.stats.totalDropped++
-      return false
-    }
-
-    // 添加到缓冲
-    this.buffer.push(frame)
-
-    // 智能清理：保持缓冲区在目标延迟范围内
-    this.pruneBuffer(now)
-
-    // 限制缓冲区大小
-    if (this.buffer.length > this.maxBufferSize) {
-      // 移除最旧的帧
-      this.buffer.shift()
-    }
-
-    return true
-  }
-
-  /**
-   * 智能清理缓冲区
-   */
-  private pruneBuffer(now: number): void {
-    // 从最旧的帧开始检查
-    while (this.buffer.length > 1) {
-      const oldest = this.buffer[0]
-      const age = now - oldest.timestamp
-
-      // 如果最旧的帧在目标延迟内，停止清理
-      if (age <= this.targetLatency) {
-        break
-      }
-
-      // 如果有多帧且最旧的帧超过目标延迟，丢弃它
-      if (this.buffer.length > 1) {
-        this.buffer.shift()
-        this.stats.totalDropped++
-      } else {
-        // 只剩一帧时保留
-        break
-      }
-    }
-  }
-
-  /**
-   * 获取最新帧（不移除）
-   */
-  peek(): VideoFrame | undefined {
-    return this.buffer[this.buffer.length - 1]
-  }
-
-  /**
-   * 获取并移除最新帧
-   */
-  pop(): VideoFrame | undefined {
-    const frame = this.buffer.pop()
-    if (frame) {
-      this.stats.totalReturned++
-    }
-    return frame
-  }
-
-  /**
-   * 获取最适合渲染的帧
-   * 策略：返回最新的、但不超过目标延迟太多的帧
-   */
-  getBestFrame(): VideoFrame | undefined {
-    if (this.buffer.length === 0) return undefined
-
-    const now = Date.now()
-
-    // 检查最新帧
-    const latest = this.buffer[this.buffer.length - 1]
-    const latestAge = now - latest.timestamp
-
-    // 如果最新帧在目标延迟内，直接返回
-    if (latestAge <= this.targetLatency) {
-      return this.buffer.pop()
-    }
-
-    // 如果最新帧超过目标延迟，但只有一帧，也返回
-    if (this.buffer.length === 1) {
-      return this.buffer.pop()
-    }
-
-    // 有多帧且最新帧较旧，跳过一些中间帧返回最新的
-    // 保留最旧的一帧作为后备
-    while (this.buffer.length > 1) {
-      this.buffer.shift()
-      this.stats.totalDropped++
-    }
-
-    return this.buffer.pop()
-  }
-
-  /**
-   * 清空缓冲
-   */
-  clear(): void {
-    this.buffer = []
-  }
-
-  /**
-   * 获取缓冲大小
-   */
-  size(): number {
-    return this.buffer.length
-  }
-
-  /**
-   * 获取延迟（最新帧与当前时间的差）
-   */
-  getLatency(): number {
-    const latest = this.peek()
-    if (!latest) return 0
-    return Date.now() - latest.timestamp
-  }
-
-  /**
-   * 获取统计信息
-   */
-  getStats() {
-    return {
-      ...this.stats,
-      bufferSize: this.buffer.length,
-      latency: this.getLatency(),
-      dropRate: this.stats.totalPushed > 0
-        ? this.stats.totalDropped / this.stats.totalPushed
-        : 0,
-    }
-  }
-
-  /**
-   * 重置统计
-   */
-  resetStats(): void {
-    this.stats = {
-      totalPushed: 0,
-      totalDropped: 0,
-      totalReturned: 0,
-    }
-  }
-}
-
-/**
- * Canvas 渲染器 - 直接渲染图像数据
- */
 export class CanvasRenderer {
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
@@ -1009,66 +813,5 @@ export class CanvasRenderer {
    */
   toDataURL(format: string = 'image/png', quality: number = 0.92): string {
     return this.canvas.toDataURL(format, quality)
-  }
-}
-
-/**
- * 帧缓冲管理器 - 处理帧缓冲和同步
- */
-export class FrameBuffer {
-  private buffer: VideoFrame[] = []
-  private maxSize: number
-
-  constructor(maxSize: number = 3) {
-    this.maxSize = maxSize
-  }
-
-  /**
-   * 添加帧到缓冲
-   */
-  push(frame: VideoFrame): void {
-    this.buffer.push(frame)
-
-    // 超出最大数量，移除最旧的帧
-    if (this.buffer.length > this.maxSize) {
-      this.buffer.shift()
-    }
-  }
-
-  /**
-   * 获取最新帧
-   */
-  pop(): VideoFrame | undefined {
-    return this.buffer.pop()
-  }
-
-  /**
-   * 获取最新帧（不移除）
-   */
-  peek(): VideoFrame | undefined {
-    return this.buffer[this.buffer.length - 1]
-  }
-
-  /**
-   * 清空缓冲
-   */
-  clear(): void {
-    this.buffer = []
-  }
-
-  /**
-   * 获取缓冲大小
-   */
-  size(): number {
-    return this.buffer.length
-  }
-
-  /**
-   * 获取延迟（最新帧与当前时间的差）
-   */
-  getLatency(): number {
-    const latest = this.peek()
-    if (!latest) return 0
-    return Date.now() - latest.timestamp
   }
 }

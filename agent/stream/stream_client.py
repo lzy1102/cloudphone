@@ -23,6 +23,50 @@ from core.nats_client import nats_client
 from core.config import get_settings
 
 
+# 拥塞自适应参数：发送延迟 EWMA 超过阈值则收紧背压，恢复后放开
+CONGESTION_SLOW_SEND_S = 0.066  # 单帧发送耗时超过 66ms 记一次 slow（约 2 帧@30fps）
+CONGESTION_ENTER_COUNT = 5       # 连续 slow 5 次进入拥塞
+CONGESTION_EXIT_COUNT = 30       # 连续正常 30 次退出拥塞
+CONGESTION_EWMA_ALPHA = 0.2
+BASE_MAX_PENDING = 5             # 正常背压阈值
+CONGESTED_MAX_PENDING = 2        # 拥塞背压阈值（更早丢 P 帧追延迟）
+
+
+def _apply_congestion_sample(conn, latency_s: float) -> None:
+    """按单帧发送耗时更新拥塞状态（纯逻辑，可单测）.
+
+    关键帧永不丢是发送侧保证的，这里只调背压阈值：拥塞时更早丢 P 帧，
+    把带宽让给后面的关键帧，避免越积越卡。
+    """
+    ewma = conn._send_latency_ewma
+    conn._send_latency_ewma = (
+        latency_s if ewma <= 0
+        else (1 - CONGESTION_EWMA_ALPHA) * ewma + CONGESTION_EWMA_ALPHA * latency_s
+    )
+    if latency_s > CONGESTION_SLOW_SEND_S:
+        conn._consec_slow += 1
+        conn._consec_fast = 0
+    else:
+        conn._consec_fast += 1
+        conn._consec_slow = 0
+    if not conn._congested and conn._consec_slow >= CONGESTION_ENTER_COUNT:
+        conn._congested = True
+        conn._effective_max_pending = CONGESTED_MAX_PENDING
+        logger.warning(
+            f"[CONGESTION] 设备 {conn.device_id} 进入拥塞 "
+            f"(发送延迟EWMA={conn._send_latency_ewma * 1000:.1f}ms)，"
+            f"背压阈值 {BASE_MAX_PENDING}->{CONGESTED_MAX_PENDING}"
+        )
+    elif conn._congested and conn._consec_fast >= CONGESTION_EXIT_COUNT:
+        conn._congested = False
+        conn._effective_max_pending = BASE_MAX_PENDING
+        logger.info(
+            f"[CONGESTION] 设备 {conn.device_id} 拥塞恢复 "
+            f"(发送延迟EWMA={conn._send_latency_ewma * 1000:.1f}ms)，"
+            f"背压阈值恢复 {BASE_MAX_PENDING}"
+        )
+
+
 @dataclass
 class StreamConnection:
     """Stream connection state - 低延迟优化版本"""
@@ -49,6 +93,13 @@ class StreamConnection:
     _pending_frame_count: int = 0  # 当前待发送帧计数
     _pending_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _dropped_frames: int = 0  # 统计丢弃的帧数
+
+    # 拥塞自适应状态（见 _apply_congestion_sample）
+    _send_latency_ewma: float = 0.0  # 单帧发送耗时 EWMA（秒）
+    _congested: bool = False
+    _consec_slow: int = 0
+    _consec_fast: int = 0
+    _effective_max_pending: int = 5  # 动态背压阈值（拥塞时收紧到 2）
 
     # 重连参数
     _retry_count: int = 0  # 当前重试次数
@@ -364,19 +415,26 @@ class StreamServerClient:
                 return
 
             try:
-                # 背压控制：检查待发送帧数
+                # 背压控制：检查待发送帧数（拥塞时阈值自动收紧）
+                # drop_late_frames=False 时关闭主动丢帧（保画质，延迟会涨）
+                pending_limit = (
+                    conn._effective_max_pending if conn.drop_late_frames
+                    else 10 ** 9
+                )
                 async with conn._pending_lock:
-                    if conn._pending_frame_count >= conn.max_pending_frames:
+                    if conn._pending_frame_count >= pending_limit:
                         # 队列已满，丢弃非关键帧 (config帧和keyframe不丢弃)
                         if not frame.is_keyframe and not frame.is_config:
                             backpressure_drops += 1
                             conn._dropped_frames += 1
                             if backpressure_drops <= 5 or backpressure_drops % 50 == 0:
                                 logger.warning(f"[BACKPRESSURE] 背压丢帧 #{backpressure_drops} "
-                                             f"(队列深度: {conn._pending_frame_count})")
+                                             f"(队列深度: {conn._pending_frame_count}, "
+                                             f"阈值: {pending_limit}, "
+                                             f"拥塞: {conn._congested})")
                             return
                         # 关键帧必须发送，但清空部分队列
-                        elif conn._pending_frame_count > conn.max_pending_frames * 2:
+                        elif conn._pending_frame_count > pending_limit * 2:
                             logger.warning(f"[BACKPRESSURE] 队列过深 ({conn._pending_frame_count}), "
                                          f"强制清空非关键帧位置")
                             # 等待队列排空
@@ -419,8 +477,10 @@ class StreamServerClient:
                     conn._last_keyframe = message
                     conn._last_keyframe_time = current_time
 
-                # 非阻塞发送
+                # 非阻塞发送（计时 feeding 拥塞自适应）
+                send_start = time.monotonic()
                 await conn.websocket.send_bytes(message)
+                _apply_congestion_sample(conn, time.monotonic() - send_start)
 
                 # 发送成功，减少待发送计数
                 async with conn._pending_lock:
@@ -1140,6 +1200,10 @@ class StreamServerClient:
                     # 新增背压统计
                     "pending_frames": conn._pending_frame_count,
                     "dropped_frames": conn._dropped_frames,
+                    # 拥塞自适应状态
+                    "congested": conn._congested,
+                    "send_latency_ms": round(conn._send_latency_ewma * 1000, 1),
+                    "effective_max_pending": conn._effective_max_pending,
                 }
             return {"device_id": device_id, "connected": False}
 

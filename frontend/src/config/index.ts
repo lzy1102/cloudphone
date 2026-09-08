@@ -69,7 +69,6 @@ export const appConfig = {
   decoder: {
     targetLatency: 30,
     maxLatency: 50,
-    maxBufferSize: 4,
   },
 } as const
 

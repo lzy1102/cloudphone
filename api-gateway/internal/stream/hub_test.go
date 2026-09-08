@@ -731,6 +731,8 @@ func TestHub_SessionExpiration(t *testing.T) {
 }
 
 // TestHub_BufferOverflow 测试缓冲区溢出处理
+// 平滑追帧语义：缓冲满时只丢最旧帧、保留最新 1 帧（cap=2 时 keep=cap-1），
+// 路由恒成功，dropped 计数累计，被保留的是最新的帧
 func TestHub_BufferOverflow(t *testing.T) {
 	hub := NewHub(zap.NewNop(), nil)
 	sessionMgr := jwt.NewSessionManager("test-secret", "cloudphone-test", 5*time.Minute)
@@ -773,9 +775,19 @@ func TestHub_BufferOverflow(t *testing.T) {
 		}
 	}
 
-	// 部分消息应该成功，部分应该失败
-	assert.Greater(t, successCount, 0, "Some messages should succeed")
-	assert.Less(t, successCount, 10, "Some messages should fail due to buffer overflow")
+	// 平滑追帧下路由恒成功（旧帧被丢弃让位）
+	assert.Equal(t, 10, successCount, "All routes should succeed with smooth catch-up")
+
+	// 每次 compact 丢 1 帧：前 2 次填满，后 8 次各 compact 一次
+	stats := hub.GetStats()
+	assert.Equal(t, int64(8), stats["dropped"], "Should have dropped 8 stale frames")
+
+	// 通道里留的是最新的两帧
+	assert.Equal(t, 2, len(userConn.Send))
+	first := <-userConn.Send
+	second := <-userConn.Send
+	assert.Equal(t, []byte{8}, first, "Should keep latest frames in order")
+	assert.Equal(t, []byte{9}, second, "Newest frame should be last")
 }
 
 // TestHub_GetAgentSession 测试获取 Agent 会话
