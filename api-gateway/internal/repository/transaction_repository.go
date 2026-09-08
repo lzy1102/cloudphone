@@ -76,6 +76,22 @@ func (r *TransactionRepository) FindByUserID(ctx context.Context, userID primiti
 	return r.List(ctx, filter, page, pageSize)
 }
 
+// FindByUserIDFiltered 查找用户的交易记录（支持日期过滤，前端日期筛选用）
+func (r *TransactionRepository) FindByUserIDFiltered(ctx context.Context, userID primitive.ObjectID, page, pageSize int64, start, end *time.Time) ([]*model.Transaction, int64, error) {
+	filter := bson.M{"user_id": userID}
+	if start != nil || end != nil {
+		created := bson.M{}
+		if start != nil {
+			created["$gte"] = *start
+		}
+		if end != nil {
+			created["$lte"] = *end
+		}
+		filter["created_at"] = created
+	}
+	return r.List(ctx, filter, page, pageSize)
+}
+
 // FindByType 按类型查找交易
 func (r *TransactionRepository) FindByType(ctx context.Context, userID primitive.ObjectID, txType string, page, pageSize int64) ([]*model.Transaction, int64, error) {
 	filter := bson.M{

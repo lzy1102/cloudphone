@@ -55,13 +55,28 @@ func (h *BillingHandler) UpdateSettings(c *gin.Context) {
 	response.Success(c, nil)
 }
 
+// GetSettings 获取计费设置
+func (h *BillingHandler) GetSettings(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+
+	settings, err := h.billingService.GetSettings(c.Request.Context(), userID)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, settings)
+}
+
 // GetTransactions 获取交易记录
 func (h *BillingHandler) GetTransactions(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 
 	var req struct {
-		Page     int64 `form:"page" binding:"min=1"`
-		PageSize int64 `form:"page_size" binding:"min=1,max=100"`
+		Page      int64  `form:"page" binding:"min=1"`
+		PageSize  int64  `form:"page_size" binding:"min=1,max=100"`
+		StartDate string `form:"start_date"`
+		EndDate   string `form:"end_date"`
 	}
 	if err := c.ShouldBindQuery(&req); err != nil {
 		response.BadRequest(c, "参数错误: "+err.Error())
@@ -75,7 +90,21 @@ func (h *BillingHandler) GetTransactions(c *gin.Context) {
 		req.PageSize = 20
 	}
 
-	transactions, total, err := h.billingService.GetTransactions(c.Request.Context(), userID, req.Page, req.PageSize)
+	var start, end *time.Time
+	if req.StartDate != "" {
+		if t, err := time.Parse("2006-01-02", req.StartDate); err == nil {
+			start = &t
+		}
+	}
+	if req.EndDate != "" {
+		if t, err := time.Parse("2006-01-02", req.EndDate); err == nil {
+			// 结束日期含当天：放到当天 23:59:59
+			e := t.Add(24*time.Hour - time.Second)
+			end = &e
+		}
+	}
+
+	transactions, total, err := h.billingService.GetTransactions(c.Request.Context(), userID, req.Page, req.PageSize, start, end)
 	if err != nil {
 		response.Error(c, err)
 		return

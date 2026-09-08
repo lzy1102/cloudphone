@@ -78,14 +78,12 @@ export interface QuotaPurchaseResponse {
 }
 
 export interface BillingSession {
-  id: string
-  user_id: string
+  session_id: string
   device_id: string
-  start_time: string
-  end_time?: string
-  duration_minutes: number
-  cost_minutes: number
-  status: 'active' | 'completed' | 'interrupted'
+  status: string
+  started_at: string
+  ended_at?: string
+  duration_min: number
 }
 
 export interface SubUser {

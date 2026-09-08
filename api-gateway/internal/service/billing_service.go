@@ -12,6 +12,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.uber.org/zap"
 )
 
@@ -51,15 +52,30 @@ type UpdateSettingsRequest struct {
 	LowBalanceThreshold int  `json:"low_balance_threshold"`
 }
 
-// UpdateSettings 更新计费设置
+// UpdateSettings 更新计费设置（真实持久化到 users.billing_settings）
 func (s *BillingService) UpdateSettings(ctx context.Context, userID primitive.ObjectID, req *UpdateSettingsRequest) error {
-	// TODO: 保存计费设置到用户配置
-	return nil
+	return s.userRepo.UpdateBillingSettings(ctx, userID, &model.BillingSettings{
+		AutoStopOnEmpty:     req.AutoStopOnEmpty,
+		LowBalanceAlert:     req.LowBalanceAlert,
+		LowBalanceThreshold: req.LowBalanceThreshold,
+	})
 }
 
-// GetTransactions 获取交易记录
-func (s *BillingService) GetTransactions(ctx context.Context, userID primitive.ObjectID, page, pageSize int64) ([]*model.Transaction, int64, error) {
-	return s.transactionRepo.FindByUserID(ctx, userID, page, pageSize)
+// GetSettings 获取计费设置（未设置过返回零值默认）
+func (s *BillingService) GetSettings(ctx context.Context, userID primitive.ObjectID) (*model.BillingSettings, error) {
+	user, err := s.userRepo.FindByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if user.BillingSettings == nil {
+		return &model.BillingSettings{}, nil
+	}
+	return user.BillingSettings, nil
+}
+
+// GetTransactions 获取交易记录（支持日期过滤）
+func (s *BillingService) GetTransactions(ctx context.Context, userID primitive.ObjectID, page, pageSize int64, start, end *time.Time) ([]*model.Transaction, int64, error) {
+	return s.transactionRepo.FindByUserIDFiltered(ctx, userID, page, pageSize, start, end)
 }
 
 // GetUsage 获取使用统计
@@ -82,27 +98,83 @@ func (s *BillingService) GetUsage(ctx context.Context, userID primitive.ObjectID
 	}, nil
 }
 
-// GetSessions 获取使用会话
-func (s *BillingService) GetSessions(ctx context.Context, userID primitive.ObjectID, page, pageSize int64) ([]*model.UsageSession, int64, error) {
-	// TODO: 实现获取使用会话
-	return []*model.UsageSession{}, 0, nil
+// SessionUsageVO 使用会话视图（读 event-processor 落的 sessions 表）
+type SessionUsageVO struct {
+	SessionID   string     `json:"session_id"`
+	DeviceID    string     `json:"device_id"`
+	Status      string     `json:"status"`
+	StartedAt   time.Time  `json:"started_at"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
+	DurationMin int64      `json:"duration_min"`
 }
 
-// DeductUsage 扣除使用时长
-func (s *BillingService) DeductUsage(ctx context.Context, userID primitive.ObjectID, minutes int64, deviceID primitive.ObjectID, description string) error {
-	// 获取用户
-	user, err := s.userRepo.FindByID(ctx, userID)
+// GetSessions 获取使用会话（按用户聚合 sessions 表；db 未注入时返回空）
+func (s *BillingService) GetSessions(ctx context.Context, userID primitive.ObjectID, page, pageSize int64) ([]*SessionUsageVO, int64, error) {
+	if s.db == nil {
+		return []*SessionUsageVO{}, 0, nil
+	}
+	collection := s.db.Collection("sessions")
+	filter := bson.M{"user_id": userID.Hex()}
+
+	total, err := collection.CountDocuments(ctx, filter)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
-
-	// 检查余额
-	if user.Balance.Minutes < int(minutes) {
-		return apperrors.ErrInsufficientBalance
+	if page < 1 {
+		page = 1
 	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	cursor, err := collection.Find(ctx, filter,
+		options.Find().
+			SetSort(bson.D{{Key: "started_at", Value: -1}}).
+			SetSkip((page-1)*pageSize).
+			SetLimit(pageSize))
+	if err != nil {
+		return nil, 0, err
+	}
+	defer cursor.Close(ctx)
 
-	// 扣除余额
-	if err := s.userRepo.UpdateBalance(ctx, userID, -minutes); err != nil {
+	now := time.Now()
+	var out []*SessionUsageVO
+	for cursor.Next(ctx) {
+		var doc struct {
+			SessionID string     `bson:"session_id"`
+			DeviceID  string     `bson:"device_id"`
+			Status    string     `bson:"status"`
+			StartedAt time.Time  `bson:"started_at"`
+			EndedAt   *time.Time `bson:"ended_at"`
+		}
+		if err := cursor.Decode(&doc); err != nil {
+			continue
+		}
+		end := now
+		if doc.EndedAt != nil {
+			end = *doc.EndedAt
+		}
+		out = append(out, &SessionUsageVO{
+			SessionID:   doc.SessionID,
+			DeviceID:    doc.DeviceID,
+			Status:      doc.Status,
+			StartedAt:   doc.StartedAt,
+			EndedAt:     doc.EndedAt,
+			DurationMin: int64(end.Sub(doc.StartedAt).Minutes()),
+		})
+	}
+	if out == nil {
+		out = []*SessionUsageVO{}
+	}
+	return out, total, nil
+}
+
+// DeductUsage 扣除使用时长（原子：校验+扣减一次完成，不过透支）
+//
+// 记账失败会把余额补回去并返回错误，不再静默丢账。
+func (s *BillingService) DeductUsage(ctx context.Context, userID primitive.ObjectID, minutes int64, deviceID primitive.ObjectID, description string) error {
+	// 原子扣减（余额不足直接返回 ErrInsufficientBalance）
+	newBalance, err := s.userRepo.DeductBalance(ctx, userID, minutes)
+	if err != nil {
 		return err
 	}
 
@@ -111,13 +183,23 @@ func (s *BillingService) DeductUsage(ctx context.Context, userID primitive.Objec
 		UserID:      userID,
 		Type:        model.TransactionTypeExpense,
 		Amount:      minutes,
-		Balance:     int64(user.Balance.Minutes) - minutes,
+		Balance:     newBalance,
 		Description: description,
 		RelatedID:   deviceID,
 		RelatedType: model.RelatedTypeDevice,
 	}
 
-	return s.transactionRepo.Create(ctx, transaction)
+	if err := s.transactionRepo.Create(ctx, transaction); err != nil {
+		// 记账失败：补偿余额后返回原错
+		if rbErr := s.userRepo.CompensateBalance(ctx, userID, minutes); rbErr != nil {
+			zap.L().Error("Failed to compensate balance after ledger failure",
+				zap.String("user_id", userID.Hex()),
+				zap.Int64("minutes", minutes),
+				zap.Error(rbErr))
+		}
+		return err
+	}
+	return nil
 }
 
 // GiftBalance 赠送时长（代理商给子用户）
@@ -205,7 +287,11 @@ func (s *BillingService) giftBalanceFallback(ctx context.Context, parentID, chil
 	}
 
 	if err := s.userRepo.UpdateBalance(ctx, childID, minutes); err != nil {
-		_ = s.userRepo.UpdateBalance(ctx, parentID, minutes)
+		if rbErr := s.userRepo.UpdateBalance(ctx, parentID, minutes); rbErr != nil {
+			zap.L().Error("Failed to rollback parent balance after gift failure",
+				zap.String("parent_id", parentID.Hex()),
+				zap.Error(rbErr))
+		}
 		return err
 	}
 
@@ -219,7 +305,10 @@ func (s *BillingService) giftBalanceFallback(ctx context.Context, parentID, chil
 		RelatedType: model.RelatedTypeGift,
 		OperatorID:  parentID,
 	}
-	_ = s.transactionRepo.Create(ctx, parentTransaction)
+	// 记账失败必须报错，不再吞错（否则余额动了账没有）
+	if err := s.transactionRepo.Create(ctx, parentTransaction); err != nil {
+		return err
+	}
 
 	childTransaction := &model.Transaction{
 		UserID:      childID,
@@ -231,7 +320,9 @@ func (s *BillingService) giftBalanceFallback(ctx context.Context, parentID, chil
 		RelatedType: model.RelatedTypeGift,
 		OperatorID:  parentID,
 	}
-	_ = s.transactionRepo.Create(ctx, childTransaction)
+	if err := s.transactionRepo.Create(ctx, childTransaction); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -327,14 +418,14 @@ type QuotaPurchaseResponse struct {
 
 // 配额价格表（分钟）
 var quotaPrices = map[string]int{
-	"storage_10":  100,  // 10GB = 100分钟
-	"storage_50":  400,  // 50GB = 400分钟
-	"storage_100": 700,  // 100GB = 700分钟
-	"backups_5":   50,   // 5个备份位 = 50分钟
-	"backups_10":  90,   // 10个备份位 = 90分钟
-	"backups_50":  400,  // 50个备份位 = 400分钟
-	"devices_5":   200,  // 5个设备位 = 200分钟
-	"devices_10":  350,  // 10个设备位 = 350分钟
+	"storage_10":  100, // 10GB = 100分钟
+	"storage_50":  400, // 50GB = 400分钟
+	"storage_100": 700, // 100GB = 700分钟
+	"backups_5":   50,  // 5个备份位 = 50分钟
+	"backups_10":  90,  // 10个备份位 = 90分钟
+	"backups_50":  400, // 50个备份位 = 400分钟
+	"devices_5":   200, // 5个设备位 = 200分钟
+	"devices_10":  350, // 10个设备位 = 350分钟
 }
 
 // PurchaseQuota 购买配额
@@ -364,8 +455,12 @@ func (s *BillingService) PurchaseQuota(ctx context.Context, userID primitive.Obj
 
 	// 增加配额
 	if err := s.userRepo.IncrementQuota(ctx, userID, req.Type, req.Quantity); err != nil {
-		// 回滚余额
-		_ = s.userRepo.UpdateBalance(ctx, userID, int64(costMinutes))
+		// 回滚余额（回滚失败打日志并返回原错，不再静默）
+		if rbErr := s.userRepo.UpdateBalance(ctx, userID, int64(costMinutes)); rbErr != nil {
+			zap.L().Error("Failed to rollback balance after quota failure",
+				zap.String("user_id", userID.Hex()),
+				zap.Error(rbErr))
+		}
 		return nil, err
 	}
 
@@ -378,7 +473,9 @@ func (s *BillingService) PurchaseQuota(ctx context.Context, userID primitive.Obj
 		Description: fmt.Sprintf("购买%s配额+%d", req.Type, req.Quantity),
 		RelatedType: model.RelatedTypeAdjustment,
 	}
-	_ = s.transactionRepo.Create(ctx, transaction)
+	if err := s.transactionRepo.Create(ctx, transaction); err != nil {
+		return nil, err
+	}
 
 	// 获取新配额
 	user, _ = s.userRepo.FindByID(ctx, userID)

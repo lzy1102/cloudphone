@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.uber.org/zap"
@@ -168,6 +169,16 @@ func isStreamExistsError(err error) bool {
 }
 
 func (p *EventProcessor) Start(ctx context.Context) error {
+	// 幂等依赖：billing_transactions.event_id 唯一索引（建不上也不致命，
+	// 先查后插 + 11000 冲突兼容足以覆盖单消费者重投）
+	if _, err := p.db.Collection("billing_transactions").Indexes().CreateOne(ctx,
+		mongo.IndexModel{
+			Keys:    bson.M{"event_id": 1},
+			Options: options.Index().SetUnique(true).SetName("uniq_event_id"),
+		}); err != nil {
+		p.log.Warn("Failed to ensure billing idempotency index", zap.Error(err))
+	}
+
 	// 订阅所有事件
 	subscriptions := []struct {
 		subject string
@@ -538,39 +549,139 @@ func (p *EventProcessor) handleBillingEvent(msg *nats.Msg) {
 
 	switch event.EventType {
 	case EventSessionBilled:
-		userID, _ := event.Payload["user_id"].(string)
-		amount, _ := event.Payload["amount"].(float64)
-		duration, _ := event.Payload["duration"].(float64)
-
-		doc := bson.M{
-			"user_id":    userID,
-			"session_id": event.AggregateID,
-			"amount":     amount,
-			"duration":   int(duration),
-			"type":       "session_billing",
-			"created_at": event.Timestamp,
+		if !p.applySessionBilled(ctx, collection, event) {
+			msg.Nak()
+			return
 		}
-		_, err = collection.InsertOne(ctx, doc)
-
-		// 更新用户余额
-		if err == nil && userID != "" {
-			_, err = p.db.Collection("users").UpdateOne(ctx,
-				bson.M{"user_id": userID},
-				bson.M{"$inc": bson.M{"balance": -amount}})
-		}
-	}
-
-	if err != nil {
-		p.log.Error("Failed to handle billing event",
-			zap.String("event_type", event.EventType),
-			zap.Error(err),
-		)
-		msg.Nak()
-		return
 	}
 
 	p.storeEvent(ctx, event)
 	msg.Ack()
+}
+
+// applySessionBilled 落账一笔周期扣费，返回 false 表示暂态失败需 Nak 重试。
+//
+// 口径（与 scheduler.ProcessBilling 对齐）：
+//   - 按 event_id 幂等：重投直接跳过；
+//   - 用户按 users._id 精确匹配，balance.minutes 原子扣减，
+//     余额不足不透支（记 insufficient），毒消息（坏 user_id）记账后 Ack 不重投。
+func (p *EventProcessor) applySessionBilled(
+	ctx context.Context,
+	collection *mongo.Collection,
+	event *Event,
+) bool {
+	userIDStr, _ := event.Payload["user_id"].(string)
+	minutes := toInt64(event.Payload["minutes"])
+	deviceID, _ := event.Payload["device_id"].(string)
+
+	// 幂等：同一 event_id 只落一次账
+	var existing bson.M
+	if err := collection.FindOne(ctx, bson.M{"event_id": event.EventID}).Decode(&existing); err == nil {
+		p.log.Debug("Duplicate billing event, skipped",
+			zap.String("event_id", event.EventID))
+		return true
+	}
+
+	if minutes < 1 {
+		// 无可扣分钟（兼容旧事件）：只记账，不扣减
+		_, err := collection.InsertOne(ctx, bson.M{
+			"event_id":   event.EventID,
+			"user_id":    userIDStr,
+			"session_id": event.AggregateID,
+			"device_id":  deviceID,
+			"minutes":    0,
+			"type":       "session_billing",
+			"skipped":    "no_billable_minutes",
+			"created_at": event.Timestamp,
+		})
+		return err == nil
+	}
+
+	uid, err := primitive.ObjectIDFromHex(userIDStr)
+	if err != nil {
+		// 毒消息：user_id 非法，重试也好不了，记账后 Ack
+		p.log.Error("Invalid user_id in billing event, recorded without deduction",
+			zap.String("event_id", event.EventID),
+			zap.String("user_id", userIDStr))
+		_, iErr := collection.InsertOne(ctx, bson.M{
+			"event_id":   event.EventID,
+			"user_id":    userIDStr,
+			"session_id": event.AggregateID,
+			"device_id":  deviceID,
+			"minutes":    minutes,
+			"type":       "session_billing",
+			"error":      "invalid_user_id",
+			"created_at": event.Timestamp,
+		})
+		return iErr == nil
+	}
+
+	// 原子扣减：余额不足不透支
+	res, err := p.db.Collection("users").UpdateOne(ctx,
+		bson.M{"_id": uid, "balance.minutes": bson.M{"$gte": minutes}},
+		bson.M{
+			"$inc": bson.M{"balance.minutes": -minutes, "balance.total_used": minutes},
+			"$set": bson.M{"updated_at": time.Now(), "balance.last_deduct_time": time.Now()},
+		})
+	if err != nil {
+		p.log.Error("Failed to deduct balance", zap.Error(err))
+		return false
+	}
+
+	doc := bson.M{
+		"event_id":   event.EventID,
+		"user_id":    userIDStr,
+		"session_id": event.AggregateID,
+		"device_id":  deviceID,
+		"minutes":    minutes,
+		"type":       "session_billing",
+		"created_at": event.Timestamp,
+	}
+	if res.MatchedCount == 0 {
+		// 余额不足（或用户不存在）：记账标记，不 Nak
+		doc["insufficient"] = true
+		p.log.Warn("Insufficient balance, recorded without deduction",
+			zap.String("user_id", userIDStr),
+			zap.Int64("minutes", minutes))
+	}
+	if _, err := collection.InsertOne(ctx, doc); err != nil {
+		if isDuplicateKeyError(err) {
+			return true // 并发重投已落账，视为成功
+		}
+		p.log.Error("Failed to insert billing record", zap.Error(err))
+		return false
+	}
+	return true
+}
+
+// toInt64 兼容 JSON number（float64）与 int 的 payload 取值
+func toInt64(v interface{}) int64 {
+	switch n := v.(type) {
+	case float64:
+		return int64(n)
+	case float32:
+		return int64(n)
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case int32:
+		return int64(n)
+	default:
+		return 0
+	}
+}
+
+// isDuplicateKeyError 是否唯一键冲突（并发重投时视为已处理）
+func isDuplicateKeyError(err error) bool {
+	if we, ok := err.(mongo.WriteException); ok {
+		for _, e := range we.WriteErrors {
+			if e.Code == 11000 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (p *EventProcessor) storeEvent(ctx context.Context, event *Event) {

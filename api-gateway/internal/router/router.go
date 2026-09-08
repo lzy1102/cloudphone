@@ -190,6 +190,7 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 			billing := authGroup.Group("/billing")
 			{
 				billing.GET("/balance", handlers.Billing.GetBalance)
+				billing.GET("/settings", handlers.Billing.GetSettings)
 				billing.PUT("/settings", handlers.Billing.UpdateSettings)
 				billing.GET("/transactions", handlers.Billing.GetTransactions)
 				billing.GET("/usage", handlers.Billing.GetUsage)

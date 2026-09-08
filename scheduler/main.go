@@ -260,7 +260,11 @@ func (s *Scheduler) CheckSessionTimeout(ctx context.Context) error {
 	return nil
 }
 
-// ProcessBilling 处理计费
+// ProcessBilling 处理计费（增量幂等）
+//
+// 口径：每轮只结算自上次结算（last_billed_at，无则 StartedAt）以来的
+// 完整分钟数，不足 1 分钟累积到下轮。先更新 last_billed_at 认领周期
+// 再发事件：崩溃最多丢单轮（少扣），绝不多扣。消费端按 event_id 去重。
 func (s *Scheduler) ProcessBilling(ctx context.Context) error {
 	// 查找活跃会话
 	filter := bson.M{"status": "active"}
@@ -272,22 +276,35 @@ func (s *Scheduler) ProcessBilling(ctx context.Context) error {
 	}
 	defer cursor.Close(ctx)
 
+	now := time.Now()
 	var billedCount int
 	for cursor.Next(ctx) {
 		var session struct {
-			SessionID string    `bson:"session_id"`
-			DeviceID  string    `bson:"device_id"`
-			UserID    string    `bson:"user_id"`
-			StartedAt time.Time `bson:"started_at"`
+			SessionID    string     `bson:"session_id"`
+			DeviceID     string     `bson:"device_id"`
+			UserID       string     `bson:"user_id"`
+			StartedAt    time.Time  `bson:"started_at"`
+			LastBilledAt *time.Time `bson:"last_billed_at"`
 		}
 		if err := cursor.Decode(&session); err != nil {
 			continue
 		}
 
-		// 计算会话时长（秒）
-		duration := time.Since(session.StartedAt).Seconds()
+		last := session.StartedAt
+		if session.LastBilledAt != nil && session.LastBilledAt.After(last) {
+			last = *session.LastBilledAt
+		}
+		minutes := int64(now.Sub(last).Minutes()) // 向下取整，不足1分钟下轮累积
+		if minutes < 1 {
+			continue
+		}
+		if session.UserID == "" {
+			s.log.Warn("Skip billing: empty user_id",
+				zap.String("session_id", session.SessionID))
+			continue
+		}
 
-		// 获取设备计费费率（从 devices 表）
+		// 获取设备计费费率（从 devices 表，仅记账参考）
 		var device struct {
 			HourlyRate float64 `bson:"hourly_rate"`
 		}
@@ -298,26 +315,40 @@ func (s *Scheduler) ProcessBilling(ctx context.Context) error {
 			device.HourlyRate = 0.1 // 默认费率
 		}
 
-		// 计算费用（每秒）
-		amount := device.HourlyRate / 3600
+		// 先认领周期，再发事件（publish 失败则本轮少扣，不多扣）
+		if _, err := collection.UpdateOne(ctx,
+			bson.M{"session_id": session.SessionID},
+			bson.M{"$set": bson.M{"last_billed_at": now}}); err != nil {
+			s.log.Warn("Failed to claim billing period",
+				zap.String("session_id", session.SessionID),
+				zap.Error(err))
+			continue
+		}
 
-		// 发送计费事件
+		// 发送计费事件（增量分钟 + 幂等 event_id）
 		event := map[string]interface{}{
 			"event_id":       generateID(),
 			"event_type":     "billing.session_billed",
 			"aggregate_type": "session",
 			"aggregate_id":   session.SessionID,
-			"timestamp":      time.Now().UTC(),
+			"timestamp":      now.UTC(),
 			"actor":          "system",
 			"payload": map[string]interface{}{
-				"user_id":   session.UserID,
-				"device_id": session.DeviceID,
-				"amount":    amount,
-				"duration":  duration,
+				"user_id":      session.UserID,
+				"device_id":    session.DeviceID,
+				"minutes":      minutes,
+				"period_start": last.UTC(),
+				"period_end":   now.UTC(),
+				"hourly_rate":  device.HourlyRate,
 			},
 		}
 		eventData, _ := json.Marshal(event)
-		s.nc.Publish("event.billing.session_billed", eventData)
+		if err := s.nc.Publish("event.billing.session_billed", eventData); err != nil {
+			s.log.Warn("Failed to publish billing event (period already claimed, under-billed)",
+				zap.String("session_id", session.SessionID),
+				zap.Error(err))
+			continue
+		}
 
 		billedCount++
 	}

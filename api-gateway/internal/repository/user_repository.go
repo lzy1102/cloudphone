@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudphone/api-gateway/internal/model"
 	"github.com/cloudphone/api-gateway/pkg/database"
+	"github.com/cloudphone/api-gateway/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -133,6 +134,58 @@ func (r *UserRepository) UpdateBalance(ctx context.Context, id primitive.ObjectI
 	update := bson.M{
 		"$inc": bson.M{"balance.minutes": delta},
 		"$set": bson.M{"updated_at": time.Now()},
+	}
+
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
+}
+
+// DeductBalance 原子扣减余额（余额不足不透支），返回扣减后余额分钟数。
+//
+// 用带下限的 FindOneAndUpdate 一次完成 校验+扣减+total_used 累加，
+// 消除先读后写的 TOCTOU 并发超扣。用户不存在返回 ErrNotFound，
+// 余额不足返回 ErrInsufficientBalance。
+func (r *UserRepository) DeductBalance(ctx context.Context, id primitive.ObjectID, minutes int64) (int64, error) {
+	filter := bson.M{"_id": id, "balance.minutes": bson.M{"$gte": minutes}}
+	update := bson.M{
+		"$inc": bson.M{"balance.minutes": -minutes, "balance.total_used": minutes},
+		"$set": bson.M{"updated_at": time.Now(), "balance.last_deduct_time": time.Now()},
+	}
+	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
+
+	var updated model.User
+	if err := r.collection.FindOneAndUpdate(ctx, filter, update, opts).Decode(&updated); err != nil {
+		if err == mongo.ErrNoDocuments {
+			if _, findErr := r.FindByID(ctx, id); findErr != nil {
+				return 0, findErr
+			}
+			return 0, errors.ErrInsufficientBalance
+		}
+		return 0, err
+	}
+	if updated.Balance == nil {
+		return 0, errors.ErrNotFound
+	}
+	return int64(updated.Balance.Minutes), nil
+}
+
+// CompensateBalance 补偿回滚（记账失败时把扣掉的分钟数退回去）
+func (r *UserRepository) CompensateBalance(ctx context.Context, id primitive.ObjectID, minutes int64) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$inc": bson.M{"balance.minutes": minutes, "balance.total_used": -minutes},
+		"$set": bson.M{"updated_at": time.Now()},
+	}
+
+	result, err := r.collection.UpdateOne(ctx, filter, update)
+	return checkUpdateResult(result, err)
+}
+
+// UpdateBillingSettings 更新计费设置
+func (r *UserRepository) UpdateBillingSettings(ctx context.Context, id primitive.ObjectID, settings *model.BillingSettings) error {
+	filter := bson.M{"_id": id}
+	update := bson.M{
+		"$set": bson.M{"billing_settings": settings, "updated_at": time.Now()},
 	}
 
 	result, err := r.collection.UpdateOne(ctx, filter, update)

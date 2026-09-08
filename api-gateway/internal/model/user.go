@@ -29,6 +29,7 @@ type User struct {
 	Quota               *UserQuota         `bson:"quota,omitempty" json:"quota,omitempty"`
 	Usage               *UserUsage         `bson:"usage,omitempty" json:"usage,omitempty"`
 	Balance             *UserBalance       `bson:"balance,omitempty" json:"balance,omitempty"`
+	BillingSettings     *BillingSettings   `bson:"billing_settings,omitempty" json:"billing_settings,omitempty"`
 	Profile             *UserProfile       `bson:"profile,omitempty" json:"profile,omitempty"`
 	NotificationSettings *NotificationSettings `bson:"notification_settings,omitempty" json:"notification_settings,omitempty"`
 	SuspendReason       string             `bson:"suspend_reason,omitempty" json:"suspend_reason,omitempty"`
@@ -84,6 +85,13 @@ type UserBalance struct {
 	TotalGifted    int       `bson:"total_gifted" json:"total_gifted"`
 	TotalGiftedOut int       `bson:"total_gifted_out" json:"total_gifted_out"`
 	LastDeductTime time.Time `bson:"last_deduct_time" json:"last_deduct_time"`
+}
+
+// BillingSettings 计费设置
+type BillingSettings struct {
+	AutoStopOnEmpty     bool `bson:"auto_stop_on_empty" json:"auto_stop_on_empty"`
+	LowBalanceAlert     bool `bson:"low_balance_alert" json:"low_balance_alert"`
+	LowBalanceThreshold int  `bson:"low_balance_threshold" json:"low_balance_threshold"`
 }
 
 // UserProfile 用户资料

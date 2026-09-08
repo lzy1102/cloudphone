@@ -4,7 +4,7 @@
     <el-row :gutter="20">
       <el-col :span="8">
         <el-card class="balance-card">
-          <el-statistic title="账户余额" :value="balance" prefix="¥" :precision="2" />
+          <el-statistic title="账户余额（分钟）" :value="balance" suffix="分钟" :precision="0" />
           <el-button type="primary" class="recharge-btn" @click="showRechargeDialog">
             <el-icon><Wallet /></el-icon>
             充值
@@ -13,12 +13,12 @@
       </el-col>
       <el-col :span="8">
         <el-card class="stat-card">
-          <el-statistic title="本月消费" :value="monthlyCost" prefix="¥" :precision="2" />
+          <el-statistic title="累计消费（分钟）" :value="monthlyCost" suffix="分钟" :precision="0" />
         </el-card>
       </el-col>
       <el-col :span="8">
         <el-card class="stat-card">
-          <el-statistic title="本月使用时长" :value="monthlyUsage" suffix="小时" />
+          <el-statistic title="累计使用时长" :value="monthlyUsage" suffix="小时" :precision="1" />
         </el-card>
       </el-col>
     </el-row>
@@ -33,18 +33,17 @@
           </el-button>
         </div>
       </template>
-      <el-form :model="settings" label-width="140px">
-        <el-form-item label="自动续费">
-          <el-switch v-model="settings.auto_recharge" />
-          <span class="form-tip">余额不足时自动充值</span>
+      <el-form :model="settings" label-width="160px">
+        <el-form-item label="余额不足自动停止">
+          <el-switch v-model="settings.auto_stop_on_empty" />
+          <span class="form-tip">余额不足时自动停止设备（欠费不停机请关闭）</span>
         </el-form-item>
-        <el-form-item label="最低余额提醒">
-          <el-input-number v-model="settings.min_balance" :min="0" :step="10" />
-          <span class="form-tip">元</span>
+        <el-form-item label="低余额提醒">
+          <el-switch v-model="settings.low_balance_alert" />
         </el-form-item>
-        <el-form-item label="自动充值金额">
-          <el-input-number v-model="settings.auto_recharge_amount" :min="10" :step="10" :disabled="!settings.auto_recharge" />
-          <span class="form-tip">元</span>
+        <el-form-item label="提醒阈值">
+          <el-input-number v-model="settings.low_balance_threshold" :min="0" :step="10" />
+          <span class="form-tip">分钟</span>
         </el-form-item>
       </el-form>
     </el-card>
@@ -80,16 +79,16 @@
         </el-table-column>
         <el-table-column prop="device_name" label="设备" width="150" />
         <el-table-column prop="description" label="描述" min-width="200" />
-        <el-table-column prop="amount" label="金额" width="120">
+        <el-table-column prop="amount" label="数量（分钟）" width="120">
           <template #default="{ row }">
             <span :class="row.amount > 0 ? 'positive' : 'negative'">
-              {{ row.amount > 0 ? '+' : '' }}{{ row.amount.toFixed(2) }}
+              {{ row.amount > 0 ? '+' : '' }}{{ row.amount }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="balance" label="余额" width="120">
+        <el-table-column prop="balance" label="余额（分钟）" width="120">
           <template #default="{ row }">
-            ¥{{ row.balance.toFixed(2) }}
+            {{ row.balance ?? '-' }}
           </template>
         </el-table-column>
       </el-table>
@@ -112,7 +111,13 @@
         <span>使用会话</span>
       </template>
       <el-table :data="sessions" v-loading="sessionsLoading" stripe>
-        <el-table-column prop="device_name" label="设备" width="150" />
+        <el-table-column prop="session_id" label="会话" min-width="200" />
+        <el-table-column prop="device_id" label="设备" width="150" />
+        <el-table-column prop="status" label="状态" width="100">
+          <template #default="{ row }">
+            {{ row.status === 'active' ? '进行中' : row.status || '-' }}
+          </template>
+        </el-table-column>
         <el-table-column prop="started_at" label="开始时间" width="180">
           <template #default="{ row }">
             {{ formatDate(row.started_at) }}
@@ -123,24 +128,24 @@
             {{ row.ended_at ? formatDate(row.ended_at) : '进行中' }}
           </template>
         </el-table-column>
-        <el-table-column prop="duration" label="时长" width="100">
+        <el-table-column prop="duration_min" label="时长" width="100">
           <template #default="{ row }">
-            {{ formatDuration(row.duration) }}
+            {{ formatDuration((row.duration_min || 0) * 60) }}
           </template>
         </el-table-column>
-        <el-table-column prop="cost" label="费用" width="100">
+        <el-table-column prop="duration_min" label="计费（分钟）" width="120">
           <template #default="{ row }">
-            ¥{{ row.cost.toFixed(2) }}
+            {{ row.duration_min ?? '-' }}
           </template>
         </el-table-column>
       </el-table>
     </el-card>
 
-    <!-- 设备使用统计 -->
+    <!-- 每日使用统计 -->
     <el-card class="device-stats-card">
       <template #header>
         <div class="card-header">
-          <span>设备使用统计</span>
+          <span>每日使用统计（分钟）</span>
           <el-radio-group v-model="statsRange" size="small" @change="loadDeviceStats">
             <el-radio-button value="7d">近7天</el-radio-button>
             <el-radio-button value="30d">近30天</el-radio-button>
@@ -160,41 +165,12 @@
             <div class="stat-bar" :style="{ width: stat.percentage + '%' }" />
           </div>
           <div class="stat-footer">
-            <span class="stat-cost">¥{{ stat.total_cost.toFixed(2) }}</span>
-            <span class="stat-sessions">{{ stat.session_count }} 次会话</span>
+            <span class="stat-cost">{{ stat.total_cost }} 分钟</span>
+            <span class="stat-sessions">{{ stat.session_count }} 天有使用</span>
           </div>
         </div>
       </div>
     </el-card>
-
-    <!-- 充值对话框 -->
-    <el-dialog v-model="rechargeDialogVisible" title="账户充值" width="400px">
-      <el-form :model="rechargeForm" label-width="80px">
-        <el-form-item label="充值金额">
-          <el-radio-group v-model="rechargeForm.amount">
-            <el-radio :value="50">¥50</el-radio>
-            <el-radio :value="100">¥100</el-radio>
-            <el-radio :value="200">¥200</el-radio>
-            <el-radio :value="500">¥500</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="自定义">
-          <el-input-number v-model="rechargeForm.amount" :min="10" :max="10000" />
-        </el-form-item>
-        <el-form-item label="支付方式">
-          <el-radio-group v-model="rechargeForm.method">
-            <el-radio value="alipay">支付宝</el-radio>
-            <el-radio value="wechat">微信</el-radio>
-          </el-radio-group>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="rechargeDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="recharge" :loading="recharging">
-          确认充值 ¥{{ rechargeForm.amount }}
-        </el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -209,11 +185,8 @@ const balance = ref(0)
 const monthlyCost = ref(0)
 const monthlyUsage = ref(0)
 
-// 设置
+// 设置（与后端 billing_settings 对齐）
 const settings = reactive({
-  auto_recharge: false,
-  min_balance: 10,
-  auto_recharge_amount: 100,
   auto_stop_on_empty: false,
   low_balance_alert: false,
   low_balance_threshold: 30,
@@ -251,31 +224,36 @@ const deviceStats = ref<DeviceUsageStat[]>([])
 async function loadDeviceStats() {
   statsLoading.value = true
   try {
-    const res = await billingApi.getUsage({ days: statsRange.value === '7d' ? 7 : 30 })
+    // 后端 daily_usage 为 [{date, usage}]（分钟），按天展示
+    const days = statsRange.value === '7d' ? 7 : 30
+    const end = new Date()
+    const start = new Date(end.getTime() - (days - 1) * 24 * 3600 * 1000)
+    const fmt = (d: Date) => d.toISOString().slice(0, 10)
+    const res = await billingApi.getUsage(fmt(start), fmt(end))
     const dailyUsage = res.data?.daily_usage || []
-    const deviceMap = new Map<string, DeviceUsageStat>()
 
+    const byDate = new Map<string, number>()
     for (const day of dailyUsage) {
-      const devices = day.devices || []
-      for (const dev of devices) {
-        const existing = deviceMap.get(dev.device_id) || {
-          device_id: dev.device_id,
-          device_name: dev.device_name || 'Unknown',
-          total_hours: 0,
-          total_cost: 0,
-          session_count: 0,
-          percentage: 0,
-        }
-        existing.total_hours += (dev.usage_minutes || 0) / 60
-        existing.total_cost += dev.cost || 0
-        existing.session_count += dev.sessions || 0
-        deviceMap.set(dev.device_id, existing)
-      }
+      if (!day?.date) continue
+      byDate.set(day.date, (byDate.get(day.date) || 0) + (day.usage || 0))
     }
-
-    const stats = Array.from(deviceMap.values()).sort((a, b) => b.total_hours - a.total_hours)
-    const maxHours = Math.max(...stats.map(s => s.total_hours), 1)
-    deviceStats.value = stats.map(s => ({ ...s, percentage: (s.total_hours / maxHours) * 100 }))
+    // 补齐空日期，保证连续
+    const rows: DeviceUsageStat[] = []
+    for (let i = 0; i < days; i++) {
+      const d = new Date(start.getTime() + i * 24 * 3600 * 1000)
+      const key = fmt(d)
+      const minutes = byDate.get(key) || 0
+      rows.push({
+        device_id: key,
+        device_name: key,
+        total_hours: minutes / 60,
+        total_cost: minutes,
+        session_count: minutes > 0 ? 1 : 0,
+        percentage: 0,
+      })
+    }
+    const maxHours = Math.max(...rows.map(s => s.total_hours), 1)
+    deviceStats.value = rows.map(s => ({ ...s, percentage: (s.total_hours / maxHours) * 100 }))
   } catch {
     deviceStats.value = []
   } finally {
@@ -283,21 +261,16 @@ async function loadDeviceStats() {
   }
 }
 
-// 充值
-const rechargeDialogVisible = ref(false)
-const rechargeForm = reactive({
-  amount: 100,
-  method: 'alipay',
-})
-const recharging = ref(false)
+// 充值（在线支付未接入，转管理员充值；弹窗已移除，保留占位变量防模板残留引用）
 
-// 获取余额
+// 获取余额（单位：分钟）
 async function fetchBalance() {
   try {
     const res = await billingApi.getBalance()
+    const totalUsed = res.data.total_used || 0
     balance.value = res.data.minutes || 0
-    monthlyCost.value = res.data.total_used || 0
-    monthlyUsage.value = res.data.total_used || 0
+    monthlyCost.value = totalUsed
+    monthlyUsage.value = Math.round((totalUsed / 60) * 10) / 10
   } catch (error) {
     console.error('获取余额失败', error)
   }
@@ -369,37 +342,14 @@ async function fetchSessions() {
 
 // 显示充值对话框
 function showRechargeDialog() {
-  rechargeForm.amount = 100
-  rechargeForm.method = 'alipay'
-  rechargeDialogVisible.value = true
+  ElMessage.info('在线支付未接入，请联系管理员充值')
 }
 
-// 充值
-async function recharge() {
-  recharging.value = true
-  try {
-    const res = await billingApi.recharge({
-      amount: rechargeForm.amount,
-      method: rechargeForm.method,
-    })
-    // 跳转支付页面
-    window.open(res.data.pay_url, '_blank')
-    rechargeDialogVisible.value = false
-    ElMessage.success('请在支付页面完成支付')
-  } catch (error) {
-    ElMessage.error('充值失败')
-  } finally {
-    recharging.value = false
-  }
-}
-
-// 类型颜色
+// 类型颜色（后端类型：income/expense）
 function getTypeColor(type: string): '' | 'success' | 'primary' | 'warning' | 'info' | 'danger' {
   const map: Record<string, '' | 'success' | 'primary' | 'warning' | 'info' | 'danger'> = {
-    recharge: 'success',
-    consume: 'warning',
-    refund: 'info',
-    gift: 'primary',
+    income: 'success',
+    expense: 'warning',
   }
   return map[type] || ''
 }
@@ -407,10 +357,8 @@ function getTypeColor(type: string): '' | 'success' | 'primary' | 'warning' | 'i
 // 类型文本
 function getTypeText(type: string) {
   const map: Record<string, string> = {
-    recharge: '充值',
-    consume: '消费',
-    refund: '退款',
-    gift: '赠送',
+    income: '收入',
+    expense: '支出',
   }
   return map[type] || type
 }
