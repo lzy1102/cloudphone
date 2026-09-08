@@ -959,3 +959,30 @@ func BenchmarkHub_RouteToAgent(b *testing.B) {
 		hub.RouteToAgent(sessionID, testData)
 	}
 }
+
+// TestBuildStreamEvent 测试流生命周期事件形状（计费链路的输入契约）
+func TestBuildStreamEvent(t *testing.T) {
+	session := &Session{
+		ID:        "sess-001",
+		DeviceID:  "device-001",
+		UserID:    "64f000000000000000000001",
+		AgentID:   "agent-001",
+		CreatedAt: time.Now(),
+	}
+
+	started := buildStreamEvent("started", session, nil)
+	assert.Equal(t, "stream.started", started["event_type"])
+	assert.Equal(t, "sess-001", started["aggregate_id"])
+	assert.Equal(t, "session", started["aggregate_type"])
+	payload := started["payload"].(map[string]interface{})
+	assert.Equal(t, "device-001", payload["device_id"])
+	assert.Equal(t, "64f000000000000000000001", payload["user_id"])
+	assert.Equal(t, "agent-001", payload["agent_id"])
+
+	stopped := buildStreamEvent("stopped", session, map[string]interface{}{"duration": 125})
+	assert.Equal(t, "stream.stopped", stopped["event_type"])
+	assert.Equal(t, 125, stopped["payload"].(map[string]interface{})["duration"])
+
+	// 两次构造 event_id 不同（幂等靠消费端 event_id 去重）
+	assert.NotEqual(t, started["event_id"], stopped["event_id"])
+}

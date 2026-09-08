@@ -498,15 +498,23 @@ func (p *EventProcessor) handleStreamEvent(msg *nats.Msg) {
 		userID, _ := event.Payload["user_id"].(string)
 		agentID, _ := event.Payload["agent_id"].(string)
 
-		doc := bson.M{
-			"session_id": event.AggregateID,
-			"device_id":  deviceID,
-			"user_id":    userID,
-			"agent_id":   agentID,
-			"started_at": event.Timestamp,
-			"status":     "active",
-		}
-		_, err = collection.InsertOne(ctx, doc)
+		// upsert：用户重连/复用会话会重发 started，按 session_id 幂等落库；
+		// started_at 只在首次插入时写（重连不回拨，避免计费基准漂移）
+		_, err = collection.UpdateOne(ctx,
+			bson.M{"session_id": event.AggregateID},
+			bson.M{
+				"$set": bson.M{
+					"device_id": deviceID,
+					"user_id":   userID,
+					"agent_id":  agentID,
+					"status":    "active",
+				},
+				"$setOnInsert": bson.M{
+					"session_id": event.AggregateID,
+					"started_at": event.Timestamp,
+				},
+			},
+			options.Update().SetUpsert(true))
 
 	case EventStreamStopped:
 		duration, _ := event.Payload["duration"].(float64)

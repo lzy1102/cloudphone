@@ -4,6 +4,7 @@
 package stream
 
 import (
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -172,6 +173,7 @@ func (h *Hub) ConnectUserByJWT(claims *jwt.SessionClaims, userConn *UserConnecti
 						zap.Bool("agent_connected", s.AgentConn != nil),
 					)
 
+					h.publishStreamEvent("started", s, nil)
 					return s
 				}
 			} else if s.UserConnected {
@@ -215,6 +217,7 @@ func (h *Hub) ConnectUserByJWT(claims *jwt.SessionClaims, userConn *UserConnecti
 		zap.String("device_id", deviceID),
 	)
 
+	h.publishStreamEvent("started", session, nil)
 	return session
 }
 
@@ -352,6 +355,49 @@ func (h *Hub) IsDeviceOccupied(deviceID string) bool {
 	return false
 }
 
+// buildStreamEvent 构造流生命周期事件（纯函数，可单测）
+//
+// payload 约定：device_id / user_id（用户 ObjectID hex，计费扣减用）/
+// agent_id，消费端 event-processor.handleStreamEvent 落 sessions 表。
+func buildStreamEvent(eventType string, session *Session, extra map[string]interface{}) map[string]interface{} {
+	payload := map[string]interface{}{
+		"device_id": session.DeviceID,
+		"user_id":   session.UserID,
+		"agent_id":  session.AgentID,
+	}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	return map[string]interface{}{
+		"event_id":       jwt.GenerateSessionID(),
+		"event_type":     "stream." + eventType,
+		"aggregate_type": "session",
+		"aggregate_id":   session.ID,
+		"timestamp":      time.Now().UTC(),
+		"actor":          "stream-server",
+		"payload":        payload,
+	}
+}
+
+// publishStreamEvent 发布流生命周期事件（sessions 表与周期计费的输入）
+// nc 为 nil（单测/未接 NATS）时静默跳过
+func (h *Hub) publishStreamEvent(eventType string, session *Session, extra map[string]interface{}) {
+	if h.nc == nil || session == nil {
+		return
+	}
+	data, err := json.Marshal(buildStreamEvent(eventType, session, extra))
+	if err != nil {
+		h.log.Warn("Failed to marshal stream event", zap.Error(err))
+		return
+	}
+	if err := h.nc.Publish("event.stream."+eventType, data); err != nil {
+		h.log.Warn("Failed to publish stream event",
+			zap.String("event_type", eventType),
+			zap.String("session_id", session.ID),
+			zap.Error(err))
+	}
+}
+
 // DisconnectUser 用户断开连接
 func (h *Hub) DisconnectUser(sessionID string) {
 	if session, ok := h.GetSession(sessionID); ok {
@@ -360,6 +406,8 @@ func (h *Hub) DisconnectUser(sessionID string) {
 			zap.String("device_id", session.DeviceID),
 			zap.Bool("agent_connected", session.AgentConn != nil),
 		)
+		// 只有 true->false 的 transition 才发 stopped，避免重复调用发重
+		wasConnected := session.UserConnected
 		session.UserConnected = false
 		if session.UserConn != nil {
 			session.UserConn.Conn.Close()
@@ -370,6 +418,12 @@ func (h *Hub) DisconnectUser(sessionID string) {
 			zap.String("session_id", sessionID),
 			zap.String("device_id", session.DeviceID),
 		)
+
+		if wasConnected {
+			h.publishStreamEvent("stopped", session, map[string]interface{}{
+				"duration": int(time.Since(session.CreatedAt).Seconds()),
+			})
+		}
 
 		if session.AgentConn == nil {
 			h.cleanupSession(sessionID)
