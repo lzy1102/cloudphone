@@ -261,7 +261,7 @@ async function loadDeviceStats() {
   }
 }
 
-// 充值（在线支付未接入，转管理员充值；弹窗已移除，保留占位变量防模板残留引用）
+// 充值（在线支付未接入，转管理员充值）
 
 // 获取余额（单位：分钟）
 async function fetchBalance() {
@@ -314,8 +314,9 @@ async function fetchTransactions() {
       page_size: pagination.pageSize,
     }
     if (dateRange.value) {
-      params.start_date = dateRange.value[0].toISOString()
-      params.end_date = dateRange.value[1].toISOString()
+      // 后端按 YYYY-MM-DD 解析，取日期部分（ISO 会解析失败导致过滤失效）
+      params.start_date = dateRange.value[0].toISOString().slice(0, 10)
+      params.end_date = dateRange.value[1].toISOString().slice(0, 10)
     }
     const res = await billingApi.getTransactions(params)
     transactions.value = res.data.items || []
