@@ -104,6 +104,7 @@ class ScrcpyClient:
         self._video_socket: Optional[socket.socket] = None  # 视频流 socket
         self._control_socket: Optional[socket.socket] = None  # 控制命令 socket
         self._running = False
+        self._receive_task: Optional[asyncio.Task] = None  # 帧接收协程（stop时必须取消，否则卡住回调变僵尸）
         self._frame_callback: Optional[Callable[[VideoFrame], Any]] = None
         self._sps_pps_data: Optional[bytes] = None  # SPS/PPS (Annex B) 缓存
 
@@ -129,6 +130,10 @@ class ScrcpyClient:
         self._device_width = 1080
         self._device_height = 1920
         self._control_protocol = None
+        # 残留的接收协程不能带到新一轮（否则两份回调并发推流）
+        if self._receive_task is not None and not self._receive_task.done():
+            self._receive_task.cancel()
+        self._receive_task = None
         logger.debug("[SCRCPY] State reset for fresh start")
 
     async def _ensure_device_online(self, device_serial: str, max_retries: int = 3) -> bool:
@@ -373,6 +378,7 @@ class ScrcpyClient:
         self._start_event.clear()
         self._start_error = None
         receive_task = asyncio.create_task(self._receive_frames(local_port))
+        self._receive_task = receive_task
 
         # 等待视频流初始化完成（最多等待 10 秒）
         logger.info("[SCRCPY] 等待视频流初始化完成...")
@@ -385,6 +391,7 @@ class ScrcpyClient:
         except asyncio.TimeoutError:
             logger.error("[SCRCPY] ✗ 等待视频流初始化超时")
             receive_task.cancel()
+            self._receive_task = None
             raise RuntimeError("视频流初始化超时")
 
     def _build_server_args(self) -> list[str]:
@@ -784,6 +791,18 @@ class ScrcpyClient:
         if not self._start_event.is_set():
             self._start_error = "已停止"
             self._start_event.set()
+
+        # 取消帧接收协程（关键：回调可能卡在 WS 发送上，只关 socket 唤不醒它）
+        # wait_for 超时同样会取消该任务，不用 shield（否则超时后任务继续残留）
+        receive_task, self._receive_task = self._receive_task, None
+        if receive_task is not None and not receive_task.done():
+            receive_task.cancel()
+            try:
+                await asyncio.wait_for(receive_task, timeout=5)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                pass
+            except Exception:
+                pass
 
         # 关闭控制 socket
         if self._control_socket:

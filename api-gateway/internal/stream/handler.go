@@ -71,11 +71,12 @@ func (h *Handler) HandleUserConnect(c *gin.Context) {
 	}
 
 	// 创建用户连接
+	// Send 缓冲 64（约 2s 视频）：再大只是堆积延迟，平滑追帧会丢旧帧兜底
 	userConn := &UserConnection{
 		ID:         generateConnID("user"),
 		UserID:     claims.UserID,
 		Conn:       &wsConnWrapper{conn: conn},
-		Send:       make(chan []byte, 256),
+		Send:       make(chan []byte, 64),
 		LastActive: time.Now(),
 	}
 

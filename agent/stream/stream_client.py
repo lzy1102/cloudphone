@@ -30,6 +30,7 @@ CONGESTION_EXIT_COUNT = 30       # 连续正常 30 次退出拥塞
 CONGESTION_EWMA_ALPHA = 0.2
 BASE_MAX_PENDING = 5             # 正常背压阈值
 CONGESTED_MAX_PENDING = 2        # 拥塞背压阈值（更早丢 P 帧追延迟）
+SEND_TIMEOUT_S = 5.0             # 单帧 WS 发送超时（防半开连接无限卡死采集循环）
 
 
 def _apply_congestion_sample(conn, latency_s: float) -> None:
@@ -65,6 +66,26 @@ def _apply_congestion_sample(conn, latency_s: float) -> None:
             f"(发送延迟EWMA={conn._send_latency_ewma * 1000:.1f}ms)，"
             f"背压阈值恢复 {BASE_MAX_PENDING}"
         )
+
+
+async def _send_frame(conn, message: bytes) -> bool:
+    """单帧 WS 发送（带超时），返回是否成功.
+
+    超时说明连接已半开/对端停读：wait_for 会取消卡住的发送，
+    调用方必须关闭连接走重建（半截帧不可继续复用该连接），
+    缓存的关键帧保证重连后快速恢复。
+    超时按最坏延迟 feeding 拥塞统计。
+    """
+    try:
+        send_start = time.monotonic()
+        await asyncio.wait_for(
+            conn.websocket.send_bytes(message), timeout=SEND_TIMEOUT_S
+        )
+        _apply_congestion_sample(conn, time.monotonic() - send_start)
+        return True
+    except asyncio.TimeoutError:
+        _apply_congestion_sample(conn, SEND_TIMEOUT_S)
+        return False
 
 
 @dataclass
@@ -477,14 +498,28 @@ class StreamServerClient:
                     conn._last_keyframe = message
                     conn._last_keyframe_time = current_time
 
-                # 非阻塞发送（计时 feeding 拥塞自适应）
-                send_start = time.monotonic()
-                await conn.websocket.send_bytes(message)
-                _apply_congestion_sample(conn, time.monotonic() - send_start)
+                # 非阻塞发送（5s 超时防半开连接卡死采集循环；
+                # 超时后连接不可信，直接关闭走重连，缓存关键帧保证快速恢复）
+                sent = await _send_frame(conn, message)
 
                 # 发送成功，减少待发送计数
                 async with conn._pending_lock:
                     conn._pending_frame_count = max(0, conn._pending_frame_count - 1)
+
+                if not sent:
+                    logger.warning(
+                        f"[FRAME] 设备 {conn.device_id} 发送超时({SEND_TIMEOUT_S}s)，"
+                        f"关闭连接走重建"
+                    )
+                    conn._dropped_frames += 1
+                    if not frame.is_keyframe:
+                        backpressure_drops += 1
+                    conn.connected = False
+                    try:
+                        await conn.websocket.close()
+                    except Exception:
+                        pass
+                    return
 
                 conn.frames_sent += 1
                 conn.bytes_sent += len(message)
