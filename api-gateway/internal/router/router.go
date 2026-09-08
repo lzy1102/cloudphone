@@ -116,7 +116,7 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				devices.POST("/:id/pick-color", handlers.Device.PickColor)
 				devices.POST("/:id/pick-colors", handlers.Device.PickColors)
 				devices.POST("/:id/find-multi-color", handlers.Device.FindMultiColor)
-			devices.POST("/:id/cmp-color-ex", handlers.Device.CmpColorEx)
+				devices.POST("/:id/cmp-color-ex", handlers.Device.CmpColorEx)
 				devices.POST("/:id/recording/start", handlers.Device.StartRecording)
 				devices.POST("/:id/recording/stop", handlers.Device.StopRecording)
 				devices.GET("/:id/recordings", handlers.Device.GetRecordings)
@@ -249,17 +249,18 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 			{
 				apps.GET("/categories", handlers.AppMarket.GetAppCategories)
 				apps.GET("", handlers.AppMarket.ListApps)
-				apps.GET("/:id", handlers.AppMarket.GetApp)
-				apps.PUT("/:id/category", handlers.AppMarket.UpdateAppCategory)
-			apps.DELETE("/:id", handlers.AppMarket.DeleteApp)
-				apps.POST("/:id/install", handlers.AppMarket.InstallApp)
-				apps.POST("/batch/install", handlers.AppMarket.BatchInstallApps)
+				// 静态子路径必须在 /:id 之前，否则被 Gin :id 吞掉
 				apps.GET("/installed", handlers.AppMarket.GetInstalledApps)
-				apps.DELETE("/installed/:id", handlers.AppMarket.UninstallApp)
-				apps.POST("/upload", handlers.AppMarket.UploadApp)
 				apps.GET("/search", handlers.AppMarket.SearchApps)
 				apps.GET("/install/tasks", handlers.AppMarket.ListInstallTasks)
 				apps.GET("/install/tasks/:id", handlers.AppMarket.GetInstallTask)
+				apps.DELETE("/installed/:id", handlers.AppMarket.UninstallApp)
+				apps.GET("/:id", handlers.AppMarket.GetApp)
+				apps.PUT("/:id/category", handlers.AppMarket.UpdateAppCategory)
+				apps.DELETE("/:id", handlers.AppMarket.DeleteApp)
+				apps.POST("/:id/install", handlers.AppMarket.InstallApp)
+				apps.POST("/batch/install", handlers.AppMarket.BatchInstallApps)
+				apps.POST("/upload", handlers.AppMarket.UploadApp)
 			}
 
 			// ==================== 通知接口 ====================

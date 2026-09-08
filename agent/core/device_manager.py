@@ -114,6 +114,15 @@ class DeviceManager:
             self._device_locks[device_id] = asyncio.Lock()
         return self._device_locks[device_id]
 
+    @staticmethod
+    def _auto_assign_profile(device_id: str) -> str:
+        """无指定profile时按device_id哈希轮转，保证多设备指纹多样性"""
+        import hashlib
+
+        profiles = ["xiaomi_10", "samsung_s21", "pixel_6", "huawei_p40", "oppo_find_x3"]
+        digest = hashlib.md5(device_id.encode()).hexdigest()
+        return profiles[int(digest[:8], 16) % len(profiles)]
+
     async def initialize(self) -> None:
         if self._initialized:
             return
@@ -316,6 +325,36 @@ class DeviceManager:
             proxy_enabled = device.config.proxy_enabled or settings.proxy.enabled
             proxy_url = device.config.proxy_url or settings.proxy.url
             proxy_dns = device.config.proxy_dns or settings.proxy.dns
+            proxy_region = (device.config.proxy_region or "").strip().upper()
+
+            # 出口四件套绑定校验：以代理地区为准自动补齐时区/语言
+            from control.egress_consistency import (
+                validate_egress_consistency,
+                auto_fix_egress,
+            )
+
+            timezone, locale, fixes = auto_fix_egress(
+                proxy_region, device.config.timezone, device.config.locale
+            )
+            if fixes and proxy_region:
+                logger.info(
+                    f"Device {device.device_id} egress autofix "
+                    f"(region={proxy_region}): {'; '.join(fixes)}"
+                )
+                device.config.timezone = timezone
+                device.config.locale = locale
+            issues = validate_egress_consistency(
+                proxy_region, proxy_dns,
+                device.config.timezone, device.config.locale,
+                device.config.latitude, device.config.longitude,
+            )
+            for issue in issues:
+                logger.warning(f"Device {device.device_id} egress: {issue}")
+            if proxy_enabled and not proxy_region:
+                logger.info(
+                    f"Device {device.device_id} proxy enabled without region; "
+                    f"geo checks skipped"
+                )
 
             image = device.config.android_image or AndroidContainerManager.DEFAULT_IMAGE
 
@@ -338,6 +377,12 @@ class DeviceManager:
                 proxy_url=proxy_url,
                 proxy_dns=proxy_dns,
                 proxy_image=settings.proxy.image,
+                device_profile=device.config.device_profile or self._auto_assign_profile(device.device_id),
+                timezone=device.config.timezone,
+                locale=device.config.locale,
+                proxy_region=proxy_region,
+                latitude=device.config.latitude,
+                longitude=device.config.longitude,
             )
 
             android_device = await self._android_manager.create_device(

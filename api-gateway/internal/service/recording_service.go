@@ -18,7 +18,7 @@ type RecordingService struct {
 	recordingRepo *repository.RecordingRepository
 	deviceRepo    *repository.DeviceRepository
 	storage       RecordingStorage
-	mu           sync.Mutex
+	mu            sync.Mutex
 	recordings    map[string]*activeRecording // 正在录制的会话
 }
 
@@ -37,6 +37,7 @@ type RecordingStorage interface {
 // activeRecording 活动录制
 type activeRecording struct {
 	DeviceID    primitive.ObjectID
+	RecordingID primitive.ObjectID
 	StartTime   time.Time
 	OutputPath  string
 	Done        chan struct{}
@@ -50,17 +51,17 @@ func NewRecordingService(
 ) *RecordingService {
 	return &RecordingService{
 		recordingRepo: recordingRepo,
-		deviceRepo:   deviceRepo,
-		storage:      storage,
-		recordings:   make(map[string]*activeRecording),
+		deviceRepo:    deviceRepo,
+		storage:       storage,
+		recordings:    make(map[string]*activeRecording),
 	}
 }
 
 // StartRecordingRequest 开始录制请求
 type StartRecordingRequest struct {
-	Format    string `json:"format"`     // mp4, webm
-	Duration  int    `json:"duration"`   // 录制时长（秒），0表示无限
-	IncludeAudio bool `json:"include_audio"`
+	Format       string `json:"format"`   // mp4, webm
+	Duration     int    `json:"duration"` // 录制时长（秒），0表示无限
+	IncludeAudio bool   `json:"include_audio"`
 }
 
 // StartRecording 开始录制
@@ -102,10 +103,11 @@ func (s *RecordingService) StartRecording(ctx context.Context, deviceID, userID 
 	outputPath := filepath.Join("recordings", deviceID.Hex(), recording.ID.Hex()+"."+req.Format)
 
 	activeRec := &activeRecording{
-		DeviceID:  deviceID,
-		StartTime: time.Now(),
-		OutputPath: outputPath,
-		Done:      make(chan struct{}),
+		DeviceID:    deviceID,
+		RecordingID: recording.ID,
+		StartTime:   time.Now(),
+		OutputPath:  outputPath,
+		Done:        make(chan struct{}),
 	}
 
 	s.mu.Lock()
@@ -139,7 +141,7 @@ func (s *RecordingService) StopRecording(ctx context.Context, deviceID, userID p
 		return apperrors.ErrNotFound
 	}
 
-	return s.stopRecordingInternal(ctx, deviceID, activeRec.DeviceID)
+	return s.stopRecordingInternal(ctx, deviceID, activeRec.RecordingID)
 }
 
 // stopRecordingInternal 内部停止录制方法
@@ -201,19 +203,19 @@ func (s *RecordingService) DeleteRecording(ctx context.Context, id, userID primi
 	recording, err := s.recordingRepo.FindByID(ctx, id)
 	if err != nil {
 		return apperrors.ErrNotFound
-	 }
+	}
 
 	// 检查权限
 	if recording.UserID != userID {
 		return apperrors.ErrPermissionDenied
-	 }
+	}
 
 	// 删除文件
 	if recording.FilePath != "" {
 		if err := s.storage.DeleteRecording(ctx, recording.DeviceID.Hex(), filepath.Base(recording.FilePath)); err != nil {
 			// 忽略错误
-        }
-    }
+		}
+	}
 
 	return s.recordingRepo.Delete(ctx, id)
 }
@@ -223,7 +225,7 @@ func (s *RecordingService) DownloadRecording(ctx context.Context, id, userID pri
 	recording, err := s.GetRecording(ctx, id, userID)
 	if err != nil {
 		return nil, "", err
-	 }
+	}
 
 	if recording.FilePath == "" {
 		return nil, "", apperrors.ErrNotFound

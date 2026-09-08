@@ -32,6 +32,10 @@ class DeviceConfig(BaseModel):
     proxy_enabled: bool = Field(default=False, description="是否启用代理")
     proxy_url: Optional[str] = Field(default=None, description="代理地址")
     proxy_dns: str = Field(default="8.8.8.8", description="代理 DNS 服务器")
+    proxy_region: str = Field(default="", description="代理出口地区 CN/US/...，用于四件套一致性校验")
+    device_profile: str = Field(default="", description="设备伪装档案，为空则按device_id自动分配")
+    latitude: Optional[float] = Field(default=None, description="初始GPS纬度")
+    longitude: Optional[float] = Field(default=None, description="初始GPS经度")
 
 
 class Device(BaseModel):

@@ -99,22 +99,21 @@ class CommandHandler:
         except Exception as e:
             logger.error(f"[CMD] 处理器执行失败: {e}", exc_info=True)
             if msg.reply:
-                await msg.respond(json.dumps({
-                    "success": False,
-                    "error": str(e),
-                }).encode())
-
-            # 确认消息
-            await msg.ack()
-            logger.info(f"[CMD] ====== 命令处理完成: {category}.{action} ======")
-
-        except Exception as e:
-            logger.error(f"[CMD] 命令处理错误: {e}", exc_info=True)
-            if msg.reply:
-                await msg.respond(json.dumps({
-                    "success": False,
-                    "error": str(e),
-                }).encode())
+                try:
+                    await msg.respond(json.dumps({
+                        "success": False,
+                        "error": str(e),
+                        "command_id": command_id,
+                    }).encode())
+                except Exception as respond_err:
+                    logger.warning(f"[CMD] 响应发送失败: {respond_err}")
+        finally:
+            # 成功/失败都要 ack，否则 JetStream 会重投
+            try:
+                await msg.ack()
+            except Exception as ack_err:
+                logger.warning(f"[CMD] ack失败: {ack_err}")
+            logger.info("[CMD] ====== 命令处理完成 ======")
 
     # ==================== 设备命令 ====================
 
@@ -214,13 +213,13 @@ class CommandHandler:
             return {"success": False, "error": str(e)}
 
     async def _handle_input_swipe(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """滑动"""
+        """滑动（兼容 x1/y1 与 x/y 两种命名）"""
         try:
             device_id = data.get("device_id")
             success = await self.device_manager.swipe(
                 device_id,
-                int(data.get("x1", 0)),
-                int(data.get("y1", 0)),
+                int(data.get("x1", data.get("x", 0))),
+                int(data.get("y1", data.get("y", 0))),
                 int(data.get("x2", 0)),
                 int(data.get("y2", 0)),
                 data.get("duration", 300),
@@ -230,11 +229,11 @@ class CommandHandler:
             return {"success": False, "error": str(e)}
 
     async def _handle_input_key(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """按键"""
+        """按键（兼容 keycode/key_code/keyCode）"""
         try:
             device_id = data.get("device_id")
-            keycode = int(data.get("keycode", 0))
-            success = await self.device_manager.key_event(device_id, keycode)
+            keycode = data.get("keycode", data.get("key_code", data.get("keyCode", 0)))
+            success = await self.device_manager.key_event(device_id, int(keycode))
             return {"success": success}
         except Exception as e:
             return {"success": False, "error": str(e)}
@@ -287,6 +286,38 @@ class CommandHandler:
                 device_id, center_x, center_y, start_distance, end_distance, duration
             )
             return {"success": success}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def _handle_input_execute(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """统一输入入口（后端 pkg/agent/client.go 经 input.execute 下发）.
+
+        input_type: tap | swipe | input(text) | key
+        字段兼容 Go InputRequest 的 x/y/x2/y2/key_code/duration 命名。
+        """
+        try:
+            input_type = (data.get("input_type") or data.get("type") or "").lower()
+            if input_type == "tap":
+                return await self._handle_input_tap(data)
+            if input_type == "swipe":
+                # Go 发 x/y/x2/y2，老处理器要 x1/y1：此处归一化
+                norm = dict(data)
+                norm.setdefault("x1", data.get("x1", data.get("x", 0)))
+                norm.setdefault("y1", data.get("y1", data.get("y", 0)))
+                norm.setdefault("x2", data.get("x2", 0))
+                norm.setdefault("y2", data.get("y2", 0))
+                return await self._handle_input_swipe(norm)
+            if input_type in ("input", "text"):
+                return await self._handle_input_text(data)
+            if input_type == "key":
+                norm = dict(data)
+                if "keycode" not in norm:
+                    for alias in ("key_code", "keyCode", "code"):
+                        if alias in data:
+                            norm["keycode"] = data[alias]
+                            break
+                return await self._handle_input_key(norm)
+            return {"success": False, "error": f"Unknown input_type: {input_type}"}
         except Exception as e:
             return {"success": False, "error": str(e)}
 

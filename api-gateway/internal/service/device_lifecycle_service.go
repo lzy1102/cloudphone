@@ -171,11 +171,11 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 
 	// 发送创建命令到 Agent
 	agentReq := &agent.DeviceRequest{
-		DeviceID:   device.DeviceID,
-		UserID:     userID.Hex(),
-		Name:       req.Name,
-		Platform:   platform,
-		AutoStart:  req.AutoStart,
+		DeviceID:  device.DeviceID,
+		UserID:    userID.Hex(),
+		Name:      req.Name,
+		Platform:  platform,
+		AutoStart: req.AutoStart,
 		Config: map[string]interface{}{
 			"cpu":     req.Config.CPU,
 			"memory":  req.Config.Memory,
@@ -208,6 +208,9 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 		}
 		agentReq.Config["android_version"] = androidVersion
 		agentReq.Config["android_image"] = s.defaultAndroidImage
+		if req.Config.DeviceProfile != "" {
+			agentReq.Config["device_profile"] = req.Config.DeviceProfile
+		}
 	}
 
 	// 添加代理配置
@@ -219,6 +222,23 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 		if req.Proxy.DNS != "" {
 			agentReq.Config["proxy_dns"] = req.Proxy.DNS
 		}
+		if req.Proxy.Region != "" {
+			agentReq.Config["proxy_region"] = req.Proxy.Region
+		}
+	}
+
+	// 出口四件套绑定：时区/语言/GPS 跟随透传，Agent 侧按代理地区校验修正
+	if req.Config.Timezone != "" {
+		agentReq.Config["timezone"] = req.Config.Timezone
+	}
+	if req.Config.Locale != "" {
+		agentReq.Config["locale"] = req.Config.Locale
+	}
+	if req.Config.Latitude != 0 {
+		agentReq.Config["latitude"] = req.Config.Latitude
+	}
+	if req.Config.Longitude != 0 {
+		agentReq.Config["longitude"] = req.Config.Longitude
 	}
 
 	agentResp, err := s.agentMgr.Client().CreateDevice(ctx, agentID, agentReq)

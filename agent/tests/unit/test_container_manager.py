@@ -579,21 +579,32 @@ class TestDeviceSpoof:
         assert result == []
 
     def test_build_spoof_params_has_serial(self, manager):
-        """测试 spoof 参数包含随机 serial"""
+        """测试 spoof 参数包含真机风格 serial（12位大写字母数字，无固定前缀）"""
         result = manager._build_spoof_params("xiaomi_10")
         serials = [p for p in result if p.startswith("ro.serialno=")]
         assert len(serials) == 1
-        serial = serials[0]
-        assert serial.startswith("ro.serialno=CP")
-        assert len(serial) == len("ro.serialno=CP") + 12
+        serial = serials[0].split("=", 1)[1]
+        assert len(serial) == 12
+        assert serial[0].isalpha() and serial[0].isupper()
+        assert serial.isalnum() and serial.isupper()
 
     def test_build_spoof_params_random_serial(self, manager):
-        """测试每次调用生成不同的 serial"""
+        """测试无device_id时每次调用生成不同的 serial；同device_id复用同一serial"""
         result1 = manager._build_spoof_params("xiaomi_10")
         result2 = manager._build_spoof_params("xiaomi_10")
         s1 = [p for p in result1 if p.startswith("ro.serialno=")][0]
         s2 = [p for p in result2 if p.startswith("ro.serialno=")][0]
-        assert s1 != s2, "serial 应该每次不同"
+        assert s1 != s2, "无device_id时 serial 应该每次不同"
+
+        r1 = manager._build_spoof_params("xiaomi_10", "dev-001")
+        r2 = manager._build_spoof_params("xiaomi_10", "dev-001")
+        v1 = [p for p in r1 if p.startswith("ro.serialno=")][0]
+        v2 = [p for p in r2 if p.startswith("ro.serialno=")][0]
+        assert v1 == v2, "同device_id serial 必须一致（boot与开机后setprop共用）"
+
+        r3 = manager._build_spoof_params("xiaomi_10", "dev-002")
+        v3 = [p for p in r3 if p.startswith("ro.serialno=")][0]
+        assert v1 != v3, "不同device_id serial 应该不同"
 
     def test_build_spoof_params_different_profiles(self, manager):
         """测试不同 profile 参数不同"""
@@ -603,7 +614,7 @@ class TestDeviceSpoof:
 
     @pytest.mark.asyncio
     async def test_apply_spoof_random_serial_and_android_id(self, manager, mock_adb_client):
-        """测试启动后伪装使用随机 serial 和 android_id"""
+        """测试启动后伪装使用与boot参数一致的 serial 和 android_id（同设备复用）"""
         config = AndroidDeviceConfig(name="test", internal_network=True)
         device_info = AndroidDeviceInfo(
             id="device-spoof",
@@ -628,8 +639,12 @@ class TestDeviceSpoof:
         assert len(serial_calls) == 1
         serial_cmd = serial_calls[0][0][1]
         serial_val = serial_cmd.split()[-1]
-        assert serial_val.startswith("CP")
-        assert len(serial_val) == 14
+        assert len(serial_val) == 12
+
+        # boot参数中的serial必须与开机后setprop一致
+        boot_params = manager._build_spoof_params("pixel_6", "device-spoof")
+        boot_serial = [p for p in boot_params if p.startswith("ro.serialno=")][0].split("=", 1)[1]
+        assert serial_val == boot_serial, "boot与post-boot serial必须一致"
 
         id_calls = [
             c for c in mock_adb_client.shell.call_args_list
@@ -648,7 +663,7 @@ class TestDeviceSpoof:
             if "setprop ro.serialno" in str(c)
         ]
         serial_val2 = serial_calls2[0][0][1].split()[-1]
-        assert serial_val != serial_val2, "serial 应随机"
+        assert serial_val == serial_val2, "同设备 serial 应复用，不能每次随机"
 
 
 if __name__ == "__main__":

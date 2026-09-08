@@ -80,6 +80,7 @@ class ContainerRuntime(ABC):
         stdin_open: bool = False,
         tty: bool = False,
         gpus: Optional[str] = None,
+        pids_limit: Optional[int] = None,
     ) -> str:
         """创建容器，返回容器ID"""
         pass
@@ -395,6 +396,7 @@ class DockerRuntime(ContainerRuntime):
         stdin_open: bool = False,
         tty: bool = False,
         gpus: Optional[str] = None,
+        pids_limit: Optional[int] = None,
     ) -> str:
         """创建容器"""
         args = ["create"]
@@ -468,6 +470,10 @@ class DockerRuntime(ContainerRuntime):
         if cap_add:
             for cap in cap_add:
                 args.extend(["--cap-add", cap])
+
+        # pids 上限：防止单设备 fork 炸弹拖垮宿主机
+        if pids_limit:
+            args.extend(["--pids-limit", str(pids_limit)])
 
         # 镜像
         args.append(image)

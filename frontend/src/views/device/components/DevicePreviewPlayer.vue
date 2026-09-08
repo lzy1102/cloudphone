@@ -59,6 +59,7 @@ import { VideoPause } from '@element-plus/icons-vue'
 import { VideoStreamPlayer } from '@/modules/video-stream'
 import type { StreamSession, StreamStats } from '@/modules/video-stream'
 import { screenToDeviceWithObjectFit } from '@/utils/coords'
+import { codeToAndroid } from '@/utils/keyCodeMap'
 import { deviceApi } from '@/api/device'
 
 interface Props {
@@ -90,6 +91,7 @@ const emit = defineEmits<{
   (e: 'touch', deviceId: string, event: any): void
   (e: 'swipe', deviceId: string, event: any): void
   (e: 'key', deviceId: string, event: any): void
+  (e: 'text', deviceId: string, event: any): void
 }>()
 
 const containerRef = ref<HTMLDivElement>()
@@ -377,19 +379,34 @@ function onTouchEnd(e: TouchEvent) {
 function onKeyDown(e: KeyboardEvent) {
   if (!connected.value || !player) return
 
+  // 可打印字符走文本通道（与主播放器一致），同步时按 text 转发
+  if (e.key.length === 1 && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault()
+    if (!e.repeat) {
+      emit('text', props.deviceId, { text: e.key })
+      player.sendText({ text: e.key })
+    }
+    return
+  }
+
   if (['Backspace', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
     e.preventDefault()
   }
 
-  emit('key', props.deviceId, { keyCode: e.keyCode, key: e.key, action: 'down' })
-  player.sendKey({ keycode: e.keyCode, action: 'down' })
+  const keycode = codeToAndroid(e.code)
+  if (keycode === null) return
+  emit('key', props.deviceId, { keycode, key: e.key, action: 'down' })
+  player.sendKey({ keycode, action: 'down' })
 }
 
 function onKeyUp(e: KeyboardEvent) {
   if (!connected.value || !player) return
+  if (e.key.length === 1) return
 
-  emit('key', props.deviceId, { keyCode: e.keyCode, key: e.key, action: 'up' })
-  player.sendKey({ keycode: e.keyCode, action: 'up' })
+  const keycode = codeToAndroid(e.code)
+  if (keycode === null) return
+  emit('key', props.deviceId, { keycode, key: e.key, action: 'up' })
+  player.sendKey({ keycode, action: 'up' })
 }
 
 onMounted(() => {
@@ -423,6 +440,9 @@ defineExpose({
   },
   sendKeyEvent: (event: any) => {
     if (connected.value && player) player.sendKey(event)
+  },
+  sendTextEvent: (event: any) => {
+    if (connected.value && player) player.sendText(event)
   },
 })
 </script>

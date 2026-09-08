@@ -54,6 +54,11 @@ class AndroidDeviceConfig:
     proxy_dns: str = "8.8.8.8"
     proxy_image: str = "ghcr.io/xjasonlyu/tun2socks:latest"
     device_profile: str = ""
+    timezone: str = "Asia/Shanghai"
+    locale: str = "zh_CN"
+    proxy_region: str = ""
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
 
 
 @dataclass
@@ -153,10 +158,71 @@ class AndroidContainerManager:
     LABEL_DEVICE_NAME = f"{LABEL_PREFIX}.device-name"
     LABEL_TYPE = f"{LABEL_PREFIX}.type"
 
-    def _build_spoof_params(self, profile_name: str) -> list:
+    # Android版本 -> SDK映射（用于指纹一致性）
+    ANDROID_SDK = {"12": "31", "12L": "32", "13": "33", "14": "34"}
+
+    @staticmethod
+    def _gen_serial() -> str:
+        """生成真机风格serial：12位大写字母数字（去掉CP前缀，避免固定特征）"""
+        import random
+        import string
+
+        alphabet = string.ascii_uppercase + string.digits
+        # 首字符用字母，更接近真机
+        return random.choice(string.ascii_uppercase) + "".join(
+            random.choice(alphabet) for _ in range(11)
+        )
+
+    def _get_or_create_identity(self, device_id: str) -> Dict[str, str]:
+        """每设备唯一的伪装身份（boot参数与开机后setprop共用，避免两次随机不一致）"""
+        if not hasattr(self, "_device_identities"):
+            self._device_identities: Dict[str, Dict[str, str]] = {}
+        ident = self._device_identities.get(device_id)
+        if not ident:
+            ident = {
+                "serial": self._gen_serial(),
+                "android_id": uuid.uuid4().hex[:16],
+            }
+            self._device_identities[device_id] = ident
+        return ident
+
+    def audit_spoof_consistency(self, profile_name: str) -> List[str]:
+        """检查profile指纹一致性，返回问题列表（空=通过）"""
+        issues = []
+        p = self.DEVICE_PROFILES.get(profile_name)
+        if not p:
+            return [f"unknown profile: {profile_name}"]
+        fp = p.get("fingerprint", "")
+        # 指纹格式 brand/product/device:version/id/display:user/release-keys
+        for key in ("manufacturer", "brand", "model", "device", "product"):
+            if not p.get(key):
+                issues.append(f"missing {key}")
+        if p.get("brand", "").lower() not in fp.lower() and p.get("device", "").lower() not in fp.lower():
+            issues.append("fingerprint brand/device mismatch")
+        if p.get("android_version", "") not in fp:
+            issues.append("fingerprint android_version mismatch")
+        return issues
+
+    def _build_spoof_params(
+        self,
+        profile_name: str,
+        device_id: str = "",
+        timezone: str = "Asia/Shanghai",
+        locale: str = "zh_CN",
+    ) -> list:
         if not profile_name or profile_name not in self.DEVICE_PROFILES:
             return []
         p = self.DEVICE_PROFILES[profile_name]
+        issues = self.audit_spoof_consistency(profile_name)
+        if issues:
+            logger.warning(f"Spoof profile {profile_name} issues: {issues}")
+        if device_id:
+            serial = self._get_or_create_identity(device_id)["serial"]
+        else:
+            serial = self._gen_serial()
+        sdk = self.ANDROID_SDK.get(p["android_version"], "31")
+        language = (locale or "zh_CN").split("_")[0] or "zh"
+        country = (locale or "zh_CN").split("_")[1] if "_" in (locale or "") else "CN"
         return [
             f"ro.product.manufacturer={p['manufacturer']}",
             f"ro.product.brand={p['brand']}",
@@ -169,15 +235,19 @@ class AndroidContainerManager:
             f"ro.build.id={p['build_id']}",
             f"ro.build.display.id={p['build_display']}",
             f"ro.build.version.release={p['android_version']}",
+            f"ro.build.version.sdk={sdk}",
             f"ro.boot.hardware={p['hardware']}",
             f"ro.board.platform={p['hardware']}",
             "ro.build.type=user",
             "ro.build.tags=release-keys",
             "ro.debuggable=0",
-            "persist.sys.timezone=Asia/Shanghai",
-            "persist.sys.language=zh",
-            "persist.sys.country=CN",
-            f"ro.serialno=CP{uuid.uuid4().hex[:12].upper()}",
+            "ro.kernel.qemu=0",
+            "ro.hardware.egl=adreno",
+            f"persist.sys.timezone={timezone}",
+            f"persist.sys.language={language}",
+            f"persist.sys.country={country}",
+            f"persist.sys.locale={locale}",
+            f"ro.serialno={serial}",
             f"ro.ril.devicename={p['model']}",
             "ro.telephony.default_network=10",
             "gsm.operator.numeric=46000",
@@ -204,12 +274,15 @@ class AndroidContainerManager:
                 return
 
             p = self.DEVICE_PROFILES[profile_name]
-            serial = f"CP{uuid.uuid4().hex[:12].upper()}"
-            android_id = uuid.uuid4().hex[:16]
+            ident = self._get_or_create_identity(device_id)
+            serial = ident["serial"]
+            android_id = ident["android_id"]
 
             adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
             adb_serial = f"{adb_host}:{device.ports.get(PortType.ADB, 5555)}"
 
+            cfg = device.config
+            tz = getattr(cfg, "timezone", "Asia/Shanghai") or "Asia/Shanghai"
             adb_cmds = [
                 f"settings put global device_name {p['model']}",
                 f"settings put secure android_id {android_id}",
@@ -223,7 +296,10 @@ class AndroidContainerManager:
                 "settings put global bluetooth_on 1",
                 "settings put global airplane_mode_on 0",
                 "settings put global auto_time 1",
-                "settings put global auto_time_zone 1",
+                # 时区跟随出口地区：关闭自动时区后写入 persist 时区，下次重启生效，
+                # 本次先生效 settings 层
+                "settings put global auto_time_zone 0",
+                f"setprop persist.sys.timezone {tz}",
                 f"setprop ro.serialno {serial}",
                 "settings put global package_verifier_enable 1",
                 "settings put global verifier_verify_adb_installs 1",
@@ -234,6 +310,17 @@ class AndroidContainerManager:
                     await self.adb_client.shell(adb_serial, cmd)
                 except Exception as e:
                     logger.debug(f"Spoof cmd skipped: {cmd[:50]}... ({e})")
+
+            # GPS 跟随出口地区：创建时带了初始坐标则直接 mock，保证 IP/GPS 同地区
+            lat = getattr(cfg, "latitude", None)
+            lng = getattr(cfg, "longitude", None)
+            if lat is not None and lng is not None:
+                try:
+                    await self.adb_client.shell(adb_serial, "settings put secure mock_location 1")
+                    await self.adb_client.shell(adb_serial, f"emu geo fix {lng} {lat}")
+                    logger.info(f"Applied initial mock location for {device_id}: {lat},{lng}")
+                except Exception as e:
+                    logger.debug(f"Initial mock location skipped: {e}")
 
             logger.info(f"Applied post-boot spoof for profile: {profile_name}")
         except Exception as e:
@@ -662,10 +749,15 @@ class AndroidContainerManager:
                 "persist.adb.tcp.port=5555",
             ]
 
-            spoof_params = self._build_spoof_params(config.device_profile)
+            spoof_params = self._build_spoof_params(
+                config.device_profile, device_id,
+                timezone=config.timezone, locale=config.locale,
+            )
             if spoof_params:
                 container_command.extend(spoof_params)
                 logger.info(f"Applied device profile: {config.device_profile}")
+            elif config.device_profile:
+                logger.warning(f"Unknown device_profile={config.device_profile}, no spoof applied")
 
             # GPU 模式自动检测:
             # NVIDIA GPU 与 redroid 不兼容（Linux 驱动不支持 Android GBM gralloc），
@@ -792,6 +884,8 @@ class AndroidContainerManager:
                     devices=container_devices if container_devices else None,
                     stdin_open=True,
                     tty=True,
+                    security_opt=["no-new-privileges:true"],
+                    pids_limit=512,
                 )
 
             # 修复 GPU 设备权限 — host/auto 模式下需要
@@ -1012,7 +1106,10 @@ class AndroidContainerManager:
             "persist.adb.tcp.port=5555",
         ])
 
-        spoof_params = self._build_spoof_params(config.device_profile)
+        spoof_params = self._build_spoof_params(
+            config.device_profile, device_id,
+            timezone=config.timezone, locale=config.locale,
+        )
         if spoof_params:
             cmd.extend(spoof_params)
             logger.info(f"Applied device profile: {config.device_profile} (proxy mode)")
@@ -1096,6 +1193,15 @@ class AndroidContainerManager:
                 await asyncio.sleep(10)
             else:
                 logger.warning(f"ADB connection timeout after 400s, but container is running")
+
+            # ADB就绪后应用开机后伪装（android_id/电池/网络状态等）
+            # 之前该函数定义了但从未被调用，导致伪装只有boot参数一半生效
+            try:
+                profile = device.config.device_profile if device.config else ""
+                if profile:
+                    await self._apply_spoof_after_boot(device_id, profile)
+            except Exception as spoof_err:
+                logger.warning(f"Post-boot spoof failed for {device_id}: {spoof_err}")
 
             device.status = AndroidDeviceStatus.RUNNING
             logger.info(f"Android device started: {device_id}")

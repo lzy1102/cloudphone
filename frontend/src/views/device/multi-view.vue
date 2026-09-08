@@ -73,8 +73,8 @@
       >
         <div class="device-header" @click="handleDeviceClick(deviceId)">
           <el-checkbox
-            v-model="selectedDevices"
-            :value="deviceId"
+            :model-value="selectedDevices.has(deviceId)"
+            @change="() => handleDeviceClick(deviceId)"
             @click.stop
           />
           <el-icon class="platform-icon-mini" :class="`platform-${state.platform || 'android'}`">
@@ -111,6 +111,7 @@
             @touch="handleDeviceTouch"
             @swipe="handleDeviceSwipe"
             @key="handleDeviceKey"
+            @text="handleDeviceText"
           />
           <div v-else class="preview-placeholder">
             <el-icon :size="32"><VideoCamera /></el-icon>
@@ -284,8 +285,8 @@ const columnsPerRow = ref(2)
 // Device states
 const deviceStates = reactive<Map<string, DeviceState>>(new Map())
 
-// Selected devices for batch operations
-const selectedDevices = ref<Set<string>>(new Set())
+// Selected devices for batch operations (reactive Set: ref<Set> mutations don't trigger updates)
+const selectedDevices = reactive<Set<string>>(new Set())
 
 // Base device for sync control
 const baseDeviceId = ref<string>('')
@@ -350,6 +351,8 @@ async function confirmAddDevices(){
     // Add devices
     for (const device of selectedNewDevices.value){
       const session = sessions[device.id]
+      // 新加入设备默认选中，否则同步目标为空
+      selectedDevices.add(device.id)
       if (session){
         deviceStates.set(device.id, {
           id: device.id,
@@ -392,26 +395,27 @@ async function confirmAddDevices(){
 
 // Remove selected devices
 function removeSelectedDevices(){
-  for (const deviceId of selectedDevices.value){
+  for (const deviceId of Array.from(selectedDevices)){
     deviceStates.delete(deviceId)
+    delete playerRefs[deviceId]
     if (baseDeviceId.value === deviceId) {
       baseDeviceId.value = ''
       syncControlEnabled.value = false
     }
   }
-  selectedDevices.value = new Set()
+  selectedDevices.clear()
 }
 
 // Handle device click
 function handleDeviceClick(deviceId: string){
-  if (selectedDevices.value.has(deviceId)){
-    selectedDevices.value.delete(deviceId)
+  if (selectedDevices.has(deviceId)){
+    selectedDevices.delete(deviceId)
     if (baseDeviceId.value === deviceId) {
       baseDeviceId.value = ''
       syncControlEnabled.value = false
     }
   } else{
-    selectedDevices.value.add(deviceId)
+    selectedDevices.add(deviceId)
   }
 }
 
@@ -445,6 +449,8 @@ function handleDrop(event: DragEvent, targetId: string) {
 // Set base device
 function setBaseDevice(deviceId: string){
   baseDeviceId.value = deviceId
+  // 基准设备必须处于选中集合，否则同步目标为空
+  selectedDevices.add(deviceId)
   ElMessage.success(`已设置 ${deviceStates.get(deviceId)?.name || deviceId} 为基准设备`)
 }
 
@@ -476,55 +482,111 @@ function handleDeviceError(deviceId: string, error: Error){
 // Player refs for WebSocket-based sync control
 const playerRefs = reactive<Record<string, any>>({})
 
+// 同步目标：优先已选设备（排除基准），未选时回退到所有已连接设备
+function getSyncTargets(): string[] {
+  const selected = Array.from(selectedDevices).filter(id => id !== baseDeviceId.value)
+  if (selected.length > 0) return selected
+  return Array.from(deviceStates.keys()).filter(id => {
+    if (id === baseDeviceId.value) return false
+    return deviceStates.get(id)?.connectionStatus === 'connected'
+  })
+}
+
 // Handle device touch event
 function handleDeviceTouch(deviceId: string, event: any){
-  if (syncControlEnabled.value && deviceId === baseDeviceId.value) {
-    const targetDeviceIds = Array.from(selectedDevices.value).filter(id => id !== baseDeviceId.value)
-    for (const targetId of targetDeviceIds) {
-      const player = playerRefs[targetId]
-      if (player) {
-        player.sendTouchEvent({
-          action: event.action || 'down',
-          x: event.x,
-          y: event.y,
-        })
-      }
+  if (!syncControlEnabled.value || deviceId !== baseDeviceId.value) return
+  for (const targetId of getSyncTargets()) {
+    const player = playerRefs[targetId]
+    if (player?.sendTouchEvent) {
+      player.sendTouchEvent({
+        action: event.action || 'down',
+        x: event.x,
+        y: event.y,
+      })
+    } else {
+      console.warn(`[sync] target ${targetId} player not ready, skip touch`)
     }
   }
 }
 
 // Handle device swipe event
 function handleDeviceSwipe(deviceId: string, event: any){
-  if (syncControlEnabled.value && deviceId === baseDeviceId.value) {
-    const targetDeviceIds = Array.from(selectedDevices.value).filter(id => id !== baseDeviceId.value)
-    for (const targetId of targetDeviceIds) {
-      const player = playerRefs[targetId]
-      if (player) {
-        player.sendSwipeEvent({
-          start_x: event.x1,
-          start_y: event.y1,
-          end_x: event.x2,
-          end_y: event.y2,
-          duration: event.duration || 300,
-        })
-      }
+  if (!syncControlEnabled.value || deviceId !== baseDeviceId.value) return
+  const payload = {
+    start_x: event.x1 ?? event.start_x,
+    start_y: event.y1 ?? event.start_y,
+    end_x: event.x2 ?? event.end_x,
+    end_y: event.y2 ?? event.end_y,
+    duration: event.duration || 300,
+  }
+  const missing: string[] = []
+  for (const targetId of getSyncTargets()) {
+    const player = playerRefs[targetId]
+    if (player?.sendSwipeEvent) {
+      player.sendSwipeEvent(payload)
+    } else {
+      missing.push(targetId)
     }
+  }
+  // WS 未就绪时回退走后端 NATS/ADB 通道
+  if (missing.length > 0) {
+    deviceApi.batchControl({
+      device_ids: missing,
+      control_type: 'swipe',
+      x: payload.start_x, y: payload.start_y,
+      x2: payload.end_x, y2: payload.end_y,
+      duration: payload.duration,
+      coord_system: 'normalized',
+    }).catch(err => console.warn('[sync] batch swipe fallback failed:', err))
   }
 }
 
 // Handle device key event
 function handleDeviceKey(deviceId: string, event: any){
-  if (syncControlEnabled.value && deviceId === baseDeviceId.value) {
-    const targetDeviceIds = Array.from(selectedDevices.value).filter(id => id !== baseDeviceId.value)
-    for (const targetId of targetDeviceIds) {
-      const player = playerRefs[targetId]
-      if (player) {
-        player.sendKeyEvent({
-          keycode: event.keyCode,
-          action: event.action || 'down',
-        })
-      }
+  if (!syncControlEnabled.value || deviceId !== baseDeviceId.value) return
+  const keycode = event.keycode ?? event.keyCode
+  if (keycode == null) return
+  const payload = { keycode, action: event.action || 'down' }
+  const missing: string[] = []
+  for (const targetId of getSyncTargets()) {
+    const player = playerRefs[targetId]
+    if (player?.sendKeyEvent) {
+      player.sendKeyEvent(payload)
+    } else {
+      missing.push(targetId)
     }
+  }
+  if (missing.length > 0) {
+    deviceApi.batchControl({
+      device_ids: missing,
+      control_type: 'key',
+      key_code: keycode,
+    }).catch(err => console.warn('[sync] batch key fallback failed:', err))
+  }
+}
+
+// Handle device text event
+function handleDeviceText(deviceId: string, event: any){
+  if (!syncControlEnabled.value || deviceId !== baseDeviceId.value) return
+  if (!event.text) return
+  const missing: string[] = []
+  for (const targetId of getSyncTargets()) {
+    const player = playerRefs[targetId]
+    if (player?.sendTextEvent) {
+      player.sendTextEvent({ text: event.text })
+    } else if (player?.sendKeyEvent) {
+      // 旧版本 preview 无 sendTextEvent 时忽略，由后端兜底
+      missing.push(targetId)
+    } else {
+      missing.push(targetId)
+    }
+  }
+  if (missing.length > 0) {
+    deviceApi.batchControl({
+      device_ids: missing,
+      control_type: 'text',
+      text: event.text,
+    }).catch(err => console.warn('[sync] batch text fallback failed:', err))
   }
 }
 
@@ -651,7 +713,7 @@ onUnmounted(() => {
 
 // Handle batch commands
 async function handleBatchCommand(command: string){
-  const selectedIds = Array.from(selectedDevices.value)
+  const selectedIds = Array.from(selectedDevices)
   if (selectedIds.length === 0) return
 
   try {
@@ -709,7 +771,7 @@ const pushFromLibPathOptions = [
 ]
 
 async function openPushFromLibDialog() {
-  const selectedIds = Array.from(selectedDevices.value)
+  const selectedIds = Array.from(selectedDevices)
   if (selectedIds.length === 0) {
     ElMessage.warning('请先选择设备')
     return
@@ -743,7 +805,7 @@ function formatLibSize(bytes: number): string {
 async function confirmPushFromLib() {
   if (!selectedLibFile.value) return
 
-  const selectedIds = Array.from(selectedDevices.value)
+  const selectedIds = Array.from(selectedDevices)
   if (selectedIds.length === 0) {
     ElMessage.warning('请先选择设备')
     return

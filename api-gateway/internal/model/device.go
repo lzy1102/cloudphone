@@ -9,31 +9,31 @@ import (
 
 // Device 设备模型
 type Device struct {
-	ID          primitive.ObjectID `bson:"_id,omitempty" json:"id"`
-	DeviceID    string             `bson:"device_id" json:"device_id"`
-	UserID      primitive.ObjectID `bson:"user_id" json:"user_id"`
-	Name        string             `bson:"name" json:"name"`
-	GroupID     primitive.ObjectID `bson:"group_id,omitempty" json:"group_id,omitempty"`
-	TemplateID  string             `bson:"template_id,omitempty" json:"template_id,omitempty"`
-	Tags        []string           `bson:"tags,omitempty" json:"tags,omitempty"`
-	Status      string             `bson:"status" json:"status"`
-	Platform    string             `bson:"platform" json:"platform"` // android, ios
-	Config      *DeviceConfig      `bson:"config" json:"config"`
-	Proxy       *DeviceProxy       `bson:"proxy,omitempty" json:"proxy,omitempty"`
-	Automation  *DeviceAutomation  `bson:"automation,omitempty" json:"automation,omitempty"`
-	AgentID     string             `bson:"agent_id" json:"agent_id"`
-	AgentURL    string             `bson:"agent_url,omitempty" json:"agent_url,omitempty"`
-	ContainerID string             `bson:"container_id,omitempty" json:"container_id,omitempty"`
-	ADBPort     int                `bson:"adb_port,omitempty" json:"adb_port,omitempty"`
-	StreamPort  int                `bson:"stream_port,omitempty" json:"stream_port,omitempty"`
-	Notes       string             `bson:"notes,omitempty" json:"notes,omitempty"`
-	StartedAt   *time.Time         `bson:"started_at,omitempty" json:"started_at,omitempty"`
-	StoppedAt   *time.Time         `bson:"stopped_at,omitempty" json:"stopped_at,omitempty"`
-	Metrics     *DeviceMetrics     `bson:"metrics,omitempty" json:"metrics,omitempty"`
-	LastActive      time.Time          `bson:"last_active_at" json:"last_active_at"`
-	CreatedAt       time.Time          `bson:"created_at" json:"created_at"`
-	UpdatedAt       time.Time          `bson:"updated_at" json:"updated_at"`
-	AutoStartError  string             `bson:"-" json:"auto_start_error,omitempty"`
+	ID             primitive.ObjectID `bson:"_id,omitempty" json:"id"`
+	DeviceID       string             `bson:"device_id" json:"device_id"`
+	UserID         primitive.ObjectID `bson:"user_id" json:"user_id"`
+	Name           string             `bson:"name" json:"name"`
+	GroupID        primitive.ObjectID `bson:"group_id,omitempty" json:"group_id,omitempty"`
+	TemplateID     string             `bson:"template_id,omitempty" json:"template_id,omitempty"`
+	Tags           []string           `bson:"tags,omitempty" json:"tags,omitempty"`
+	Status         string             `bson:"status" json:"status"`
+	Platform       string             `bson:"platform" json:"platform"` // android, ios
+	Config         *DeviceConfig      `bson:"config" json:"config"`
+	Proxy          *DeviceProxy       `bson:"proxy,omitempty" json:"proxy,omitempty"`
+	Automation     *DeviceAutomation  `bson:"automation,omitempty" json:"automation,omitempty"`
+	AgentID        string             `bson:"agent_id" json:"agent_id"`
+	AgentURL       string             `bson:"agent_url,omitempty" json:"agent_url,omitempty"`
+	ContainerID    string             `bson:"container_id,omitempty" json:"container_id,omitempty"`
+	ADBPort        int                `bson:"adb_port,omitempty" json:"adb_port,omitempty"`
+	StreamPort     int                `bson:"stream_port,omitempty" json:"stream_port,omitempty"`
+	Notes          string             `bson:"notes,omitempty" json:"notes,omitempty"`
+	StartedAt      *time.Time         `bson:"started_at,omitempty" json:"started_at,omitempty"`
+	StoppedAt      *time.Time         `bson:"stopped_at,omitempty" json:"stopped_at,omitempty"`
+	Metrics        *DeviceMetrics     `bson:"metrics,omitempty" json:"metrics,omitempty"`
+	LastActive     time.Time          `bson:"last_active_at" json:"last_active_at"`
+	CreatedAt      time.Time          `bson:"created_at" json:"created_at"`
+	UpdatedAt      time.Time          `bson:"updated_at" json:"updated_at"`
+	AutoStartError string             `bson:"-" json:"auto_start_error,omitempty"`
 }
 
 // DeviceMetrics 设备指标
@@ -48,17 +48,20 @@ type DeviceMetrics struct {
 
 // DeviceConfig 设备配置
 type DeviceConfig struct {
-	CPU            int    `bson:"cpu" json:"cpu"`
-	Memory         int    `bson:"memory" json:"memory"`
-	Storage        int    `bson:"storage" json:"storage"`
-	Width          int    `bson:"width" json:"width"`
-	Height         int    `bson:"height" json:"height"`
-	DPI            int    `bson:"dpi" json:"dpi"`
-	FPS            int    `bson:"fps" json:"fps"`
-	AndroidVersion string `bson:"android_version,omitempty" json:"android_version,omitempty"` // Android 版本 (Android 设备)
-	OSVersion      string `bson:"os_version,omitempty" json:"os_version,omitempty"`           // 通用 OS 版本 (iOS/Android)
-	Locale         string `bson:"locale,omitempty" json:"locale,omitempty"`
-	Timezone       string `bson:"timezone,omitempty" json:"timezone,omitempty"`
+	CPU            int     `bson:"cpu" json:"cpu"`
+	Memory         int     `bson:"memory" json:"memory"`
+	Storage        int     `bson:"storage" json:"storage"`
+	Width          int     `bson:"width" json:"width"`
+	Height         int     `bson:"height" json:"height"`
+	DPI            int     `bson:"dpi" json:"dpi"`
+	FPS            int     `bson:"fps" json:"fps"`
+	AndroidVersion string  `bson:"android_version,omitempty" json:"android_version,omitempty"` // Android 版本 (Android 设备)
+	OSVersion      string  `bson:"os_version,omitempty" json:"os_version,omitempty"`           // 通用 OS 版本 (iOS/Android)
+	Locale         string  `bson:"locale,omitempty" json:"locale,omitempty"`
+	Timezone       string  `bson:"timezone,omitempty" json:"timezone,omitempty"`
+	DeviceProfile  string  `bson:"device_profile,omitempty" json:"device_profile,omitempty"` // 设备伪装档案: xiaomi_10/samsungs21/pixel_6/huawei_p40/oppo_find_x3，空=自动分配
+	Latitude       float64 `bson:"latitude,omitempty" json:"latitude,omitempty"`             // 初始GPS纬度（出口地区绑定）
+	Longitude      float64 `bson:"longitude,omitempty" json:"longitude,omitempty"`           // 初始GPS经度
 }
 
 // DeviceProxy 设备代理
@@ -69,8 +72,8 @@ type DeviceProxy struct {
 	Type    string `bson:"type,omitempty" json:"type,omitempty"` // http, https, socks5, socks5h
 	Host    string `bson:"host,omitempty" json:"host,omitempty"`
 	Port    int    `bson:"port,omitempty" json:"port,omitempty"`
-	URL     string `bson:"url,omitempty" json:"url,omitempty"`     // 完整代理URL: socks5://user:pass@host:port
-	DNS     string `bson:"dns,omitempty" json:"dns,omitempty"`     // DNS 服务器
+	URL     string `bson:"url,omitempty" json:"url,omitempty"` // 完整代理URL: socks5://user:pass@host:port
+	DNS     string `bson:"dns,omitempty" json:"dns,omitempty"` // DNS 服务器
 	Region  string `bson:"region,omitempty" json:"region,omitempty"`
 }
 
@@ -110,8 +113,8 @@ type Script struct {
 	Description string             `bson:"description" json:"description"`
 	Language    string             `bson:"language" json:"language"`
 	Content     string             `bson:"content" json:"content"`
-	IsSystem    bool               `bson:"is_system" json:"is_system"`     // 是否是系统脚本（管理员创建）
-	CreatedBy   primitive.ObjectID `bson:"created_by" json:"created_by"`   // 创建者
+	IsSystem    bool               `bson:"is_system" json:"is_system"`   // 是否是系统脚本（管理员创建）
+	CreatedBy   primitive.ObjectID `bson:"created_by" json:"created_by"` // 创建者
 	CreatedAt   time.Time          `bson:"created_at" json:"created_at"`
 	UpdatedAt   time.Time          `bson:"updated_at" json:"updated_at"`
 }
@@ -156,10 +159,10 @@ type Proxy struct {
 	Port       int                 `bson:"port" json:"port"`
 	Username   string              `bson:"username,omitempty" json:"username,omitempty"`
 	Password   string              `bson:"password,omitempty" json:"password,omitempty"`
-	URL        string              `bson:"url,omitempty" json:"url,omitempty"`      // 完整代理URL
-	DNS        string              `bson:"dns,omitempty" json:"dns,omitempty"`      // DNS 服务器
+	URL        string              `bson:"url,omitempty" json:"url,omitempty"`       // 完整代理URL
+	DNS        string              `bson:"dns,omitempty" json:"dns,omitempty"`       // DNS 服务器
 	Region     string              `bson:"region,omitempty" json:"region,omitempty"` // 地区标签
-	Status     string              `bson:"status" json:"status"`                    // active, inactive, testing
+	Status     string              `bson:"status" json:"status"`                     // active, inactive, testing
 	Latency    int                 `bson:"latency" json:"latency"`                   // 延迟 ms
 	IsUsed     bool                `bson:"is_used" json:"is_used"`                   // 是否被使用
 	DeviceID   *primitive.ObjectID `bson:"device_id,omitempty" json:"device_id,omitempty"`
@@ -230,11 +233,11 @@ type IPWhitelist struct {
 
 // Agent Agent 节点
 type Agent struct {
-	ID            primitive.ObjectID `bson:"_id,omitempty" json:"id"`
-	AgentID       string             `bson:"agent_id" json:"agent_id"`
-	Name          string             `bson:"name" json:"name"`
-	Host          string             `bson:"host" json:"host"`
-	Port          int                `bson:"port" json:"port"`
+	ID            primitive.ObjectID     `bson:"_id,omitempty" json:"id"`
+	AgentID       string                 `bson:"agent_id" json:"agent_id"`
+	Name          string                 `bson:"name" json:"name"`
+	Host          string                 `bson:"host" json:"host"`
+	Port          int                    `bson:"port" json:"port"`
 	IPAddress     string                 `bson:"ip_address,omitempty" json:"ip_address,omitempty"`
 	Status        string                 `bson:"status" json:"status"`
 	MaxDevices    int                    `bson:"max_devices" json:"max_devices"`
@@ -250,13 +253,13 @@ type Agent struct {
 
 // AgentResources Agent 资源信息
 type AgentResources struct {
-	CPUCores       int     `bson:"cpu_cores" json:"cpu_cores"`
-	MemoryMB       int     `bson:"memory_mb" json:"memory_mb"`
-	UsedCPU        int     `bson:"used_cpu" json:"used_cpu"`
-	UsedMemory     int     `bson:"used_memory" json:"used_memory"`
-	CPUPercent     float64 `bson:"cpu_percent,omitempty" json:"cpu_percent,omitempty"`
-	MemoryPercent  float64 `bson:"memory_percent,omitempty" json:"memory_percent,omitempty"`
-	DiskPercent    float64 `bson:"disk_percent,omitempty" json:"disk_percent,omitempty"`
+	CPUCores      int     `bson:"cpu_cores" json:"cpu_cores"`
+	MemoryMB      int     `bson:"memory_mb" json:"memory_mb"`
+	UsedCPU       int     `bson:"used_cpu" json:"used_cpu"`
+	UsedMemory    int     `bson:"used_memory" json:"used_memory"`
+	CPUPercent    float64 `bson:"cpu_percent,omitempty" json:"cpu_percent,omitempty"`
+	MemoryPercent float64 `bson:"memory_percent,omitempty" json:"memory_percent,omitempty"`
+	DiskPercent   float64 `bson:"disk_percent,omitempty" json:"disk_percent,omitempty"`
 }
 
 // 设备平台常量
