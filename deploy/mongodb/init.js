@@ -27,6 +27,24 @@ db.sessions.createIndex({ "session_key": 1 }, { unique: true });
 db.sessions.createIndex({ "device_id": 1 });
 db.sessions.createIndex({ "user_id": 1 });
 db.sessions.createIndex({ "expires_at": 1 }, { expireAfterSeconds: 0 });
+// 流会话（event-processor 落库，供周期计费与计费页查询）
+db.sessions.createIndex({ "session_id": 1 }, { unique: true });
+db.sessions.createIndex({ "status": 1 });
+db.sessions.createIndex({ "user_id": 1, "started_at": -1 });
+
+// 账本（api-gateway balance_transactions，用户账单/用量统计）
+db.balance_transactions.createIndex({ "user_id": 1, "created_at": -1 });
+// 落账审计（event-processor billing_transactions，event_id 幂等唯一）
+db.billing_transactions.createIndex({ "event_id": 1 }, { unique: true });
+db.billing_transactions.createIndex({ "user_id": 1, "created_at": -1 });
+
+// 文件库 / 代理 / 通知 / API Key / 录制（均按 user_id 查询）
+db.file_library.createIndex({ "user_id": 1, "created_at": -1 });
+db.proxies.createIndex({ "user_id": 1 });
+db.notifications.createIndex({ "user_id": 1, "created_at": -1 });
+db.api_keys.createIndex({ "user_id": 1 });
+db.recordings.createIndex({ "device_id": 1, "created_at": -1 });
+db.audit_logs.createIndex({ "user_id": 1, "created_at": -1 });
 
 db.backups.createIndex({ "backup_id": 1 }, { unique: true });
 db.backups.createIndex({ "user_id": 1 });

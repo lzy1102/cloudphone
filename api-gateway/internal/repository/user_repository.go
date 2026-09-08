@@ -192,6 +192,26 @@ func (r *UserRepository) UpdateBillingSettings(ctx context.Context, id primitive
 	return checkUpdateResult(result, err)
 }
 
+// EnsureIndexes 确保用户登录查询索引（init.js 未被 compose 挂载时兜底）
+func (r *UserRepository) EnsureIndexes(ctx context.Context) error {
+	models := []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "email", Value: 1}},
+			Options: options.Index().SetUnique(true).SetName("uniq_email"),
+		},
+		{
+			Keys:    bson.D{{Key: "username", Value: 1}},
+			Options: options.Index().SetUnique(true).SetName("uniq_username"),
+		},
+	}
+	for _, m := range models {
+		if _, err := r.collection.Indexes().CreateOne(ctx, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // UpdatePassword 更新密码
 func (r *UserRepository) UpdatePassword(ctx context.Context, id primitive.ObjectID, hashedPassword string) error {
 	filter := bson.M{"_id": id}

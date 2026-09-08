@@ -76,6 +76,15 @@ func (r *TransactionRepository) FindByUserID(ctx context.Context, userID primiti
 	return r.List(ctx, filter, page, pageSize)
 }
 
+// EnsureIndexes 确保账本查询索引（用户账单/用量统计都按 user_id+created_at 走）
+func (r *TransactionRepository) EnsureIndexes(ctx context.Context) error {
+	_, err := r.collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "user_id", Value: 1}, {Key: "created_at", Value: -1}},
+		Options: options.Index().SetName("billing_user_time"),
+	})
+	return err
+}
+
 // FindByUserIDFiltered 查找用户的交易记录（支持日期过滤，前端日期筛选用）
 func (r *TransactionRepository) FindByUserIDFiltered(ctx context.Context, userID primitive.ObjectID, page, pageSize int64, start, end *time.Time) ([]*model.Transaction, int64, error) {
 	filter := bson.M{"user_id": userID}

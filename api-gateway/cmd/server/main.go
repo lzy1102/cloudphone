@@ -107,6 +107,16 @@ func (a *app) initDatabase() *database.MongoDB {
 		a.log.Warn("数据库种子数据初始化失败", zap.Error(err))
 	}
 
+	// 计费用索引兜底：init.js 未被 compose 挂载执行，既有库靠启动时补建
+	// （失败只告警：已有脏数据导致唯一索引建不上时不阻塞启动）
+	transactionRepo := repository.NewTransactionRepository(db)
+	if err := transactionRepo.EnsureIndexes(ctx); err != nil {
+		a.log.Warn("账本索引初始化失败", zap.Error(err))
+	}
+	if err := userRepo.EnsureIndexes(ctx); err != nil {
+		a.log.Warn("用户索引初始化失败", zap.Error(err))
+	}
+
 	a.jwtService = jwt.NewJWTService(&a.cfg.JWT)
 
 	return db

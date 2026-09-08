@@ -169,14 +169,40 @@ func isStreamExistsError(err error) bool {
 }
 
 func (p *EventProcessor) Start(ctx context.Context) error {
-	// 幂等依赖：billing_transactions.event_id 唯一索引（建不上也不致命，
-	// 先查后插 + 11000 冲突兼容足以覆盖单消费者重投）
-	if _, err := p.db.Collection("billing_transactions").Indexes().CreateOne(ctx,
-		mongo.IndexModel{
+	// 索引兜底：init.js 未被 compose 挂载，既有库靠启动时补建（失败只告警）。
+	// sessions：scheduler 按 status 扫活跃会话、upsert/查询按 session_id、
+	//   计费页按 user_id+started_at 查；billing_transactions：event_id 幂等唯一。
+	indexes := []struct {
+		coll  string
+		model mongo.IndexModel
+	}{
+		{"billing_transactions", mongo.IndexModel{
 			Keys:    bson.M{"event_id": 1},
 			Options: options.Index().SetUnique(true).SetName("uniq_event_id"),
-		}); err != nil {
-		p.log.Warn("Failed to ensure billing idempotency index", zap.Error(err))
+		}},
+		{"billing_transactions", mongo.IndexModel{
+			Keys:    bson.D{{Key: "user_id", Value: 1}, {Key: "created_at", Value: -1}},
+			Options: options.Index().SetName("billing_user_time"),
+		}},
+		{"sessions", mongo.IndexModel{
+			Keys:    bson.M{"session_id": 1},
+			Options: options.Index().SetUnique(true).SetName("uniq_session_id"),
+		}},
+		{"sessions", mongo.IndexModel{
+			Keys:    bson.M{"status": 1},
+			Options: options.Index().SetName("idx_status"),
+		}},
+		{"sessions", mongo.IndexModel{
+			Keys:    bson.D{{Key: "user_id", Value: 1}, {Key: "started_at", Value: -1}},
+			Options: options.Index().SetName("idx_user_started"),
+		}},
+	}
+	for _, idx := range indexes {
+		if _, err := p.db.Collection(idx.coll).Indexes().CreateOne(ctx, idx.model); err != nil {
+			p.log.Warn("Failed to ensure index",
+				zap.String("collection", idx.coll),
+				zap.Error(err))
+		}
 	}
 
 	// 订阅所有事件
