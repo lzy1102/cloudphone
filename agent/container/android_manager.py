@@ -230,14 +230,15 @@ class AndroidContainerManager:
             f"ro.product.device={p['device']}",
             f"ro.product.name={p['product']}",
             f"ro.product.board={p['board']}",
-            f"ro.hardware={p['hardware']}",
+            # 注意：不要覆盖 ro.hardware / ro.boot.hardware / ro.board.platform，
+            # 它们决定 HAL（hwcomposer/gralloc）选型，改成 qcom/kirin990 等
+            # 会让 surfaceflinger 起不来然后 zygote 连带被杀，开机卡死。
+            # 要伪装 SoC 请改 redroid 底包，不要改这三个属性。
             f"ro.build.fingerprint={p['fingerprint']}",
             f"ro.build.id={p['build_id']}",
             f"ro.build.display.id={p['build_display']}",
             f"ro.build.version.release={p['android_version']}",
             f"ro.build.version.sdk={sdk}",
-            f"ro.boot.hardware={p['hardware']}",
-            f"ro.board.platform={p['hardware']}",
             "ro.build.type=user",
             "ro.build.tags=release-keys",
             "ro.debuggable=0",
