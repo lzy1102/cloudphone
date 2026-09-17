@@ -755,6 +755,13 @@ class AndroidContainerManager:
             if spoof_params:
                 container_command.extend(spoof_params)
                 logger.info(f"Applied device profile: {config.device_profile}")
+                prof = self.DEVICE_PROFILES.get(config.device_profile, {})
+                if prof.get("android_version", "12") != "12":
+                    logger.warning(
+                        f"Profile {config.device_profile} targets Android "
+                        f"{prof.get('android_version')} but redroid base is 12; "
+                        f"boot may fail, prefer 12-based profiles"
+                    )
             elif config.device_profile:
                 logger.warning(f"Unknown device_profile={config.device_profile}, no spoof applied")
 
@@ -858,9 +865,11 @@ class AndroidContainerManager:
                 if self._gpu_supported and gpu_mode in ("host", "auto"):
                     container_devices.append("/dev/dri:/dev/dri")
                     logger.info(f"Adding GPU device /dev/dri for device {device_id} (gpu_mode={gpu_mode})")
-                elif self._gpu_supported:
-                    container_devices.append("/dev/dri:/dev/dri")
-                    logger.info(f"GPU guest mode: mounting /dev/dri for VirGL rendering for device {device_id}")
+                else:
+                    # guest 软件渲染：不挂载 /dev/dri（否则 redroid 可能走
+                    # VirGL/host 路径，在 NVIDIA 闭源驱动宿主机上 hwcomposer
+                    # 退出导致 surfaceflinger 崩溃循环）
+                    logger.info(f"GPU guest mode: not mounting /dev/dri for device {device_id}")
 
                 # Binder 设备映射 - 某些内核只创建编号式 binder 设备
                 if self._binder_mappings:
@@ -868,6 +877,11 @@ class AndroidContainerManager:
                     logger.info(f"Added {len(self._binder_mappings)} binder device mappings for device {device_id}")
 
                 cpu_cores = config.cpu_cores if config.cpu_cores > 0 else 2
+                # 注意：redroid 需要 privileged + 大量线程 + GPU 设备直通，
+                # 不要加 no-new-privileges / pids-limit（曾导致开机卡死），
+                # guest 软件渲染模式下不要挂载 /dev/dri（NVIDIA 宿主机上
+                # VirGL 会让 hwcomposer 退出进而 surfaceflinger 崩溃循环）。
+                # 隔离收紧需逐项在测试机验证后再上。
                 container_id = await self.runtime.create_container(
                     name=f"cloudphone-{device_id}",
                     image=config.image,
@@ -883,8 +897,6 @@ class AndroidContainerManager:
                     devices=container_devices if container_devices else None,
                     stdin_open=True,
                     tty=True,
-                    security_opt=["no-new-privileges:true"],
-                    pids_limit=512,
                 )
 
             # 修复 GPU 设备权限 — host/auto 模式下需要
@@ -1069,8 +1081,7 @@ class AndroidContainerManager:
                 cmd.extend(["--device", "/dev/dri:/dev/dri"])
                 logger.info(f"Adding GPU device /dev/dri for device {device_id} (proxy mode, gpu_mode={gpu_mode_env})")
             else:
-                cmd.extend(["--device", "/dev/dri:/dev/dri"])
-                logger.info(f"GPU guest mode: mounting /dev/dri for VirGL rendering for device {device_id} (proxy mode)")
+                logger.info(f"GPU guest mode: not mounting /dev/dri for device {device_id} (proxy mode)")
 
         binder_mappings = self._binder_mappings or []
         for mapping in binder_mappings:

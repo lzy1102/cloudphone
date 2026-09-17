@@ -116,10 +116,14 @@ class DeviceManager:
 
     @staticmethod
     def _auto_assign_profile(device_id: str) -> str:
-        """无指定profile时按device_id哈希轮转，保证多设备指纹多样性"""
+        """无指定profile时按device_id哈希轮转，保证多设备指纹多样性.
+
+        注意：只从 Android 12 底包兼容的档案里选（redroid 底包是 12，
+        13 指纹打到 12 上曾导致开不了机）；13 档案仅允许显式指定。
+        """
         import hashlib
 
-        profiles = ["xiaomi_10", "samsung_s21", "pixel_6", "huawei_p40", "oppo_find_x3"]
+        profiles = ["xiaomi_10", "huawei_p40"]
         digest = hashlib.md5(device_id.encode()).hexdigest()
         return profiles[int(digest[:8], 16) % len(profiles)]
 
