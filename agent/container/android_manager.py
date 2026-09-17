@@ -242,7 +242,8 @@ class AndroidContainerManager:
             "ro.build.type=user",
             "ro.build.tags=release-keys",
             "ro.debuggable=0",
-            "ro.kernel.qemu=0",
+            # 注意：不要加 ro.kernel.qemu=0！redroid entrypoint 自带 qemu=1，
+            # 两者矛盾会导致 USB/adb 路径错乱，开机完成后 adbd 被 init 停掉。
             f"persist.sys.timezone={timezone}",
             f"persist.sys.language={language}",
             f"persist.sys.country={country}",
