@@ -242,7 +242,6 @@ class AndroidContainerManager:
             "ro.build.tags=release-keys",
             "ro.debuggable=0",
             "ro.kernel.qemu=0",
-            "ro.hardware.egl=adreno",
             f"persist.sys.timezone={timezone}",
             f"persist.sys.language={language}",
             f"persist.sys.country={country}",

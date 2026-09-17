@@ -40,7 +40,9 @@ services:
       - ANDROID_KVM_AUTO_DETECT=${ANDROID_KVM_AUTO_DETECT:-true}
       - ANDROID_USE_GPU=${ANDROID_USE_GPU:-true}
       - ANDROID_GPU_AUTO_DETECT=${ANDROID_GPU_AUTO_DETECT:-true}
-      - ANDROID_GPU_MODE=${ANDROID_GPU_MODE:-host}
+      - ANDROID_GPU_MODE=${ANDROID_GPU_MODE:-}
+      # 空=自动检测：Intel→host，NVIDIA闭源驱动/Mali→guest；
+      # 在 NVIDIA 闭源驱动宿主机上强制 host 会导致 SurfaceFlinger 崩溃循环，切勿默认 host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - agent_data:/data
