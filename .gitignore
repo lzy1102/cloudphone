@@ -224,3 +224,7 @@ deploy.tar.gz
 # ==================== Build artifacts ====================
 frontend/dist.zip
 *.timestamp-*.mjs
+
+# 本地构建产物（测试服离线构建用，不入库）
+agent-wheels/
+data/
