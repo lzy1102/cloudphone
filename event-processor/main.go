@@ -205,6 +205,17 @@ func (p *EventProcessor) Start(ctx context.Context) error {
 		}
 	}
 
+	// 清理僵尸索引：sessions.session_key_1 是旧 token 会话时代的唯一索引，
+	// 现在 sessions 存的是流会话（无 session_key 字段），多个 null 触发
+	// E11000，导致 stream.started 消费 Nak 无限重投（曾把 Mongo 干到 99%）。
+	// 已确认无代码再按 session_key 查 sessions 表。
+	if _, err := p.db.Collection("sessions").Indexes().DropOne(ctx, "session_key_1"); err != nil {
+		p.log.Debug("No stale session_key index to drop (ok)",
+			zap.Error(err))
+	} else {
+		p.log.Info("Dropped stale sessions.session_key_1 unique index")
+	}
+
 	// 订阅所有事件
 	subscriptions := []struct {
 		subject string
@@ -238,8 +249,10 @@ func (p *EventProcessor) handleDeviceEvent(msg *nats.Msg) {
 	ctx := context.Background()
 	event, err := parseEvent(msg.Data)
 	if err != nil {
-		p.log.Error("Failed to parse device event", zap.Error(err))
-		msg.Nak()
+		// 解析失败的消息永远也处理不了，直接 Ack 丢弃，
+		// 否则 Nak 会触发 JetStream 无限重投打满 CPU。
+		p.log.Warn("Dropping unparsable device event", zap.Error(err))
+		msg.Ack()
 		return
 	}
 
@@ -311,8 +324,10 @@ func (p *EventProcessor) handleAgentEvent(msg *nats.Msg) {
 	ctx := context.Background()
 	event, err := parseEvent(msg.Data)
 	if err != nil {
-		p.log.Error("Failed to parse agent event", zap.Error(err))
-		msg.Nak()
+		// 解析失败的消息永远也处理不了，直接 Ack 丢弃，
+		// 否则 Nak 会触发 JetStream 无限重投打满 CPU。
+		p.log.Warn("Dropping unparsable agent event", zap.Error(err))
+		msg.Ack()
 		return
 	}
 
@@ -384,18 +399,18 @@ func (p *EventProcessor) handleAgentEvent(msg *nats.Msg) {
 func (p *EventProcessor) handleAgentDirectEvent(msg *nats.Msg) {
 	ctx := context.Background()
 
-	// 解析原始消息
+	// 解析原始消息（坏 JSON 永远处理不了，直接 Ack，见上）
 	var rawEvent map[string]interface{}
 	if err := json.Unmarshal(msg.Data, &rawEvent); err != nil {
-		p.log.Error("Failed to parse agent direct event", zap.Error(err))
-		msg.Nak()
+		p.log.Warn("Dropping unparsable agent direct event", zap.Error(err))
+		msg.Ack()
 		return
 	}
 
 	agentID, _ := rawEvent["agent_id"].(string)
 	if agentID == "" {
-		p.log.Error("Agent direct event missing agent_id")
-		msg.Nak()
+		p.log.Warn("Dropping agent direct event without agent_id")
+		msg.Ack()
 		return
 	}
 
@@ -506,8 +521,10 @@ func (p *EventProcessor) handleStreamEvent(msg *nats.Msg) {
 	ctx := context.Background()
 	event, err := parseEvent(msg.Data)
 	if err != nil {
-		p.log.Error("Failed to parse stream event", zap.Error(err))
-		msg.Nak()
+		// 解析失败的消息永远也处理不了，直接 Ack 丢弃，
+		// 否则 Nak 会触发 JetStream 无限重投打满 CPU。
+		p.log.Warn("Dropping unparsable stream event", zap.Error(err))
+		msg.Ack()
 		return
 	}
 
@@ -554,12 +571,21 @@ func (p *EventProcessor) handleStreamEvent(msg *nats.Msg) {
 	}
 
 	if err != nil {
-		p.log.Error("Failed to handle stream event",
-			zap.String("event_type", event.EventType),
-			zap.Error(err),
-		)
-		msg.Nak()
-		return
+		// 唯一键冲突视为已处理（并发重投/历史脏数据），直接 Ack，
+		// 否则 Nak 会触发 JetStream 无限重投把 Mongo 打满（曾致 CPU 99%）。
+		if isDuplicateKeyError(err) {
+			p.log.Warn("Stream event already recorded, acked",
+				zap.String("event_type", event.EventType),
+				zap.String("session_id", event.AggregateID),
+			)
+		} else {
+			p.log.Error("Failed to handle stream event",
+				zap.String("event_type", event.EventType),
+				zap.Error(err),
+			)
+			msg.Nak()
+			return
+		}
 	}
 
 	p.storeEvent(ctx, event)
@@ -570,8 +596,10 @@ func (p *EventProcessor) handleBillingEvent(msg *nats.Msg) {
 	ctx := context.Background()
 	event, err := parseEvent(msg.Data)
 	if err != nil {
-		p.log.Error("Failed to parse billing event", zap.Error(err))
-		msg.Nak()
+		// 解析失败的消息永远也处理不了，直接 Ack 丢弃，
+		// 否则 Nak 会触发 JetStream 无限重投打满 CPU。
+		p.log.Warn("Dropping unparsable billing event", zap.Error(err))
+		msg.Ack()
 		return
 	}
 

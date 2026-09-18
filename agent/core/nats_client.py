@@ -4,7 +4,7 @@ Agent 通过 NATS 进行所有外部通信，不直接连接 API Gateway
 """
 import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 
 import nats
@@ -239,7 +239,7 @@ class NatsClient:
         """注册 Agent"""
         await self.publish_jetstream("agent.register", {
             **agent_info,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
         logger.info(f"Agent registered: {agent_info.get('agent_id')}")
 
@@ -247,7 +247,7 @@ class NatsClient:
         """注销 Agent"""
         await self.publish_jetstream("agent.unregister", {
             "agent_id": agent_id,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
         logger.info(f"Agent unregistered: {agent_id}")
 
@@ -264,7 +264,7 @@ class NatsClient:
             "device_count": device_count,
             "running_count": running_count,
             "resources": resources or {},
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
     async def subscribe_commands(
@@ -285,7 +285,7 @@ class NatsClient:
         await self.publish_jetstream(f"event.{event_type}", {
             **data,
             "event_type": event_type,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
     async def get_upload_url(
