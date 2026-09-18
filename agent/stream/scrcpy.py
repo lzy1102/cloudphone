@@ -105,6 +105,7 @@ class ScrcpyClient:
         self._control_socket: Optional[socket.socket] = None  # 控制命令 socket
         self._running = False
         self._receive_task: Optional[asyncio.Task] = None  # 帧接收协程（stop时必须取消，否则卡住回调变僵尸）
+        self._device_serial: Optional[str] = None  # 当前采集的设备，用于空闲鉴别
         self._frame_callback: Optional[Callable[[VideoFrame], Any]] = None
         self._sps_pps_data: Optional[bytes] = None  # SPS/PPS (Annex B) 缓存
 
@@ -237,6 +238,7 @@ class ScrcpyClient:
             await self._start_server(device_serial, local_port)
 
             self._running = True
+            self._device_serial = device_serial
             logger.info(f"Scrcpy started for device {device_serial}")
             return True
 
@@ -580,6 +582,7 @@ class ScrcpyClient:
 
             frame_count = 0
             no_frame_start = time.time()
+            last_frame_ts = time.time()
             while self._running:
                 header = await self._recv_exact(12)
                 if not header:
@@ -589,8 +592,20 @@ class ScrcpyClient:
                             f"[SCRCPY_FRAME] 视频流初始化后 {elapsed:.1f}s 未收到任何帧，"
                             f"可能是 GPU/SurfaceFlinger 异常 (dequeueBuffer error)"
                         )
-                    else:
-                        logger.warning("[SCRCPY_FRAME] 无法读取帧头，退出循环")
+                        break
+                    # 已出过帧后的静默：先鉴别是空闲还是真死。
+                    # 静止画面本就无新帧（靠 repeat 心跳），进程活着就继续等，
+                    # 画面一动自然恢复；进程没了才退出让上层重建。
+                    # 注意：这里不设上限——退出无法自愈（monitor 默认不重建），
+                    # 等待则总能恢复；用户重进会走新会话清理重建。
+                    if await self._is_server_alive():
+                        idle = time.time() - last_frame_ts
+                        logger.info(
+                            f"[SCRCPY_FRAME] {idle:.0f}s 无新帧但采集进程存活"
+                            f"（静止画面），继续等待..."
+                        )
+                        continue
+                    logger.warning("[SCRCPY_FRAME] 采集进程已退出，结束接收循环")
                     break
 
                 pts_and_flags = struct.unpack(">q", header[0:8])[0]
@@ -602,6 +617,7 @@ class ScrcpyClient:
                 pts = pts_and_flags & PTS_MASK
 
                 frame_count += 1
+                last_frame_ts = time.time()
 
                 if frame_count <= 5 or frame_count % 500 == 0:
                     frame_desc = "config" if is_config else ("keyframe" if is_keyframe else "P帧")
@@ -668,6 +684,34 @@ class ScrcpyClient:
             logger.error(f"Frame receive error: {e}")
         finally:
             self._running = False
+
+    async def _is_server_alive(self) -> bool:
+        """检查设备端 scrcpy 进程是否还活着（静默鉴别用）.
+
+        查不到/命令失败时返回 True（fail-open：监控失败不能成为
+        杀采集的理由，只看 socket 是否还有数据）。
+        """
+        serial = self._device_serial
+        if not serial:
+            return True
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self.adb_path, "-s", serial,
+                "shell", "pidof app_process64; pidof app_process",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                return True
+            return bool(stdout.decode().strip())
+        except Exception:
+            return True
 
     async def _recv_exact(self, size: int, timeout: float = 15.0) -> Optional[bytes]:
         """精确接收指定大小的数据 (带超时)"""
@@ -855,6 +899,7 @@ class ScrcpyClient:
             except Exception as e:
                 logger.warning(f"Failed to remove port forward: {e}")
 
+        self._device_serial = None
         logger.info("Scrcpy stopped")
 
     # ========== 控制消息发送方法 ==========
