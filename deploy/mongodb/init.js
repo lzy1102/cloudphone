@@ -23,10 +23,12 @@ db.agents.createIndex({ "agent_id": 1 }, { unique: true });
 db.agents.createIndex({ "status": 1 });
 db.agents.createIndex({ "platform": 1 });
 
-db.sessions.createIndex({ "session_key": 1 }, { unique: true });
 db.sessions.createIndex({ "device_id": 1 });
 db.sessions.createIndex({ "user_id": 1 });
 db.sessions.createIndex({ "expires_at": 1 }, { expireAfterSeconds: 0 });
+// 注意：旧版这里有 session_key 唯一索引，已删除——sessions 现在存流会话
+// （无 session_key 字段），该唯一索引会导致 upsert 报 E11000，消费端 Nak
+// 无限重投打满 Mongo，见 event-processor handleStreamEvent。
 // 流会话（event-processor 落库，供周期计费与计费页查询）
 db.sessions.createIndex({ "session_id": 1 }, { unique: true });
 db.sessions.createIndex({ "status": 1 });
