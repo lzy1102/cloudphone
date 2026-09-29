@@ -4,7 +4,10 @@ Android 容器管理器
 """
 import asyncio
 import hashlib
+import json
 import os
+import socket
+import urllib.parse
 import uuid
 import subprocess
 import tempfile
@@ -52,7 +55,8 @@ class AndroidDeviceConfig:
     proxy_enabled: bool = False
     proxy_url: str = ""
     proxy_dns: str = "8.8.8.8"
-    proxy_image: str = "ghcr.io/xjasonlyu/tun2socks:latest"
+    proxy_image: str = "ghcr.io/sagernet/sing-box:latest"
+    proxy_engine: str = "sing-box"  # sing-box / tun2socks
     device_profile: str = ""
     timezone: str = "Asia/Shanghai"
     locale: str = "zh_CN"
@@ -83,6 +87,14 @@ class AndroidContainerManager:
 
     # 默认 Android 镜像
     DEFAULT_IMAGE = "redroid/redroid:12.0.0_64only-latest"
+
+    # 代理引擎镜像
+    SINGBOX_IMAGE = "ghcr.io/sagernet/sing-box:latest"
+    TUN2SOCKS_IMAGE = "ghcr.io/xjasonlyu/tun2socks:latest"
+
+    # sing-box TUN 网段（CGNAT，避开 docker 网桥 172.17/18/20，
+    # 也避开 198.18.0.0/15：代理入口 IP 可能落在这个段，撞网段会导致自环）
+    SINGBOX_TUN_ADDRESS = "100.89.0.1/30"
 
     DEVICE_PROFILES = {
         "xiaomi_10": {
@@ -972,13 +984,218 @@ class AndroidContainerManager:
             logger.error(f"Failed to create device: {e}")
             raise
 
+    @staticmethod
+    def _parse_proxy_url(proxy_url: str) -> Dict[str, Any]:
+        """
+        解析代理 URL，返回 {scheme, username, password, host, port}
+
+        用户名/密码做 URL 解码（BrightData 用户名含 `-` 等特殊形式，
+        添加代理时后端已做 URL 编码）。
+        """
+        parsed = urllib.parse.urlparse(proxy_url)
+        scheme = (parsed.scheme or "socks5").lower()
+        if scheme == "socks5h":
+            # 远端 DNS 语义由 TUN/DNS 劫持覆盖，统一按 socks5 处理
+            scheme = "socks5"
+        username = urllib.parse.unquote(parsed.username or "")
+        password = urllib.parse.unquote(parsed.password or "")
+        host = parsed.hostname or ""
+        port = parsed.port or 1080
+        if not host:
+            raise ValueError(f"Invalid proxy URL (no host): {proxy_url}")
+        return {
+            "scheme": scheme,
+            "username": username,
+            "password": password,
+            "host": host,
+            "port": port,
+        }
+
+    @classmethod
+    def _build_singbox_config(cls, proxy_url: str) -> Dict[str, Any]:
+        """
+        生成 sing-box 透明代理配置（TUN 入站 + SOCKS 出站）。
+
+        关键点（线上实测结论）：
+        1. TUN 网段用 100.89.0.1/30，不能用 198.18.0.0/15——代理入口 IP
+           可能落在这个段，撞网段会导致流量自环。
+        2. 出站 server 填代理入口的 IP 字面量（创建时现解析），并在 TUN
+           的 route_exclude_address 里排除，否则 sing-box 连代理自身的
+           流量也会进 TUN 自环。
+        3. DNS 用 DoH（8.8.8.8:443）+ hijack-dns 拦截全部 53 端口：
+           BrightData 出站规则拒绝 UDP ASSOCIATE（code=7）且禁 53 端口
+           直连（code=2），UDP/TCP 明文 DNS 都走不通。
+        """
+        proxy = cls._parse_proxy_url(proxy_url)
+        if proxy["scheme"] not in ("socks5", "socks", "http", "https"):
+            raise ValueError(f"Unsupported proxy scheme for sing-box: {proxy['scheme']}")
+
+        try:
+            infos = socket.getaddrinfo(
+                proxy["host"], proxy["port"],
+                family=socket.AF_INET, type=socket.SOCK_STREAM,
+            )
+        except socket.gaierror as e:
+            raise ValueError(f"Failed to resolve proxy host {proxy['host']}: {e}")
+        proxy_ips = sorted({info[4][0] for info in infos})
+        if not proxy_ips:
+            raise ValueError(f"Failed to resolve proxy host {proxy['host']}: no A record")
+        logger.info(f"Proxy {proxy['host']} resolved to {proxy_ips}")
+
+        outbound: Dict[str, Any] = {
+            "type": "socks" if proxy["scheme"] in ("socks5", "socks") else "http",
+            "tag": "proxy",
+            "server": proxy_ips[0],
+            "server_port": proxy["port"],
+        }
+        if proxy["username"]:
+            outbound["username"] = proxy["username"]
+            outbound["password"] = proxy["password"]
+        if outbound["type"] == "socks":
+            outbound["version"] = "5"
+
+        return {
+            "log": {"level": "info"},
+            "dns": {
+                "servers": [
+                    {"type": "https", "tag": "proxy-dns",
+                     "server": "8.8.8.8", "detour": "proxy"},
+                ],
+                "final": "proxy-dns",
+            },
+            "inbounds": [
+                {
+                    "type": "tun",
+                    "tag": "tun-in",
+                    "interface_name": "tun0",
+                    "address": cls.SINGBOX_TUN_ADDRESS,
+                    "mtu": 1500,
+                    "auto_route": True,
+                    "strict_route": True,
+                    "route_exclude_address": [f"{ip}/32" for ip in proxy_ips],
+                },
+            ],
+            "outbounds": [
+                outbound,
+                {"type": "direct", "tag": "direct"},
+            ],
+            "route": {
+                "final": "proxy",
+                "auto_detect_interface": True,
+                "rules": [
+                    {"action": "sniff"},
+                    {"protocol": "dns", "action": "hijack-dns"},
+                ],
+            },
+        }
+
     async def _create_proxy_container(
         self,
         device_id: str,
         config: AndroidDeviceConfig,
     ) -> str:
+        """创建代理容器，按 proxy_engine 分发（默认 sing-box）"""
+        engine = (config.proxy_engine or "sing-box").strip().lower()
+        if engine == "tun2socks":
+            return await self._create_proxy_container_tun2socks(device_id, config)
+        return await self._create_proxy_container_singbox(device_id, config)
+
+    async def _create_proxy_container_singbox(
+        self,
+        device_id: str,
+        config: AndroidDeviceConfig,
+    ) -> str:
         """
-        创建代理容器 (tun2socks)
+        创建 sing-box 代理容器（TUN 透明网关）。
+
+        官方镜像是 scratch 底、没有 /etc/sing-box 目录也没有 shell，
+        所以配置走 `docker cp` 写入 /tmp/sb-config.json，
+        再用 command 覆盖 `run -c /tmp/sb-config.json` 启动。
+        """
+        image = config.proxy_image or self.SINGBOX_IMAGE
+
+        # 检查代理镜像
+        if not await self.runtime.image_exists(image):
+            logger.info(f"Pulling proxy image: {image}")
+            if not await self.runtime.pull_image(image):
+                raise RuntimeError(f"Failed to pull proxy image: {image}")
+
+        singbox_config = self._build_singbox_config(config.proxy_url)
+
+        # 代理容器配置
+        proxy_name = f"cloudphone-proxy-{device_id}"
+        proxy_labels = {
+            self.LABEL_TYPE: "proxy",
+            self.LABEL_DEVICE_ID: device_id,
+            self.LABEL_DEVICE_NAME: f"proxy-{config.name}",
+        }
+
+        # 分配端口给代理容器 (用于 ADB 等端口映射)
+        ports = await self.port_manager.get_device_ports(device_id)
+        port_mappings = {
+            "5555/tcp": ports.get(PortType.ADB, 5555),
+        }
+
+        # 配置先落到 Agent 本地临时文件，create 后 docker cp 进容器
+        # （Agent 与代理容器是宿主机上的兄弟容器，-v 挂载走宿主机路径不可行）
+        tmp_path = f"/tmp/singbox-{device_id}.json"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(singbox_config, f, indent=2)
+
+        proxy_container_id = ""
+        try:
+            proxy_container_id = await self.runtime.create_container(
+                name=proxy_name,
+                image=image,
+                command=["run", "-c", "/tmp/sb-config.json"],
+                ports=port_mappings,
+                labels=proxy_labels,
+                privileged=True,
+                devices=["/dev/net/tun:/dev/net/tun"],
+                cap_add=["NET_ADMIN"],  # TUN 需要 NET_ADMIN 权限
+            )
+
+            cp = await asyncio.create_subprocess_exec(
+                "docker", "cp", tmp_path,
+                f"{proxy_container_id}:/tmp/sb-config.json",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, cp_stderr = await cp.communicate()
+            if cp.returncode != 0:
+                raise RuntimeError(
+                    f"Failed to copy sing-box config: "
+                    f"{cp_stderr.decode().strip()}"
+                )
+
+            # 启动代理容器
+            await self.runtime.start_container(proxy_container_id)
+            logger.info(
+                f"sing-box proxy container started: {proxy_container_id} "
+                f"(server={singbox_config['outbounds'][0]['server']}:"
+                f"{singbox_config['outbounds'][0]['server_port']})"
+            )
+            return proxy_container_id
+        except Exception:
+            if proxy_container_id:
+                try:
+                    await self.runtime.remove_container(proxy_container_id, force=True)
+                except Exception:
+                    pass
+            raise
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+    async def _create_proxy_container_tun2socks(
+        self,
+        device_id: str,
+        config: AndroidDeviceConfig,
+    ) -> str:
+        """
+        创建代理容器 (tun2socks，备用引擎)
 
         Args:
             device_id: 设备ID
@@ -1008,11 +1225,16 @@ class AndroidContainerManager:
         }
 
         # 创建代理容器
+        # tun2socks 不支持 socks5h scheme（远端 DNS 由其自身的 DNS 劫持处理），
+        # 统一归一化为 socks5，后端 TestProxy 也是同样做法
+        proxy_url = config.proxy_url
+        if proxy_url.startswith("socks5h:"):
+            proxy_url = "socks5:" + proxy_url[len("socks5h:"):]
         proxy_container_id = await self.runtime.create_container(
             name=proxy_name,
             image=config.proxy_image,
             environment={
-                "PROXY": config.proxy_url,
+                "PROXY": proxy_url,
                 "DNS": config.proxy_dns,
             },
             ports=port_mappings,
@@ -1069,7 +1291,7 @@ class AndroidContainerManager:
 
         # 统一使用 --privileged，QEMU TCG 需要完整权限
         cmd.append("--privileged")
-        cmd.append("--stdin-open")
+        cmd.append("--interactive")
         cmd.append("--tty")
         if self._kvm_supported:
             cmd.extend(["--device", "/dev/kvm"])
@@ -1271,6 +1493,23 @@ class AndroidContainerManager:
             logger.error(f"Failed to stop device: {e}")
             return False
 
+    async def remove_orphan_containers(self, device_id: str) -> None:
+        """
+        按确定性名称清理残留容器（兜底）
+
+        Agent 重启会丢失内存中的 container_id 关联，导致按 ID 删除时
+        够不着残留的代理容器。容器名是确定性的，直接按名清理。
+        """
+        for name in (f"cloudphone-{device_id}", f"cloudphone-proxy-{device_id}"):
+            try:
+                info = await self.runtime.get_container_info(name)
+                if info is None:
+                    continue
+                await self.runtime.remove_container(info.id, force=True)
+                logger.info(f"Orphan container removed: {name}")
+            except Exception as e:
+                logger.warning(f"Failed to remove orphan container {name}: {e}")
+
     async def remove_device(self, device_id: str, force: bool = False) -> bool:
         """
         删除 Android 设备
@@ -1305,6 +1544,9 @@ class AndroidContainerManager:
                     logger.info(f"Proxy container removed: {device.proxy_container_id[:12]}")
                 except Exception as e:
                     logger.warning(f"Failed to remove proxy container: {e}")
+
+            # 兜底：按确定性名称再扫一遍，防止 ID 关联丢失时泄漏
+            await self.remove_orphan_containers(device_id)
 
             # 释放端口
             await self.port_manager.release(device_id)

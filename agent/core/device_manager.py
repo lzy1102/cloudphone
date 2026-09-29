@@ -381,6 +381,7 @@ class DeviceManager:
                 proxy_url=proxy_url,
                 proxy_dns=proxy_dns,
                 proxy_image=settings.proxy.image,
+                proxy_engine=settings.proxy.engine,
                 device_profile=device.config.device_profile or self._auto_assign_profile(device.device_id),
                 timezone=device.config.timezone,
                 locale=device.config.locale,
@@ -586,6 +587,12 @@ class DeviceManager:
         async with self._lock:
             device = self._devices.get(device_id)
             if device is None:
+                # 内存中没有（可能 Agent 重启过），仍按名清理残留容器，
+                # 否则之前失败创建留下的代理容器会一直泄漏
+                try:
+                    await self._android_manager.remove_orphan_containers(device_id)
+                except Exception as e:
+                    logger.warning(f"Failed to cleanup orphan containers: {e}")
                 return
 
             if device.status == DeviceStatus.RUNNING:

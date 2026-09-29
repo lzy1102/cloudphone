@@ -90,7 +90,8 @@ class ProxyConfig(BaseSettings):
     enabled: bool = Field(default=False, description="是否启用代理")
     url: str = Field(default="", description="代理地址 (socks5://host:port 或 http://host:port)")
     dns: str = Field(default="8.8.8.8", description="DNS 服务器")
-    image: str = Field(default="ghcr.io/xjasonlyu/tun2socks:latest", description="tun2socks 镜像")
+    image: str = Field(default="ghcr.io/sagernet/sing-box:latest", description="代理引擎镜像")
+    engine: str = Field(default="sing-box", description="代理引擎: sing-box / tun2socks")
 
 
 class Settings(BaseSettings):
