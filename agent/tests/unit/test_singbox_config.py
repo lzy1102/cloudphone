@@ -11,13 +11,6 @@ FAKE_PROXY_URL = (
 )
 
 
-def _fake_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
-    return [
-        (family, type, proto, "", ("198.18.0.85", port)),
-        (family, type, proto, "", ("198.18.0.86", port)),
-    ]
-
-
 class TestParseProxyUrl:
     def test_socks5h_normalized_with_decoding(self):
         p = AndroidContainerManager._parse_proxy_url(FAKE_PROXY_URL)
@@ -40,56 +33,59 @@ class TestParseProxyUrl:
 
 
 class TestBuildSingboxConfig:
-    @patch("container.android_manager.socket.getaddrinfo", _fake_getaddrinfo)
     def test_structure(self):
+        # 出站填域名字面量（入口 IP 会轮换，不硬编码），分流走直连
         cfg = AndroidContainerManager._build_singbox_config(FAKE_PROXY_URL)
 
-        # 出站：IP 字面量 + 认证 + socks5
         proxy = cfg["outbounds"][0]
         assert proxy["type"] == "socks"
-        assert proxy["server"] == "198.18.0.85"
+        assert proxy["server"] == "brd.superproxy.io"
         assert proxy["server_port"] == 22228
         assert proxy["version"] == "5"
         assert proxy["username"] == "user@zone"
         assert proxy["password"] == "pass:word"
         assert cfg["outbounds"][1] == {"type": "direct", "tag": "direct"}
 
-        # TUN：CGNAT 网段 + 排除全部代理入口 IP（防自环）
+        # TUN：CGNAT 网段（避开 198.18.0.0/15 碰撞），不用 auto_route
+        # （netd 接管 netns，自动装的路由装不上，路由由 Agent 手工装）
         tun = cfg["inbounds"][0]
         assert tun["type"] == "tun"
         assert tun["address"] == AndroidContainerManager.SINGBOX_TUN_ADDRESS
         assert not tun["address"].startswith("198.18.")
-        assert tun["route_exclude_address"] == ["198.18.0.85/32", "198.18.0.86/32"]
+        assert tun.get("auto_route") is False
+        assert "route_exclude_address" not in tun
 
-        # DNS：DoH（BrightData 禁 UDP relay 和 53 端口直连）
-        dns_server = cfg["dns"]["servers"][0]
-        assert dns_server["type"] == "https"
-        assert dns_server["detour"] == "proxy"
+        # DNS：DoH 经代理为主，代理域名走直连 UDP（BrightData 禁 UDP relay 和 53 直连）。
+        # 直连 DNS 用 1.1.1.1（redroid 自带 8.8.8.8，不能排除它否则应用 DNS 泄漏）
+        servers = {s["tag"]: s for s in cfg["dns"]["servers"]}
+        assert servers["proxy-dns"]["type"] == "https"
+        assert servers["proxy-dns"]["detour"] == "proxy"
+        assert servers["direct-dns"]["type"] == "udp"
+        assert servers["direct-dns"]["server"] == "1.1.1.1"
+        assert "detour" not in servers["direct-dns"]
+        assert cfg["dns"]["final"] == "proxy-dns"
+        dns_rule = cfg["dns"]["rules"][0]
+        assert dns_rule["domain"] == ["brd.superproxy.io"]
+        assert dns_rule["server"] == "direct-dns"
 
-        # 路由：sniff + hijack-dns 拦截全部 DNS
-        actions = [r.get("action") for r in cfg["route"]["rules"]]
-        assert actions == ["sniff", "hijack-dns"]
+        # 路由：sniff + hijack-dns 拦截全部 DNS，代理域名 TCP 直连
+        rules = cfg["route"]["rules"]
+        assert rules[0] == {"action": "sniff"}
+        assert rules[1] == {"protocol": "dns", "action": "hijack-dns"}
+        assert rules[2] == {"domain": ["brd.superproxy.io"], "outbound": "direct"}
         assert cfg["route"]["final"] == "proxy"
+        assert cfg["route"]["default_domain_resolver"] == "direct-dns"
 
-    def test_unresolvable_host_raises(self):
-        import socket as _socket
-
-        with patch(
-            "container.android_manager.socket.getaddrinfo",
-            side_effect=_socket.gaierror("no resolve"),
-        ):
-            with pytest.raises(ValueError):
-                AndroidContainerManager._build_singbox_config(FAKE_PROXY_URL)
+    def test_invalid_scheme_raises(self):
+        with pytest.raises(ValueError):
+            AndroidContainerManager._build_singbox_config(
+                "ftp://u:p@h:21"
+            )
 
     def test_http_scheme(self):
-        with patch(
-            "container.android_manager.socket.getaddrinfo", _fake_getaddrinfo
-        ):
-            cfg = AndroidContainerManager._build_singbox_config(
-                "http://u:p@h:8080"
-            )
-            assert cfg["outbounds"][0]["type"] == "http"
-            assert "version" not in cfg["outbounds"][0]
+        cfg = AndroidContainerManager._build_singbox_config("http://u:p@h:8080")
+        assert cfg["outbounds"][0]["type"] == "http"
+        assert "version" not in cfg["outbounds"][0]
 
 
 class TestParseResolution:

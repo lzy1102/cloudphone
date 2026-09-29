@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import json
 import os
-import socket
 import urllib.parse
 import uuid
 import subprocess
@@ -95,6 +94,16 @@ class AndroidContainerManager:
     # sing-box TUN 网段（CGNAT，避开 docker 网桥 172.17/18/20，
     # 也避开 198.18.0.0/15：代理入口 IP 可能落在这个段，撞网段会导致自环）
     SINGBOX_TUN_ADDRESS = "100.89.0.1/30"
+    SINGBOX_TUN_SUBNET = "100.89.0.0/30"
+    # sing-box 自用直连 DNS（只给代理域名解析用，应用 DNS 全部劫持走 DoH）。
+    # 用 1.1.1.1 而不用 8.8.8.8：redroid 的 DNS 就是 8.8.8.8/8.8.4.4，
+    # 排除 8.8.8.8 会导致应用 DNS 一半直连泄漏。
+    SINGBOX_DIRECT_DNS = "1.1.1.1"
+    # 自建策略路由表（busybox ip 只认 0-255 的数字表，netd 占用 97-99/1002，取 200）
+    SINGBOX_RT_TABLE = "200"
+    SINGBOX_RULE_PREF = "9000"  # 必须在 netd 规则（10000+）之前
+    # docker 网段直通（ADB 回程、宿主机网关访问不能进隧道）
+    SINGBOX_DOCKER_BYPASS = "172.16.0.0/12"
 
     DEVICE_PROFILES = {
         "xiaomi_10": {
@@ -1030,36 +1039,29 @@ class AndroidContainerManager:
         """
         生成 sing-box 透明代理配置（TUN 入站 + SOCKS 出站）。
 
+        出站填代理域名字面量（不用创建时解析的 IP——BrightData 入口 IP
+        会轮换，硬编码几天就失效），配合分流 DNS/路由走直连：
+        - 代理域名解析走 direct-dns（UDP 直连 8.8.8.8，TUN 里排除该 IP）
+        - 代理域名 TCP 走 direct 出站（default_domain_resolver + route 规则）
+        - 其余 DNS 一律 hijack-dns 到 DoH（经代理）
+
         关键点（线上实测结论）：
         1. TUN 网段用 100.89.0.1/30，不能用 198.18.0.0/15——代理入口 IP
            可能落在这个段，撞网段会导致流量自环。
-        2. 出站 server 填代理入口的 IP 字面量（创建时现解析），并在 TUN
-           的 route_exclude_address 里排除，否则 sing-box 连代理自身的
-           流量也会进 TUN 自环。
-        3. DNS 用 DoH（8.8.8.8:443）+ hijack-dns 拦截全部 53 端口：
+        2. DNS 用 DoH（8.8.8.8:443）+ hijack-dns 拦截全部 53 端口：
            BrightData 出站规则拒绝 UDP ASSOCIATE（code=7）且禁 53 端口
            直连（code=2），UDP/TCP 明文 DNS 都走不通。
+        3. sing-box 进程必须在 Android netd 稳定后才启动（见 start_proxy_engine），
+           否则 netd 开机时清掉 TUN 策略路由，流量全部直出。
         """
         proxy = cls._parse_proxy_url(proxy_url)
         if proxy["scheme"] not in ("socks5", "socks", "http", "https"):
             raise ValueError(f"Unsupported proxy scheme for sing-box: {proxy['scheme']}")
 
-        try:
-            infos = socket.getaddrinfo(
-                proxy["host"], proxy["port"],
-                family=socket.AF_INET, type=socket.SOCK_STREAM,
-            )
-        except socket.gaierror as e:
-            raise ValueError(f"Failed to resolve proxy host {proxy['host']}: {e}")
-        proxy_ips = sorted({info[4][0] for info in infos})
-        if not proxy_ips:
-            raise ValueError(f"Failed to resolve proxy host {proxy['host']}: no A record")
-        logger.info(f"Proxy {proxy['host']} resolved to {proxy_ips}")
-
         outbound: Dict[str, Any] = {
             "type": "socks" if proxy["scheme"] in ("socks5", "socks") else "http",
             "tag": "proxy",
-            "server": proxy_ips[0],
+            "server": proxy["host"],
             "server_port": proxy["port"],
         }
         if proxy["username"]:
@@ -1074,6 +1076,12 @@ class AndroidContainerManager:
                 "servers": [
                     {"type": "https", "tag": "proxy-dns",
                      "server": "8.8.8.8", "detour": "proxy"},
+                    {"type": "udp", "tag": "direct-dns",
+                     "server": cls.SINGBOX_DIRECT_DNS},
+                ],
+                "rules": [
+                    {"domain": [proxy["host"]],
+                     "server": "direct-dns", "action": "route"},
                 ],
                 "final": "proxy-dns",
             },
@@ -1084,9 +1092,10 @@ class AndroidContainerManager:
                     "interface_name": "tun0",
                     "address": cls.SINGBOX_TUN_ADDRESS,
                     "mtu": 1500,
-                    "auto_route": True,
-                    "strict_route": True,
-                    "route_exclude_address": [f"{ip}/32" for ip in proxy_ips],
+                    # 不用 auto_route：netd 接管 netns，sing-box 自动装的路由装不上
+                    # （set routes: network is unreachable）。路由由 Agent 手工装
+                    # （见 _setup_proxy_routes），走 pref 9000 的自建表。
+                    "auto_route": False,
                 },
             ],
             "outbounds": [
@@ -1096,9 +1105,12 @@ class AndroidContainerManager:
             "route": {
                 "final": "proxy",
                 "auto_detect_interface": True,
+                # 出站域名（代理入口）解析走直连 DNS，避免隧道未建时的死锁
+                "default_domain_resolver": "direct-dns",
                 "rules": [
                     {"action": "sniff"},
                     {"protocol": "dns", "action": "hijack-dns"},
+                    {"domain": [proxy["host"]], "outbound": "direct"},
                 ],
             },
         }
@@ -1158,10 +1170,22 @@ class AndroidContainerManager:
 
         proxy_container_id = ""
         try:
+            # sing-box 进程延迟到 Android netd 稳定后才启动（见 start_proxy_engine）：
+            # netd 开机时会清掉 TUN 策略路由和主表默认路由，启动早了流量全部直出。
+            # 容器先跑 sh 等待循环（端口映射照常生效，不影响 ADB/视频），
+            # Agent 在开机完成后 docker exec touch 触发文件，循环内再起 sing-box。
+            # 注意：绝不能重启 proxy 容器（stop/start 会换 netns，与 android 裂脑），
+            # 崩溃自愈靠循环内的重启，容器层面只创建/删除。
+            wait_loop = (
+                "while [ ! -f /tmp/singbox-go ]; do sleep 2; done; "
+                "while true; do sing-box run -c /tmp/sb-config.json; "
+                "echo 'sing-box exited, restarting in 5s'; sleep 5; done"
+            )
             proxy_container_id = await self.runtime.create_container(
                 name=proxy_name,
                 image=image,
-                command=["run", "-c", "/tmp/sb-config.json"],
+                entrypoint="sh",
+                command=["-c", wait_loop],
                 ports=port_mappings,
                 labels=proxy_labels,
                 privileged=True,
@@ -1182,10 +1206,11 @@ class AndroidContainerManager:
                     f"{cp_stderr.decode().strip()}"
                 )
 
-            # 启动代理容器
+            # 启动代理容器（此时只跑 sh 等待循环，sing-box 等开机后触发）
             await self.runtime.start_container(proxy_container_id)
             logger.info(
-                f"sing-box proxy container started: {proxy_container_id} "
+                f"sing-box proxy container started (waiting for trigger): "
+                f"{proxy_container_id} "
                 f"(server={singbox_config['outbounds'][0]['server']}:"
                 f"{singbox_config['outbounds'][0]['server_port']})"
             )
@@ -1263,6 +1288,192 @@ class AndroidContainerManager:
         logger.info(f"Proxy container started: {proxy_container_id}")
 
         return proxy_container_id
+
+    async def _proxy_exec(
+        self, proxy_container_id: str, *args: str,
+    ) -> tuple:
+        """在 proxy 容器内执行命令（busybox ash），返回 (rc, stdout, stderr)"""
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "exec", proxy_container_id, *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await proc.communicate()
+        return (
+            proc.returncode,
+            stdout.decode(errors="replace").strip(),
+            stderr.decode(errors="replace").strip(),
+        )
+
+    async def _get_proxy_gateway(self, proxy_container_id: str) -> str:
+        """从 docker inspect 拿 proxy 容器的网关（通常是 bridge 的 .1）"""
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "inspect", proxy_container_id,
+            "--format",
+            "{{range $k,$v := .NetworkSettings.Networks}}{{$v.Gateway}}{{end}}",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await proc.communicate()
+        gateway = stdout.decode(errors="replace").strip()
+        if not gateway:
+            gateway = "172.17.0.1"
+            logger.warning(
+                f"Proxy gateway not found, fallback to {gateway}"
+            )
+        return gateway
+
+    async def _setup_proxy_routes(self, proxy_container_id: str) -> bool:
+        """
+        在 proxy netns 里手工装 sing-box 所需路由。
+
+        背景：Android netd 接管共用的 netns，开机清掉外来策略路由和主表
+        默认路由，且它的 fwmark 规则（10000+）屏蔽了主表，所以：
+        - 自建表 sbtable（id 200，busybox ip 只认 <256）+ pref 9000 规则
+          （必须在 netd 规则之前）；
+        - sbtable 内：默认走 tun0，直连 DNS/代理网关/docker 网段走 eth0；
+        - 主表默认路由保持走 eth0（sing-box 接口探测和 auto_detect 绑定用，
+          绝不能指到 tun0，否则 sing-box 自己连代理都进隧道自环）。
+        """
+        gateway = await self._get_proxy_gateway(proxy_container_id)
+        direct_dns = self.SINGBOX_DIRECT_DNS
+        table = self.SINGBOX_RT_TABLE
+
+        # 等 tun0 出现（sing-box 启动后才有，最多等 30 秒）
+        for _ in range(15):
+            rc, out, _ = await self._proxy_exec(
+                proxy_container_id, "ip", "link", "show", "tun0",
+            )
+            if rc == 0 and "tun0" in out:
+                break
+            await asyncio.sleep(2)
+        else:
+            logger.warning("tun0 not ready, proxy routes may fail")
+
+        commands = [
+            ["ip", "rule", "add", "pref", self.SINGBOX_RULE_PREF,
+             "from", "all", "table", table],
+            ["ip", "route", "add", "default", "dev", "tun0",
+             "table", table],
+            ["ip", "route", "add", f"{direct_dns}/32",
+             "via", gateway, "dev", "eth0", "table", table],
+            ["ip", "route", "add", self.SINGBOX_TUN_SUBNET,
+             "dev", "tun0", "table", table],
+            ["ip", "route", "add", self.SINGBOX_DOCKER_BYPASS,
+             "via", gateway, "dev", "eth0", "table", table],
+            # 主表默认路由必须走 eth0（netd 开机时把它删了，这里补回来）
+            ["ip", "route", "replace", "default",
+             "via", gateway, "dev", "eth0"],
+        ]
+        ok = True
+        for cmd in commands:
+            rc, _, err = await self._proxy_exec(proxy_container_id, *cmd)
+            if rc != 0 and "File exists" not in err:
+                logger.warning(f"Proxy route failed {' '.join(cmd)}: {err}")
+                ok = False
+        if ok:
+            logger.info(
+                f"Proxy routes ready (table {table}, pref "
+                f"{self.SINGBOX_RULE_PREF}, gw {gateway})"
+            )
+        return ok
+
+    async def _reconcile_proxy_routes(
+        self, proxy_container_id: str, device_id: str,
+    ) -> None:
+        """延迟复查一次策略路由（netd 偶发重写规则集，丢了就补回来）"""
+        try:
+            await asyncio.sleep(90)
+            rc, out, _ = await self._proxy_exec(
+                proxy_container_id, "ip", "rule", "list",
+            )
+            if rc != 0 or f"lookup {self.SINGBOX_RT_TABLE}" not in out:
+                logger.warning(
+                    f"Proxy rule missing for {device_id}, re-adding routes"
+                )
+                await self._setup_proxy_routes(proxy_container_id)
+            else:
+                logger.info(f"Proxy routes verified for {device_id}")
+        except Exception as e:
+            logger.warning(f"Proxy route reconcile failed: {e}")
+
+    async def start_proxy_engine(self, device_id: str) -> bool:
+        """
+        触发 proxy 容器内的 sing-box 启动。
+
+        必须在 Android 开机完成（netd 稳定）后调用：netd 开机时会清掉
+        TUN 策略路由和主表默认路由，sing-box 启动早了流量全部直出，且
+        事后无法补救（绝不能重启 proxy 容器——stop/start 会换 netns，
+        与 android 容器裂脑，只能删了重建）。
+
+        触发是幂等的（touch 已存在的文件无副作用），stop/start 流程可重复调用。
+        tun2socks 引擎不需要触发（随容器启动），直接返回 True。
+        """
+        await self.initialize()
+
+        device = self._devices.get(device_id)
+        proxy_container_id = device.proxy_container_id if device else None
+        if not proxy_container_id:
+            # 内存中没有（Agent 重启过），按确定性名称兜底
+            proxy_container_id = f"cloudphone-proxy-{device_id}"
+
+        # 非 sing-box 引擎无需触发
+        engine = (device.config.proxy_engine or "sing-box").strip().lower() \
+            if device and device.config else "sing-box"
+        if engine == "tun2socks":
+            return True
+
+        try:
+            # 先装路由（tun0 出现后才装得上，内部会等），再触发 sing-box。
+            # 注意顺序反不得：路由引用 tun0，sing-box 启动才建 tun0——
+            # 所以这里 touch 触发在前、装路由在后，由 _setup_proxy_routes 等 tun0。
+            proc = await asyncio.create_subprocess_exec(
+                "docker", "exec", proxy_container_id,
+                "touch", "/tmp/singbox-go",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr = await proc.communicate()
+            if proc.returncode != 0:
+                logger.warning(
+                    f"Failed to trigger sing-box for {device_id}: "
+                    f"{stderr.decode().strip()}"
+                )
+                return False
+            logger.info(f"sing-box triggered for device {device_id}")
+
+            if not await self._setup_proxy_routes(proxy_container_id):
+                logger.warning(
+                    f"Proxy routes incomplete for {device_id}, "
+                    f"egress may be direct"
+                )
+            # 延迟复查一次，netd 偶发重写规则集时补回来
+            asyncio.create_task(
+                self._reconcile_proxy_routes(proxy_container_id, device_id)
+            )
+            return True
+        except Exception as e:
+            logger.warning(f"Failed to trigger sing-box for {device_id}: {e}")
+            return False
+
+    async def _wait_boot_completed(
+        self, adb_serial: str, timeout: int = 300, interval: int = 5,
+    ) -> bool:
+        """等待 sys.boot_completed=1（netd 稳定是触发 sing-box 的前提）"""
+        import time
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                exit_code, stdout = await self.adb_client.shell(
+                    adb_serial, "getprop sys.boot_completed", timeout=15,
+                )
+                if exit_code == 0 and stdout.strip() == "1":
+                    return True
+            except Exception as e:
+                logger.debug(f"boot check failed: {e}")
+            await asyncio.sleep(interval)
+        logger.warning(f"Boot completed timeout after {timeout}s: {adb_serial}")
+        return False
 
     async def _create_android_with_proxy(
         self,
@@ -1451,6 +1662,21 @@ class AndroidContainerManager:
                     await self._apply_spoof_after_boot(device_id, profile)
             except Exception as spoof_err:
                 logger.warning(f"Post-boot spoof failed for {device_id}: {spoof_err}")
+
+            # 代理设备：等开机完成且 netd 稳定后再启动隧道。
+            # proxy 容器启动时只跑 sh 等待循环（端口映射不受影响），
+            # 这里 touch 触发文件，循环内再起 sing-box（日志进 docker logs）。
+            if device.proxy_container_id:
+                adb_serial = device.adb_serial
+                if await self._wait_boot_completed(adb_serial):
+                    # netd 开机瞬间会重配路由，多等一会让它彻底稳定
+                    await asyncio.sleep(15)
+                    await self.start_proxy_engine(device_id)
+                else:
+                    logger.warning(
+                        f"Device {device_id} boot timeout, "
+                        f"proxy engine not triggered (egress will be direct)"
+                    )
 
             device.status = AndroidDeviceStatus.RUNNING
             logger.info(f"Android device started: {device_id}")
