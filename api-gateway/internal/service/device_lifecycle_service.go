@@ -142,6 +142,20 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 	}
 
 	now := time.Now()
+	// 分辨率兜底：页面创建 Android 设备时前端不下发宽高（全 0），
+	// 不在这里补默认值会导致 redroid 以 0x0 启动、视频编码器起不来
+	if req.Config.Width <= 0 {
+		req.Config.Width = 720
+	}
+	if req.Config.Height <= 0 {
+		req.Config.Height = 1280
+	}
+	if req.Config.DPI <= 0 {
+		req.Config.DPI = 320
+	}
+	if req.Config.FPS <= 0 {
+		req.Config.FPS = 30
+	}
 	// 创建设备模型
 	device := &model.Device{
 		DeviceID:   generateDeviceID(),

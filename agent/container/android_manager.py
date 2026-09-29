@@ -742,12 +742,7 @@ class AndroidContainerManager:
             # redroid entrypoint: ["/init", "qemu=1", "androidboot.hardware=redroid"]
             # command 参数会追加到 entrypoint 后面，与 vm 项目保持一致
             # 解析分辨率，无效值时使用默认值 720x1280
-            width, height = ("720", "1280")
-            if "x" in config.resolution:
-                parts = config.resolution.split("x")
-                w, h = int(parts[0]), int(parts[1])
-                if w > 0 and h > 0:
-                    width, height = str(w), str(h)
+            width, height = self._parse_resolution(config.resolution)
             logger.info(f"Device resolution: {width}x{height}")
             container_command = [
                 f"androidboot.redroid_width={width}",
@@ -983,6 +978,25 @@ class AndroidContainerManager:
             await self.port_manager.release(device_id)
             logger.error(f"Failed to create device: {e}")
             raise
+
+    @staticmethod
+    def _parse_resolution(resolution: str) -> tuple:
+        """
+        解析分辨率，无效/零值时回退 720x1280。
+
+        页面创建 Android 设备时前端不下发宽高（DB 里 width/height/dpi
+        全 0，resolution 拼出来是 "0x0"），redroid 以 0x0 启动会导致
+        MediaCodec 配不起来、视频流全黑。两条创建路径必须共用这个兜底。
+        """
+        width, height = "720", "1280"
+        try:
+            if resolution and "x" in resolution:
+                w, h = (int(x) for x in resolution.split("x"))
+                if w > 0 and h > 0:
+                    width, height = str(w), str(h)
+        except (ValueError, TypeError):
+            pass
+        return width, height
 
     @staticmethod
     def _parse_proxy_url(proxy_url: str) -> Dict[str, Any]:
@@ -1326,7 +1340,8 @@ class AndroidContainerManager:
 
         # 镜像和 command（与 vm 项目保持一致）
         cmd.append(config.image)
-        width, height = config.resolution.split("x") if "x" in config.resolution else ("720", "1280")
+        width, height = self._parse_resolution(config.resolution)
+        logger.info(f"Device resolution: {width}x{height} (proxy mode)")
         cmd.extend([
             f"androidboot.redroid_width={width}",
             f"androidboot.redroid_height={height}",

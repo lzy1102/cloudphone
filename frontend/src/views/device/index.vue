@@ -924,6 +924,10 @@ async function createDevice() {
 
     if (createForm.platform === 'android') {
       config.android_version = createForm.android_version
+      // Android 默认分辨率（此前未下发宽高，DB 存 0，redroid 以 0x0 启动导致视频黑屏）
+      config.width = 720
+      config.height = 1280
+      config.dpi = 320
     } else {
       // iOS 配置
       config.os_version = createForm.ios_version

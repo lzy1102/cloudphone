@@ -90,3 +90,17 @@ class TestBuildSingboxConfig:
             )
             assert cfg["outbounds"][0]["type"] == "http"
             assert "version" not in cfg["outbounds"][0]
+
+
+class TestParseResolution:
+    def test_valid(self):
+        assert AndroidContainerManager._parse_resolution("720x1280") == ("720", "1280")
+
+    def test_zero_falls_back(self):
+        # 页面创建的 Android 设备宽高为 0，必须兜底，否则 redroid 0x0 启动黑屏
+        assert AndroidContainerManager._parse_resolution("0x0") == ("720", "1280")
+
+    def test_invalid_falls_back(self):
+        assert AndroidContainerManager._parse_resolution("") == ("720", "1280")
+        assert AndroidContainerManager._parse_resolution("abc") == ("720", "1280")
+        assert AndroidContainerManager._parse_resolution("720x-1") == ("720", "1280")
