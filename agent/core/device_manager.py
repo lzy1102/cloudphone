@@ -151,21 +151,30 @@ class DeviceManager:
 
             for container in containers:
                 name = container.name
-                if name.startswith("cloudphone-D"):
+                # android 容器：cloudphone-{device_id}
+                # proxy 容器：cloudphone-proxy-{device_id}（端口映射打在这上面，
+                # android 容器自身没有绑定，不认它会导致 5555 恢复不了、
+                # 后续新设备分配到冲突端口）
+                device_id = None
+                if name.startswith("cloudphone-proxy-"):
+                    device_id = name.replace("cloudphone-proxy-", "")
+                elif name.startswith("cloudphone-D"):
                     device_id = name.replace("cloudphone-", "")
-                    ports = container.ports
-                    device_ports = {}
+                if not device_id:
+                    continue
+                ports = container.ports
+                device_ports = {}
 
-                    for container_port, host_port in ports.items():
-                        if "5555/tcp" in container_port:
-                            device_ports["adb"] = host_port
-                        elif "6080/tcp" in container_port:
-                            device_ports["vnc"] = host_port
-                        elif "5900/tcp" in container_port:
-                            device_ports["stream"] = host_port
+                for container_port, host_port in ports.items():
+                    if "5555/tcp" in container_port:
+                        device_ports["adb"] = host_port
+                    elif "6080/tcp" in container_port:
+                        device_ports["vnc"] = host_port
+                    elif "5900/tcp" in container_port:
+                        device_ports["stream"] = host_port
 
-                    if device_ports:
-                        port_mapping[device_id] = device_ports
+                if device_ports:
+                    port_mapping[device_id] = device_ports
 
             if port_mapping:
                 from container.port_manager import get_port_manager

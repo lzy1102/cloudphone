@@ -1881,16 +1881,40 @@ class AndroidContainerManager:
                 if not ports:
                     # 尝试从容器端口推断
                     ports = {}
+                    # 代理模式：端口映射打在兄弟 proxy 容器上（android 容器
+                    # 用 --network container: 共享 netns，自身没有端口绑定）。
+                    # Agent 重启后内存分配丢失，不找这里恢复出来的 adb_port
+                    # 就是 None，后续文件/控制命令全挂。
+                    try:
+                        proxy_info = await self.runtime.get_container_info(
+                            f"cloudphone-proxy-{device_id}"
+                        )
+                        if proxy_info is not None and isinstance(proxy_info.ports, dict):
+                            for port_spec, host_port in proxy_info.ports.items():
+                                if "5555" in port_spec:
+                                    ports[PortType.ADB] = host_port
+                                elif "6080" in port_spec:
+                                    ports[PortType.VNC] = host_port
+                            if ports:
+                                logger.info(
+                                    f"[LIST_DEVICES] Device {device_id}: ports restored "
+                                    f"from proxy container: {ports}"
+                                )
+                    except Exception as e:
+                        logger.debug(f"[LIST_DEVICES] Proxy container lookup failed: {e}")
                     logger.debug(f"[LIST_DEVICES] Container ports for {device_id}: {container.ports} (type: {type(container.ports)})")
-                    if isinstance(container.ports, dict):
+                    if not ports and isinstance(container.ports, dict):
                         for port_spec, host_port in container.ports.items():
                             if "5555" in port_spec:
                                 ports[PortType.ADB] = host_port
                             elif "6080" in port_spec:
                                 ports[PortType.VNC] = host_port
 
-                    else:
-                        logger.warning(f"[LIST_DEVICES] Container ports is not dict for {device_id}: {container.ports}")
+                    if not ports:
+                        logger.warning(
+                            f"[LIST_DEVICES] No ports resolved for {device_id}: "
+                            f"container.ports={container.ports}"
+                        )
 
                 # 安全获取 labels - 处理多种格式
                 raw_labels = container.labels
