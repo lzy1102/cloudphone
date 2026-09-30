@@ -68,11 +68,13 @@ class TestBuildSingboxConfig:
         assert dns_rule["domain"] == ["brd.superproxy.io"]
         assert dns_rule["server"] == "direct-dns"
 
-        # 路由：sniff + hijack-dns 拦截全部 DNS，代理域名 TCP 直连
+        # 路由：sniff + hijack-dns 拦截全部 DNS，QUIC 直接拒掉（秒回退 TCP），
+        # 代理域名 TCP 直连
         rules = cfg["route"]["rules"]
         assert rules[0] == {"action": "sniff"}
         assert rules[1] == {"protocol": "dns", "action": "hijack-dns"}
-        assert rules[2] == {"domain": ["brd.superproxy.io"], "outbound": "direct"}
+        assert rules[2] == {"network": "udp", "port": 443, "action": "reject"}
+        assert rules[3] == {"domain": ["brd.superproxy.io"], "outbound": "direct"}
         assert cfg["route"]["final"] == "proxy"
         assert cfg["route"]["default_domain_resolver"] == "direct-dns"
 

@@ -65,10 +65,6 @@
             <div class="card-header">
               <span>实时画面</span>
               <div class="stream-actions" :class="{ 'mobile-actions': isMobile }">
-                <el-button size="small" :type="colorPickerActive ? 'warning' : ''" @click="toggleColorPicker" :disabled="!connected">
-                  <el-icon><MagicStick /></el-icon>
-                  {{ colorPickerActive ? '退出取色' : '取色' }}
-                </el-button>
                 <el-button size="small" @click="takeScreenshot" :disabled="!connected">
                   <el-icon><Camera /></el-icon>
                   截图
@@ -94,15 +90,6 @@
               @error="handleStreamError"
               @screenshot="handleScreenshot"
             >
-              <template #overlay>
-                <ColorPickerOverlay
-                  :active="colorPickerActive"
-                  :device-id="deviceId"
-                  :device-width="device?.config?.width || 720"
-                  :device-height="device?.config?.height || 1280"
-                  @save-script="handleSaveScript"
-                />
-              </template>
             </DeviceStreamPlayer>
           </div>
           <div v-else class="stream-placeholder">
@@ -267,13 +254,12 @@ import { ElMessage, ElInput } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
   VideoPlay, VideoPause, RefreshRight, Folder, Camera, FullScreen,
-  VideoCamera, Edit, MagicStick, Upload
+  VideoCamera, Edit, Upload
 } from '@element-plus/icons-vue'
 import { deviceApi, type Device } from '@/api/device'
 import { fileLibraryApi } from '@/api/fileLibrary'
 import { backupApi, type Backup } from '@/api/backup'
 import DeviceStreamPlayer from '@/components/DeviceStreamPlayer.vue'
-import ColorPickerOverlay from '@/components/ColorPickerOverlay.vue'
 import FileBrowser from '@/components/FileBrowser.vue'
 import { useOperationFeedback } from '@/composables/useOperationFeedback'
 import { useMobile } from '@/composables/useMobile'
@@ -293,11 +279,6 @@ const isAdmin = computed(() => userStore.isAdmin)
 const device = ref<Device | null>(null)
 const loading = ref(true)
 const connected = ref(false)
-const colorPickerActive = ref(false)
-
-function toggleColorPicker() {
-  colorPickerActive.value = !colorPickerActive.value
-}
 
 function handleSaveScript(data: { name: string; language: string; content: string }) {
   // 跳转到脚本页面，带上预填充数据

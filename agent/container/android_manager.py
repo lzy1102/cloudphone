@@ -1110,6 +1110,9 @@ class AndroidContainerManager:
                 "rules": [
                     {"action": "sniff"},
                     {"protocol": "dns", "action": "hijack-dns"},
+                    # BrightData 拒绝 UDP（QUIC 建连会卡几十秒才回退 TCP），
+                    # 直接 reject 让客户端秒回退到 TCP
+                    {"network": "udp", "port": 443, "action": "reject"},
                     {"domain": [proxy["host"]], "outbound": "direct"},
                 ],
             },
