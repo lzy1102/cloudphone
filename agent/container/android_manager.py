@@ -100,7 +100,7 @@ class AndroidContainerManager:
     # 排除 8.8.8.8 会导致应用 DNS 一半直连泄漏。
     SINGBOX_DIRECT_DNS = "1.1.1.1"
     # 自建策略路由表（busybox ip 只认 0-255 的数字表，netd 占用 97-99/1002，取 200）
-    SINGBOX_RT_TABLE = "200"
+    SINGBOX_RT_TABLE = "250"
     SINGBOX_RULE_PREF = "9000"  # 必须在 netd 规则（10000+）之前
     # docker 网段直通（ADB 回程、宿主机网关访问不能进隧道）
     SINGBOX_DOCKER_BYPASS = "172.16.0.0/12"
@@ -1384,19 +1384,35 @@ class AndroidContainerManager:
     async def _reconcile_proxy_routes(
         self, proxy_container_id: str, device_id: str,
     ) -> None:
-        """延迟复查一次策略路由（netd 偶发重写规则集，丢了就补回来）"""
+        """
+        常驻对账：netd 会删走 tun0 的路由（保留规则和走 eth0 的路由），
+        每 60 秒检查一次，丢了就补回来。设备删除（内存中消失）即退出。
+        """
         try:
             await asyncio.sleep(90)
-            rc, out, _ = await self._proxy_exec(
-                proxy_container_id, "ip", "rule", "list",
-            )
-            if rc != 0 or f"lookup {self.SINGBOX_RT_TABLE}" not in out:
-                logger.warning(
-                    f"Proxy rule missing for {device_id}, re-adding routes"
+            while device_id in self._devices:
+                rc, out, _ = await self._proxy_exec(
+                    proxy_container_id, "ip", "rule", "list",
                 )
-                await self._setup_proxy_routes(proxy_container_id)
-            else:
-                logger.info(f"Proxy routes verified for {device_id}")
+                need_fix = rc != 0 or f"lookup {self.SINGBOX_RT_TABLE}" not in out
+                if not need_fix:
+                    rc, routes, _ = await self._proxy_exec(
+                        proxy_container_id,
+                        "ip", "route", "list", "table", self.SINGBOX_RT_TABLE,
+                    )
+                    # 默认走 tun0 是隧道命脉，没了就全直出
+                    if rc != 0 or "default dev tun0" not in routes:
+                        need_fix = True
+                if need_fix:
+                    logger.warning(
+                        f"Proxy routes damaged for {device_id}, re-adding"
+                    )
+                    await self._setup_proxy_routes(proxy_container_id)
+                else:
+                    logger.debug(f"Proxy routes verified for {device_id}")
+                await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.warning(f"Proxy route reconcile failed: {e}")
 
