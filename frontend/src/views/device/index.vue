@@ -727,17 +727,19 @@ async function fetchDevices() {
     devices.value = res.data.items || []
     pagination.total = res.data.total || 0
 
-    const hasCreating = devices.value.some(d => d.status === 'creating')
-    if (hasCreating && !creatingPollTimer) {
+    // 过渡态（creating/starting/stopping）都要轮询：设备 creating → starting
+    // 需要 1-3 分钟（容器启动+开机+代理触发），只看 creating 会在 starting 卡死
+    const hasTransition = devices.value.some(d => isTransitionState(d.status))
+    if (hasTransition && !creatingPollTimer) {
       creatingPollTimer = window.setInterval(() => {
-        if (devices.value.some(d => d.status === 'creating')) {
+        if (devices.value.some(d => isTransitionState(d.status))) {
           deviceApi.list({
             page: pagination.page,
             page_size: pagination.pageSize,
           }).then(res => {
             devices.value = res.data.items || []
             pagination.total = res.data.total || 0
-            if (!devices.value.some(d => d.status === 'creating')) {
+            if (!devices.value.some(d => isTransitionState(d.status))) {
               clearInterval(creatingPollTimer)
               creatingPollTimer = null
             }
