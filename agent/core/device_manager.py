@@ -258,6 +258,20 @@ class DeviceManager:
 
             logger.info(f"Restored {len(self._devices)} devices from containers")
 
+            # 把恢复到的真实状态同步回 API（容器可能在 Agent 不在时被停掉，
+            # 不上报的话库里一直是 running，页面点启动会被拒）
+            for device_id in list(self._devices.keys()):
+                device = self._devices.get(device_id)
+                if device is None:
+                    continue
+                try:
+                    await self._status_reporter.report_status(
+                        device_id,
+                        device.status.value,
+                    )
+                except Exception as rep_err:
+                    logger.debug(f"Restore status report failed: {rep_err}")
+
         except Exception as e:
             import traceback
             import sys

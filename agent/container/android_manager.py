@@ -1475,6 +1475,53 @@ class AndroidContainerManager:
             logger.warning(f"Failed to trigger sing-box for {device_id}: {e}")
             return False
 
+    async def _ensure_proxy_running(
+        self, device_id: str, device: "AndroidDeviceInfo",
+    ) -> bool:
+        """
+        确保 proxy 容器在运行。返回 True 表示本次刚启动过（netns 是新的，
+        调用方需要把 android 重起进新 netns）。
+
+        proxy 容器丢了（被删）则抛错——此时只能删设备重建，静默继续只会
+        留下一个没网又连不上的半残设备。
+        """
+        proxy_id = device.proxy_container_id
+        try:
+            proxy_info = await self.runtime.get_container_info(proxy_id)
+        except Exception:
+            proxy_info = None
+
+        if proxy_info is None:
+            # ID 可能过期（容器重建过），按确定性名称兜底
+            try:
+                by_name = await self.runtime.get_container_info(
+                    f"cloudphone-proxy-{device_id}"
+                )
+            except Exception:
+                by_name = None
+            if by_name is not None:
+                if device.proxy_container_id != by_name.id:
+                    logger.info(
+                        f"Proxy container id updated for {device_id}: "
+                        f"{by_name.id[:12]}"
+                    )
+                    device.proxy_container_id = by_name.id
+                proxy_info = by_name
+
+        if proxy_info is None:
+            raise RuntimeError(
+                f"Proxy container missing for device {device_id}, "
+                f"please delete and recreate the device"
+            )
+
+        if proxy_info.status == ContainerStatus.RUNNING:
+            return False
+
+        logger.info(f"Starting proxy container for device {device_id}")
+        await self.runtime.start_container(proxy_info.id)
+        await asyncio.sleep(3)
+        return True
+
     async def _wait_boot_completed(
         self, adb_serial: str, timeout: int = 300, interval: int = 5,
     ) -> bool:
@@ -1647,6 +1694,17 @@ class AndroidContainerManager:
         device.status = AndroidDeviceStatus.STARTING
 
         try:
+            # 代理设备：必须先起 proxy 容器再起 android。
+            # android 用 --network container: 共享 proxy 的 netns，
+            # proxy 没起时 android 根本起不来；宿主机重启后两个都是
+            # stopped，点启动必须按这个顺序（Docker 不保证顺序）。
+            # 注意：绝不能在 android 运行时重启 proxy（裂脑），只 stop→start。
+            proxy_freshly_started = False
+            if device.proxy_container_id:
+                proxy_freshly_started = await self._ensure_proxy_running(
+                    device_id, device
+                )
+
             try:
                 container_info = await self.runtime.get_container_info(device.container_id)
                 is_running = container_info is not None and container_info.status == ContainerStatus.RUNNING
@@ -1654,7 +1712,17 @@ class AndroidContainerManager:
                 is_running = False
 
             if is_running:
-                logger.info(f"Container {device.container_id} already running, skipping start")
+                if proxy_freshly_started:
+                    # proxy 刚起过（新 netns），android 还连着旧的——必须重起
+                    # android 进新 netns，否则 ADB 端口映射和隧道全是错位的
+                    logger.warning(
+                        f"Proxy was restarted for {device_id}, "
+                        f"restarting android into fresh netns"
+                    )
+                    await self.runtime.stop_container(device.container_id, 30)
+                    is_running = False
+                else:
+                    logger.info(f"Container {device.container_id} already running, skipping start")
             else:
                 await self.runtime.start_container(device.container_id)
                 await asyncio.sleep(5)

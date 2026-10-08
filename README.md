@@ -181,18 +181,18 @@ cloudphone/
 
 ## 代理配置
 
-支持 SOCKS5/HTTP 代理，使用 Sidecar 模式：
+带代理创建设备时，Agent 会起两个容器：`cloudphone-proxy-{id}`（透明网关）
++ `cloudphone-{id}`（redroid，用 `--network container:` 共享前者的网络栈，
+设备内零配置，所有出站流量自动进隧道）。
+
+默认引擎是 **sing-box**（TUN 入站 + SOCKS 出站），备选 `tun2socks`：
 
 ```bash
-# 1. 配置环境变量
-cp .env.example .env
-# 编辑 .env，设置 PROXY_URL=socks5://user:pass@proxy.example.com:1080
-
-# 2. 使用带代理的配置启动
-docker-compose -f android-vm-with-proxy.yaml up -d
+# Agent 环境变量（docker-compose.agent.yml）
+PROXY_ENGINE=sing-box          # sing-box（默认）/ tun2socks
 ```
 
-或通过 API 创建设备时指定：
+或通过 API 创建设备时指定（`proxy.enabled=true`，`url` 需包含认证信息）：
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/devices \
@@ -200,13 +200,42 @@ curl -X POST http://localhost:8080/api/v1/devices \
   -H "Content-Type: application/json" \
   -d '{
     "name": "My Device",
+    "config": {"cpu": 2, "memory": 2048, "width": 720, "height": 1280},
     "proxy": {
-      "type": "socks5",
+      "enabled": true,
+      "type": "socks5h",
       "host": "proxy.example.com",
-      "port": 1080
-    }
+      "port": 1080,
+      "url": "socks5h://user:pass@proxy.example.com:1080",
+      "region": "US"
+    },
+    "auto_start": true
   }'
 ```
+
+实现要点（Agent 侧，`agent/container/android_manager.py`）：
+
+- sing-box 进程**延迟到 Android 开机完成后才启动**（等 `sys.boot_completed`
+  + 15 秒）：Android 的 netd 开机时会清掉外来策略路由，启动早了流量全部直出。
+  容器先跑 sh 等待循环（端口映射不受影响），Agent 再 `docker exec touch`
+  触发，崩溃 5 秒自愈。**绝不能重启 proxy 容器**（stop/start 会换 netns，
+  与 android 容器裂脑，只能删设备重建）。
+- 路由手工装（不用 sing-box auto_route，在 netd 的地盘里装不上）：
+  `pref 9000 from all → table 250`（默认走 tun0，直连 DNS/docker 网段走
+  eth0），主表默认保持走 eth0。每 60 秒对账补一次。
+- DNS 走 DoH + `hijack-dns` 拦截全部 53 端口（部分代理商禁 UDP relay 和
+  53 直连）；UDP/443 直接 reject，逼客户端秒回退 TCP。
+- 出站填代理域名字面量 + 分流 DNS/路由走直连（入口 IP 会轮换，不硬编码）。
+- Agent 重启后从容器恢复 `adb_port`（找兄弟 proxy 容器的端口绑定）和端口
+  分配，并把真实状态回写数据库（否则库里一直是 running，页面点启动被拒）。
+
+## 运维说明
+
+- 宿主机重启后：基础设施（Mongo/Redis/NATS/MinIO）自动恢复（均有数据卷，
+  NATS JetStream 持久化）；设备容器默认不自动启动（无 restart 策略），
+  在页面点启动即可。代理设备启动时 Agent 会先起 proxy 容器再起 android
+ （顺序反了 android 进不了 netns），随后自动重建隧道。
+- 设备状态页对 creating/starting/stopping 做 5 秒轮询，跑稳后自动停。
 
 ## 自动化脚本示例
 
