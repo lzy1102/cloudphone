@@ -62,6 +62,7 @@ class AndroidDeviceConfig:
     proxy_region: str = ""
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    adb_keys: Optional[List[str]] = None  # 用户 ADB 公钥（secure 模式授权）
 
 
 @dataclass
@@ -761,7 +762,7 @@ class AndroidContainerManager:
                 "androidboot.redroid_net_dns1=8.8.8.8",
                 "androidboot.redroid_net_dns2=8.8.4.4",
                 "androidboot.redroid_gpu_mode=guest",
-                "ro.adb.secure=0",
+                "ro.adb.secure=1",
                 "service.adb.tcp.port=5555",
                 "persist.adb.tcp.port=5555",
             ]
@@ -1627,7 +1628,7 @@ class AndroidContainerManager:
             "androidboot.redroid_net_dns1=8.8.8.8",
             "androidboot.redroid_net_dns2=8.8.4.4",
             f"androidboot.redroid_gpu_mode={gpu_mode_env if use_host_gpu else 'guest'}",
-            "ro.adb.secure=0",
+            "ro.adb.secure=1",
             "service.adb.tcp.port=5555",
             "persist.adb.tcp.port=5555",
         ])
@@ -1726,6 +1727,20 @@ class AndroidContainerManager:
             else:
                 await self.runtime.start_container(device.container_id)
                 await asyncio.sleep(5)
+
+            # ADB 密钥认证（ro.adb.secure=1）：容器刚起、ADB 等待之前，
+            # 先把 Agent 公钥（+ 建设备时给的用户公钥）装进设备并重启 adbd。
+            # 不装的话连 Agent 自己都连不上。走 docker exec，不依赖 ADB 通道。
+            try:
+                from container.adb_keys import install_boot_keys
+                user_keys = None
+                if device.config is not None:
+                    user_keys = getattr(device.config, "adb_keys", None)
+                await install_boot_keys(device.container_id, user_keys)
+                # 给 adbd 一点重生时间
+                await asyncio.sleep(3)
+            except Exception as key_err:
+                logger.warning(f"ADB keys install failed for {device_id}: {key_err}")
 
             adb_host = os.environ.get('ADB_HOST', 'host.docker.internal')
             host = adb_host

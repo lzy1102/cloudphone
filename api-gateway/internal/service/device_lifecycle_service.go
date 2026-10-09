@@ -55,6 +55,7 @@ type CreateDeviceRequest struct {
 	AgentID   string              `json:"agent_id,omitempty"`                             // 指定 Agent ID（可选，不指定则自动调度）
 	Config    model.DeviceConfig  `json:"config"`
 	Proxy     *model.DeviceProxy  `json:"proxy,omitempty"`
+	ADBKeys   []string            `json:"adb_keys,omitempty"` // 建设备时直接授权的用户 ADB 公钥
 	Tags      []string            `json:"tags,omitempty"`
 	AutoStart bool                `json:"auto_start"` // 创建后自动启动
 }
@@ -167,6 +168,7 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 		AgentURL:   agentHost,
 		Config:     &req.Config,
 		Proxy:      req.Proxy,
+		ADBKeys:    req.ADBKeys,
 		Tags:       req.Tags,
 		LastActive: now,
 		CreatedAt:  now,
@@ -253,6 +255,11 @@ func (s *DeviceLifecycleService) CreateDevice(ctx context.Context, userID primit
 	}
 	if req.Config.Longitude != 0 {
 		agentReq.Config["longitude"] = req.Config.Longitude
+	}
+
+	// ADB 授权公钥透传（Agent 开机前装进设备）
+	if len(req.ADBKeys) > 0 {
+		agentReq.Config["adb_keys"] = req.ADBKeys
 	}
 
 	agentResp, err := s.agentMgr.Client().CreateDevice(ctx, agentID, agentReq)

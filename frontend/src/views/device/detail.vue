@@ -132,7 +132,12 @@
         <!-- ADB 连接（自动化工具直连：AutoX / 按键精灵 / adb） -->
         <el-card class="info-card" v-if="device?.adb_port">
           <template #header>
-            <span>ADB 调试</span>
+            <div class="card-header">
+              <span>ADB 调试</span>
+              <el-tag :type="adbKeys.length > 0 ? 'success' : 'info'" size="small">
+                {{ adbKeys.length > 0 ? `已授权 ${adbKeys.length}` : '未开放' }}
+              </el-tag>
+            </div>
           </template>
           <el-descriptions :column="1" border>
             <el-descriptions-item label="连接命令">
@@ -140,8 +145,26 @@
               <el-button size="small" link type="primary" @click="copyAdbCmd">复制</el-button>
             </el-descriptions-item>
           </el-descriptions>
+          <div class="adb-keys">
+            <div v-for="k in adbKeys" :key="k.fingerprint" class="adb-key-row">
+              <span class="adb-fp" :title="k.key">{{ k.fingerprint }}</span>
+              <el-button size="small" link type="danger" @click="removeKey(k.fingerprint)">删除</el-button>
+            </div>
+            <div v-if="adbKeys.length === 0" class="adb-tip">
+              当前谁都连不上（含你）。粘贴你的 ADB 公钥并添加后，你的 adb / AutoX / 按键精灵才能连。
+            </div>
+          </div>
+          <el-input
+            v-model="newPubkey"
+            type="textarea"
+            :rows="2"
+            placeholder="粘贴 ssh-rsa 开头的 ADB 公钥（本机 ~/.android/adbkey.pub 内容）"
+          />
+          <el-button size="small" type="primary" :loading="keyAdding" @click="addKey" style="margin-top: 8px">
+            添加公钥并开放
+          </el-button>
           <div class="adb-tip">
-            本机安装 ADB 后执行上述命令即可连接，可用 AutoX、按键精灵等工具做自动化。设备需处于运行中。
+            设备需处于运行中。添加/删除后 adbd 会重启，当前 ADB 会话会断一次重连。端口不要暴露到公网。
           </div>
         </el-card>
 
@@ -264,7 +287,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElInput } from 'element-plus'
+import { ElMessage, ElMessageBox, ElInput } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
   VideoPlay, VideoPause, RefreshRight, Folder, Camera, FullScreen,
@@ -306,6 +329,54 @@ function copyAdbCmd() {
     () => ElMessage.success('已复制到剪贴板'),
     () => ElMessage.warning('复制失败，请手动复制'),
   )
+}
+
+// ADB 授权钥匙
+const adbKeys = ref<{ fingerprint: string; key: string }[]>([])
+const newPubkey = ref('')
+const keyAdding = ref(false)
+
+async function fetchADBKeys() {
+  if (!deviceId.value) return
+  try {
+    const res = await deviceApi.listADBKeys(deviceId.value)
+    adbKeys.value = res.data || []
+  } catch {
+    adbKeys.value = []
+  }
+}
+
+async function addKey() {
+  if (!newPubkey.value.trim()) {
+    ElMessage.warning('请先粘贴 ADB 公钥')
+    return
+  }
+  keyAdding.value = true
+  try {
+    await deviceApi.addADBKey(deviceId.value, newPubkey.value.trim())
+    ElMessage.success('已添加，adbd 重启后生效（约 10 秒）')
+    newPubkey.value = ''
+    setTimeout(fetchADBKeys, 12000)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '添加失败')
+  } finally {
+    keyAdding.value = false
+  }
+}
+
+async function removeKey(fingerprint: string) {
+  try {
+    await ElMessageBox.confirm('删除该公钥后，对应电脑将无法再连接，确定？', '删除公钥', { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    await deviceApi.removeADBKey(deviceId.value, fingerprint)
+    ElMessage.success('已删除')
+    setTimeout(fetchADBKeys, 12000)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '删除失败')
+  }
 }
 
 // 备份
@@ -383,6 +454,7 @@ async function fetchDevice() {
   try {
     const res = await deviceApi.get(deviceId.value)
     device.value = res.data
+    fetchADBKeys()
   } catch (error: any) {
     ElMessage.error(error?.message || '获取设备信息失败')
   } finally {
@@ -852,6 +924,23 @@ watch(deviceId, (newId, oldId) => {
   margin-top: 8px;
   font-size: 12px;
   color: #909399;
+}
+
+.adb-keys {
+  margin: 8px 0;
+}
+
+.adb-key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.adb-fp {
+  font-family: monospace;
+  font-size: 12px;
 }
 
 @media (max-width: 768px) {

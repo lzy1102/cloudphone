@@ -26,6 +26,7 @@ type Device struct {
 	ContainerID    string             `bson:"container_id,omitempty" json:"container_id,omitempty"`
 	ADBPort        int                `bson:"adb_port,omitempty" json:"adb_port,omitempty"`
 	StreamPort     int                `bson:"stream_port,omitempty" json:"stream_port,omitempty"`
+	ADBKeys        []string           `bson:"adb_keys,omitempty" json:"adb_keys,omitempty"` // 已授权的用户 ADB 公钥
 	Notes          string             `bson:"notes,omitempty" json:"notes,omitempty"`
 	StartedAt      *time.Time         `bson:"started_at,omitempty" json:"started_at,omitempty"`
 	StoppedAt      *time.Time         `bson:"stopped_at,omitempty" json:"stopped_at,omitempty"`

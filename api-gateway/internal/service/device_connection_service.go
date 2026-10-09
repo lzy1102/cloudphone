@@ -525,6 +525,85 @@ func (s *DeviceConnectionService) DownloadFile(ctx context.Context, deviceID, us
 	return "", apperrors.ErrNotImplemented
 }
 
+// findAgentDevice 校验设备归属/状态并返回 (device, agentClient)
+func (s *DeviceConnectionService) findAgentDevice(ctx context.Context, deviceID, userID primitive.ObjectID) (*model.Device, agent.AgentClientInterface, error) {
+	device, err := s.deviceRepo.FindByID(ctx, deviceID)
+	if err != nil {
+		return nil, nil, apperrors.ErrDeviceNotFound
+	}
+	if device.UserID != userID {
+		return nil, nil, apperrors.ErrDeviceNotFound
+	}
+	if device.Status != model.DeviceStatusRunning {
+		return nil, nil, apperrors.ErrDeviceNotRunning
+	}
+	if device.AgentID == "" {
+		return nil, nil, fmt.Errorf("device has no agent assigned")
+	}
+	agentClient := s.agentMgr.Client()
+	if agentClient == nil {
+		return nil, nil, fmt.Errorf("agent client not available")
+	}
+	return device, agentClient, nil
+}
+
+// ListADBKeys 列出已授权的用户公钥
+func (s *DeviceConnectionService) ListADBKeys(ctx context.Context, deviceID, userID primitive.ObjectID) ([]agent.ADBKeyItem, error) {
+	device, agentClient, err := s.findAgentDevice(ctx, deviceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := agentClient.ListADBKeys(ctx, device.AgentID, device.DeviceID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list adb keys: %w", err)
+	}
+	if !resp.Success {
+		return nil, fmt.Errorf("failed to list adb keys: %s", resp.Error)
+	}
+	return resp.Keys, nil
+}
+
+// AddADBKey 添加用户公钥（写完重启 adbd，当前 ADB 会话会断一次）
+func (s *DeviceConnectionService) AddADBKey(ctx context.Context, deviceID, userID primitive.ObjectID, pubkey string) (string, error) {
+	device, agentClient, err := s.findAgentDevice(ctx, deviceID, userID)
+	if err != nil {
+		return "", err
+	}
+	result, err := agentClient.AddADBKey(ctx, device.AgentID, device.DeviceID, pubkey)
+	if err != nil {
+		return "", fmt.Errorf("failed to add adb key: %w", err)
+	}
+	if success, ok := result["success"].(bool); !ok || !success {
+		errMsg := "unknown error"
+		if e, ok := result["error"].(string); ok {
+			errMsg = e
+		}
+		return "", fmt.Errorf("failed to add adb key: %s", errMsg)
+	}
+	fp, _ := result["fingerprint"].(string)
+	return fp, nil
+}
+
+// RemoveADBKey 删除用户公钥
+func (s *DeviceConnectionService) RemoveADBKey(ctx context.Context, deviceID, userID primitive.ObjectID, fingerprint string) error {
+	device, agentClient, err := s.findAgentDevice(ctx, deviceID, userID)
+	if err != nil {
+		return err
+	}
+	result, err := agentClient.RemoveADBKey(ctx, device.AgentID, device.DeviceID, fingerprint)
+	if err != nil {
+		return fmt.Errorf("failed to remove adb key: %w", err)
+	}
+	if success, ok := result["success"].(bool); !ok || !success {
+		errMsg := "unknown error"
+		if e, ok := result["error"].(string); ok {
+			errMsg = e
+		}
+		return fmt.Errorf("failed to remove adb key: %s", errMsg)
+	}
+	return nil
+}
+
 func (s *DeviceConnectionService) StartRecording(ctx context.Context, id, userID primitive.ObjectID) error {
 	return apperrors.ErrNotImplemented
 }

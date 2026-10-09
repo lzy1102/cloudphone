@@ -202,6 +202,18 @@ func (s *DeviceService) DeleteFile(ctx context.Context, deviceID, userID primiti
 	return s.connection.DeleteFile(ctx, deviceID, userID, filePath)
 }
 
+func (s *DeviceService) ListADBKeys(ctx context.Context, deviceID, userID primitive.ObjectID) ([]agent.ADBKeyItem, error) {
+	return s.connection.ListADBKeys(ctx, deviceID, userID)
+}
+
+func (s *DeviceService) AddADBKey(ctx context.Context, deviceID, userID primitive.ObjectID, pubkey string) (string, error) {
+	return s.connection.AddADBKey(ctx, deviceID, userID, pubkey)
+}
+
+func (s *DeviceService) RemoveADBKey(ctx context.Context, deviceID, userID primitive.ObjectID, fingerprint string) error {
+	return s.connection.RemoveADBKey(ctx, deviceID, userID, fingerprint)
+}
+
 func (s *DeviceService) DownloadFile(ctx context.Context, deviceID, userID primitive.ObjectID, filePath string) (string, error) {
 	return s.connection.DownloadFile(ctx, deviceID, userID, filePath)
 }

@@ -36,6 +36,7 @@ class DeviceConfig(BaseModel):
     device_profile: str = Field(default="", description="设备伪装档案，为空则按device_id自动分配")
     latitude: Optional[float] = Field(default=None, description="初始GPS纬度")
     longitude: Optional[float] = Field(default=None, description="初始GPS经度")
+    adb_keys: Optional[list] = Field(default=None, description="用户 ADB 公钥（secure 模式授权）")
 
 
 class Device(BaseModel):

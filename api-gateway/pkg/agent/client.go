@@ -30,6 +30,9 @@ type AgentClientInterface interface {
 	PushFile(ctx context.Context, agentID string, req *FilePushRequest) (map[string]interface{}, error)
 	ListFiles(ctx context.Context, agentID string, req *FileListRequest) (map[string]interface{}, error)
 	DeleteFile(ctx context.Context, agentID string, req *FileDeleteRequest) (map[string]interface{}, error)
+	ListADBKeys(ctx context.Context, agentID, deviceID string) (*ADBKeysListResponse, error)
+	AddADBKey(ctx context.Context, agentID, deviceID, pubkey string) (map[string]interface{}, error)
+	RemoveADBKey(ctx context.Context, agentID, deviceID, fingerprint string) (map[string]interface{}, error)
 	SetClipboard(ctx context.Context, agentID, deviceID, text string, paste bool) error
 	GetClipboard(ctx context.Context, agentID, deviceID string) error
 	RotateDevice(ctx context.Context, agentID, deviceID string) error
@@ -463,6 +466,49 @@ type FileDeleteRequest struct {
 func (c *Client) DeleteFile(ctx context.Context, agentID string, req *FileDeleteRequest) (map[string]interface{}, error) {
 	var resp map[string]interface{}
 	err := c.SendCommand(ctx, agentID, "file.delete", req, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// ADBKeyItem 已授权公钥项
+type ADBKeyItem struct {
+	Fingerprint string `json:"fingerprint"`
+	Key         string `json:"key"`
+}
+
+// ADBKeysListResponse 钥匙列表响应
+type ADBKeysListResponse struct {
+	Success bool         `json:"success"`
+	Keys    []ADBKeyItem `json:"keys,omitempty"`
+	Error   string       `json:"error,omitempty"`
+}
+
+// ListADBKeys 列出设备已授权的用户公钥
+func (c *Client) ListADBKeys(ctx context.Context, agentID, deviceID string) (*ADBKeysListResponse, error) {
+	var resp ADBKeysListResponse
+	err := c.SendCommand(ctx, agentID, "adbkeys.list", map[string]string{"device_id": deviceID}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// AddADBKey 添加用户公钥（写完重启 adbd，当前 ADB 会话会断一次）
+func (c *Client) AddADBKey(ctx context.Context, agentID, deviceID, pubkey string) (map[string]interface{}, error) {
+	var resp map[string]interface{}
+	err := c.SendCommand(ctx, agentID, "adbkeys.add", map[string]string{"device_id": deviceID, "pubkey": pubkey}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// RemoveADBKey 删除用户公钥（按指纹匹配）
+func (c *Client) RemoveADBKey(ctx context.Context, agentID, deviceID, fingerprint string) (map[string]interface{}, error) {
+	var resp map[string]interface{}
+	err := c.SendCommand(ctx, agentID, "adbkeys.remove", map[string]string{"device_id": deviceID, "fingerprint": fingerprint}, &resp)
 	if err != nil {
 		return nil, err
 	}

@@ -927,3 +927,101 @@ class CommandHandler:
             return {"success": True}
         except Exception as e:
             return {"success": False, "error": str(e)}
+
+    # ==================== ADB 密钥管理 ====================
+
+    async def _handle_adbkeys_list(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """列出设备上已授权的用户公钥（不含 Agent 自己的）"""
+        from container.adb_keys import fingerprint, read_device_keys
+
+        device_id = data.get("device_id")
+        if not device_id:
+            return {"success": False, "error": "device_id is required"}
+        device = await self.device_manager.get_device(device_id)
+        if device is None:
+            return {"success": False, "error": f"Device not found: {device_id}"}
+        try:
+            from container.android_manager import AndroidContainerManager
+
+            mgr = self.device_manager._android_manager
+            info = await mgr.runtime.get_container_info(device.container_id)
+            if info is None:
+                return {"success": False, "error": "Container not found"}
+            keys = await read_device_keys(info.id)
+            return {
+                "success": True,
+                "keys": [
+                    {"fingerprint": fingerprint(k), "key": k} for k in keys
+                ],
+            }
+        except Exception as e:
+            logger.error(f"adbkeys list failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def _handle_adbkeys_add(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """添加用户公钥（页面粘贴）。写完重启 adbd 生效，当前 ADB 会话会断一次重连。"""
+        from container.adb_keys import (
+            fingerprint,
+            normalize_pubkey,
+            read_device_keys,
+            write_device_keys,
+        )
+
+        device_id = data.get("device_id")
+        pubkey = data.get("pubkey", "")
+        if not device_id or not pubkey:
+            return {"success": False, "error": "device_id and pubkey are required"}
+        norm = normalize_pubkey(pubkey)
+        if norm is None:
+            return {"success": False, "error": "Invalid public key (need ssh-rsa line)"}
+        device = await self.device_manager.get_device(device_id)
+        if device is None:
+            return {"success": False, "error": f"Device not found: {device_id}"}
+        try:
+            mgr = self.device_manager._android_manager
+            info = await mgr.runtime.get_container_info(device.container_id)
+            if info is None:
+                return {"success": False, "error": "Container not found"}
+            # 读出现有的（含 Agent 公钥），去重后全量覆盖
+            from container.adb_keys import ensure_agent_keypair
+
+            _, agent_pub = ensure_agent_keypair()
+            current = await read_device_keys(info.id)
+            # read_device_keys 已过滤 Agent 钥匙，加回来
+            all_keys = [agent_pub] + current
+            if norm not in all_keys:
+                all_keys.append(norm)
+            await write_device_keys(info.id, all_keys)
+            return {"success": True, "fingerprint": fingerprint(norm)}
+        except Exception as e:
+            logger.error(f"adbkeys add failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def _handle_adbkeys_remove(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """删除用户公钥（按指纹匹配）。删完重启 adbd；全删光即上锁，谁都连不上（除 Agent）。"""
+        from container.adb_keys import read_device_keys, write_device_keys
+
+        device_id = data.get("device_id")
+        fingerprint_match = data.get("fingerprint", "")
+        if not device_id or not fingerprint_match:
+            return {"success": False, "error": "device_id and fingerprint are required"}
+        device = await self.device_manager.get_device(device_id)
+        if device is None:
+            return {"success": False, "error": f"Device not found: {device_id}"}
+        try:
+            from container.adb_keys import ensure_agent_keypair, fingerprint
+
+            mgr = self.device_manager._android_manager
+            info = await mgr.runtime.get_container_info(device.container_id)
+            if info is None:
+                return {"success": False, "error": "Container not found"}
+            _, agent_pub = ensure_agent_keypair()
+            current = await read_device_keys(info.id)
+            kept = [k for k in current if fingerprint_match not in fingerprint(k)]
+            if len(kept) == len(current):
+                return {"success": False, "error": "Key not found"}
+            await write_device_keys(info.id, [agent_pub] + kept)
+            return {"success": True, "removed": len(current) - len(kept)}
+        except Exception as e:
+            logger.error(f"adbkeys remove failed: {e}")
+            return {"success": False, "error": str(e)}

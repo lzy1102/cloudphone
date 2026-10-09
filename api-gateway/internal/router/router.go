@@ -112,6 +112,10 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				// 设备监控
 				devices.GET("/:id/metrics", handlers.Device.GetMetrics)
 				devices.GET("/:id/screenshot", handlers.Device.GetScreenshot)
+				// ADB 密钥管理（secure 模式授权）
+				devices.GET("/:id/adb-keys", handlers.Device.ListADBKeys)
+				devices.POST("/:id/adb-keys", handlers.Device.AddADBKey)
+				devices.DELETE("/:id/adb-keys", handlers.Device.RemoveADBKey)
 				devices.POST("/:id/recording/start", handlers.Device.StartRecording)
 				devices.POST("/:id/recording/stop", handlers.Device.StopRecording)
 				devices.GET("/:id/recordings", handlers.Device.GetRecordings)

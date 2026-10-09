@@ -304,6 +304,21 @@ export const deviceApi = {
     return request.get(`/devices/${deviceId}/clipboard`)
   },
 
+  // ADB 授权公钥列表
+  listADBKeys(deviceId: string): Promise<ApiResponse<{ fingerprint: string; key: string }[]>> {
+    return request.get(`/devices/${deviceId}/adb-keys`)
+  },
+
+  // 添加 ADB 公钥（写完重启 adbd，当前会话会断一次）
+  addADBKey(deviceId: string, pubkey: string): Promise<ApiResponse<{ fingerprint: string }>> {
+    return request.post(`/devices/${deviceId}/adb-keys`, { pubkey })
+  },
+
+  // 删除 ADB 公钥
+  removeADBKey(deviceId: string, fingerprint: string): Promise<ApiResponse<null>> {
+    return request.delete(`/devices/${deviceId}/adb-keys`, { params: { fingerprint } })
+  },
+
   // 旋转设备
   rotateDevice(deviceId: string): Promise<ApiResponse<null>> {
     return request.post(`/devices/${deviceId}/rotate`)

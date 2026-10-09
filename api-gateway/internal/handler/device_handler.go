@@ -7,6 +7,7 @@ import (
 
 	"github.com/cloudphone/api-gateway/internal/middleware"
 	"github.com/cloudphone/api-gateway/internal/service"
+	"github.com/cloudphone/api-gateway/pkg/agent"
 	"github.com/cloudphone/api-gateway/pkg/response"
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -788,6 +789,76 @@ func (h *DeviceHandler) DeleteFile(c *gin.Context) {
 	}
 
 	if err := h.deviceService.DeleteFile(c.Request.Context(), id, userID, filePath); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, nil)
+}
+
+// ListADBKeys 列出已授权的用户 ADB 公钥
+func (h *DeviceHandler) ListADBKeys(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	keys, err := h.deviceService.ListADBKeys(c.Request.Context(), id, userID)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	if keys == nil {
+		keys = []agent.ADBKeyItem{}
+	}
+
+	response.Success(c, keys)
+}
+
+// AddADBKey 添加用户 ADB 公钥（写完重启 adbd，当前会话会断一次）
+func (h *DeviceHandler) AddADBKey(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	var req struct {
+		Pubkey string `json:"pubkey" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "请粘贴 ADB 公钥")
+		return
+	}
+
+	fingerprint, err := h.deviceService.AddADBKey(c.Request.Context(), id, userID, req.Pubkey)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{"fingerprint": fingerprint})
+}
+
+// RemoveADBKey 删除用户 ADB 公钥
+func (h *DeviceHandler) RemoveADBKey(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	fingerprint := c.Query("fingerprint")
+	if fingerprint == "" {
+		response.BadRequest(c, "缺少指纹参数")
+		return
+	}
+
+	if err := h.deviceService.RemoveADBKey(c.Request.Context(), id, userID, fingerprint); err != nil {
 		response.Error(c, err)
 		return
 	}

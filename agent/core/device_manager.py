@@ -411,6 +411,7 @@ class DeviceManager:
                 proxy_region=proxy_region,
                 latitude=device.config.latitude,
                 longitude=device.config.longitude,
+                adb_keys=device.config.adb_keys,
             )
 
             android_device = await self._android_manager.create_device(

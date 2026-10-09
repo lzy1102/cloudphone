@@ -61,6 +61,9 @@ type DeviceConnectionServiceInterface interface {
 	UploadFile(ctx context.Context, deviceID, userID primitive.ObjectID, file io.Reader, filename string, fileSize int64, remotePath string) (map[string]interface{}, error)
 	ListFiles(ctx context.Context, deviceID, userID primitive.ObjectID, dir string) ([]*model.FileInfo, error)
 	DeleteFile(ctx context.Context, deviceID, userID primitive.ObjectID, filePath string) error
+	ListADBKeys(ctx context.Context, deviceID, userID primitive.ObjectID) ([]agent.ADBKeyItem, error)
+	AddADBKey(ctx context.Context, deviceID, userID primitive.ObjectID, pubkey string) (string, error)
+	RemoveADBKey(ctx context.Context, deviceID, userID primitive.ObjectID, fingerprint string) error
 }
 
 var _ DeviceConnectionServiceInterface = (*DeviceConnectionService)(nil)
