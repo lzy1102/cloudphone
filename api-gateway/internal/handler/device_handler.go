@@ -866,6 +866,24 @@ func (h *DeviceHandler) RemoveADBKey(c *gin.Context) {
 	response.Success(c, nil)
 }
 
+// GenerateADBKey 生成一对 ADB 钥匙（私钥只返回这一次）
+func (h *DeviceHandler) GenerateADBKey(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	id, err := primitive.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		response.BadRequest(c, "无效的设备 ID")
+		return
+	}
+
+	keys, err := h.deviceService.GenerateADBKey(c.Request.Context(), id, userID)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Success(c, keys)
+}
+
 // BatchControl 批量控制设备
 func (h *DeviceHandler) BatchControl(c *gin.Context) {
 	userID := middleware.GetUserID(c)

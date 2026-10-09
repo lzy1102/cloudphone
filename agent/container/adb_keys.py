@@ -84,18 +84,52 @@ def _run_blocking(cmd: List[str]) -> int:
 
 
 def normalize_pubkey(text: str) -> Optional[str]:
-    """校验并归一化用户粘贴的公钥（一行，含注释按 adb 格式保留）"""
+    """校验并归一化用户粘贴的公钥。
+
+    兼容两种格式（redroid 的 adbd 只认裸 base64 那种）：
+    - 新版 adb 生成的裸 base64（QAAA…，无前缀）
+    - OpenSSH ssh-rsa AAAA…（部分 adbd 版本认，存着备用）
+    """
     text = (text or "").strip().replace("\r", "").replace("\n", " ")
     text = " ".join(text.split())
-    parts = text.split(" ")
-    if len(parts) < 2:
+    if not text:
         return None
+    parts = text.split(" ")
+    if len(parts) == 1:
+        # 裸 base64
+        if len(text) < 100:
+            return None
+        return text
     algo, data = parts[0], parts[1]
-    # adbd 只认 ssh-rsa；长度做个 sanity 检查（2048 位 base64 约 372 字符）
-    if algo != "ssh-rsa" or len(data) < 100:
+    if len(data) < 100:
         return None
     comment = parts[2] if len(parts) > 2 else "user-key"
     return f"{algo} {data} {comment}"
+
+
+async def generate_user_keypair() -> tuple:
+    """用 Agent 自带的 adb 生成一对钥匙（格式保证和 adbd 兼容），返回 (private, public)。"""
+    import tempfile
+
+    tmpdir = tempfile.mkdtemp(prefix="adbkeygen-")
+    priv = os.path.join(tmpdir, "adbkey")
+    proc = await asyncio.create_subprocess_exec(
+        "adb", "keygen", priv,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        await asyncio.wait_for(proc.communicate(), timeout=60)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise RuntimeError("adb keygen timed out")
+    if proc.returncode != 0 or not os.path.exists(priv + ".pub"):
+        raise RuntimeError("adb keygen failed")
+    with open(priv, "r", encoding="utf-8") as f:
+        private_text = f.read()
+    with open(priv + ".pub", "r", encoding="utf-8") as f:
+        public_text = f.read().strip()
+    return private_text, public_text
 
 
 def fingerprint(pubkey_line: str) -> str:

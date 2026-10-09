@@ -64,6 +64,7 @@ type DeviceConnectionServiceInterface interface {
 	ListADBKeys(ctx context.Context, deviceID, userID primitive.ObjectID) ([]agent.ADBKeyItem, error)
 	AddADBKey(ctx context.Context, deviceID, userID primitive.ObjectID, pubkey string) (string, error)
 	RemoveADBKey(ctx context.Context, deviceID, userID primitive.ObjectID, fingerprint string) error
+	GenerateADBKey(ctx context.Context, deviceID, userID primitive.ObjectID) (map[string]string, error)
 }
 
 var _ DeviceConnectionServiceInterface = (*DeviceConnectionService)(nil)

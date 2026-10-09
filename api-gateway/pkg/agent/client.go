@@ -33,6 +33,7 @@ type AgentClientInterface interface {
 	ListADBKeys(ctx context.Context, agentID, deviceID string) (*ADBKeysListResponse, error)
 	AddADBKey(ctx context.Context, agentID, deviceID, pubkey string) (map[string]interface{}, error)
 	RemoveADBKey(ctx context.Context, agentID, deviceID, fingerprint string) (map[string]interface{}, error)
+	GenerateADBKey(ctx context.Context, agentID, deviceID string) (map[string]interface{}, error)
 	SetClipboard(ctx context.Context, agentID, deviceID, text string, paste bool) error
 	GetClipboard(ctx context.Context, agentID, deviceID string) error
 	RotateDevice(ctx context.Context, agentID, deviceID string) error
@@ -509,6 +510,16 @@ func (c *Client) AddADBKey(ctx context.Context, agentID, deviceID, pubkey string
 func (c *Client) RemoveADBKey(ctx context.Context, agentID, deviceID, fingerprint string) (map[string]interface{}, error) {
 	var resp map[string]interface{}
 	err := c.SendCommand(ctx, agentID, "adbkeys.remove", map[string]string{"device_id": deviceID, "fingerprint": fingerprint}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// GenerateADBKey 生成一对钥匙（私钥只返回这一次）
+func (c *Client) GenerateADBKey(ctx context.Context, agentID, deviceID string) (map[string]interface{}, error) {
+	var resp map[string]interface{}
+	err := c.SendCommand(ctx, agentID, "adbkeys.generate", map[string]string{"device_id": deviceID}, &resp)
 	if err != nil {
 		return nil, err
 	}

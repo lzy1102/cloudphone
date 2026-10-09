@@ -604,6 +604,33 @@ func (s *DeviceConnectionService) RemoveADBKey(ctx context.Context, deviceID, us
 	return nil
 }
 
+// GenerateADBKey 生成一对钥匙（私钥只返回这一次，请提示用户保存好）
+func (s *DeviceConnectionService) GenerateADBKey(ctx context.Context, deviceID, userID primitive.ObjectID) (map[string]string, error) {
+	device, agentClient, err := s.findAgentDevice(ctx, deviceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	result, err := agentClient.GenerateADBKey(ctx, device.AgentID, device.DeviceID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate adb key: %w", err)
+	}
+	if success, ok := result["success"].(bool); !ok || !success {
+		errMsg := "unknown error"
+		if e, ok := result["error"].(string); ok {
+			errMsg = e
+		}
+		return nil, fmt.Errorf("failed to generate adb key: %s", errMsg)
+	}
+	out := map[string]string{}
+	if v, ok := result["private"].(string); ok {
+		out["private"] = v
+	}
+	if v, ok := result["public"].(string); ok {
+		out["public"] = v
+	}
+	return out, nil
+}
+
 func (s *DeviceConnectionService) StartRecording(ctx context.Context, id, userID primitive.ObjectID) error {
 	return apperrors.ErrNotImplemented
 }

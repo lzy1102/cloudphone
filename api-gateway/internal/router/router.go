@@ -116,6 +116,7 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				devices.GET("/:id/adb-keys", handlers.Device.ListADBKeys)
 				devices.POST("/:id/adb-keys", handlers.Device.AddADBKey)
 				devices.DELETE("/:id/adb-keys", handlers.Device.RemoveADBKey)
+				devices.POST("/:id/adb-keys/generate", handlers.Device.GenerateADBKey)
 				devices.POST("/:id/recording/start", handlers.Device.StartRecording)
 				devices.POST("/:id/recording/stop", handlers.Device.StopRecording)
 				devices.GET("/:id/recordings", handlers.Device.GetRecordings)

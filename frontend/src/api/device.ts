@@ -319,6 +319,11 @@ export const deviceApi = {
     return request.delete(`/devices/${deviceId}/adb-keys`, { params: { fingerprint } })
   },
 
+  // 生成一对 ADB 钥匙（私钥只返回这一次，提示用户保存）
+  generateADBKey(deviceId: string): Promise<ApiResponse<{ private: string; public: string }>> {
+    return request.post(`/devices/${deviceId}/adb-keys/generate`)
+  },
+
   // 旋转设备
   rotateDevice(deviceId: string): Promise<ApiResponse<null>> {
     return request.post(`/devices/${deviceId}/rotate`)

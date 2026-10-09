@@ -214,6 +214,10 @@ func (s *DeviceService) RemoveADBKey(ctx context.Context, deviceID, userID primi
 	return s.connection.RemoveADBKey(ctx, deviceID, userID, fingerprint)
 }
 
+func (s *DeviceService) GenerateADBKey(ctx context.Context, deviceID, userID primitive.ObjectID) (map[string]string, error) {
+	return s.connection.GenerateADBKey(ctx, deviceID, userID)
+}
+
 func (s *DeviceService) DownloadFile(ctx context.Context, deviceID, userID primitive.ObjectID, filePath string) (string, error) {
 	return s.connection.DownloadFile(ctx, deviceID, userID, filePath)
 }

@@ -158,13 +158,27 @@
             v-model="newPubkey"
             type="textarea"
             :rows="2"
-            placeholder="粘贴 ssh-rsa 开头的 ADB 公钥（本机 ~/.android/adbkey.pub 内容）"
+            placeholder="粘贴 ADB 公钥（adbkey.pub 内容；老版本 adb 的 ssh-rsa 格式可能不被识别，推荐用下方生成）"
           />
-          <el-button size="small" type="primary" :loading="keyAdding" @click="addKey" style="margin-top: 8px">
-            添加公钥并开放
-          </el-button>
+          <div style="margin-top: 8px; display: flex; gap: 8px;">
+            <el-button size="small" type="primary" :loading="keyAdding" @click="addKey">
+              添加公钥并开放
+            </el-button>
+            <el-button size="small" :loading="keyGenerating" @click="generateKey">
+              生成一对钥匙
+            </el-button>
+          </div>
+          <div v-if="generatedPrivate" class="adb-priv">
+            <div class="adb-tip">私钥（只显示这一次，请立即复制保存为 adbkey 文件）：</div>
+            <el-input v-model="generatedPrivate" type="textarea" :rows="4" readonly />
+            <el-button size="small" type="primary" @click="copyPrivate" style="margin-top: 8px">
+              复制私钥
+            </el-button>
+          </div>
           <div class="adb-tip">
-            设备需处于运行中。添加/删除后 adbd 会重启，当前 ADB 会话会断一次重连。端口不要暴露到公网。
+            推荐点「生成一对钥匙」，把私钥保存为你工具的 adbkey 文件（如 AutoX/按键精灵自带 adb 目录或本机 ~/.android/），
+            公钥会自动授权。自己粘贴的钥匙须是新版 adb 生成的格式。设备需处于运行中。添加/删除后 adbd 会重启，
+            当前 ADB 会话会断一次重连。端口不要暴露到公网。
           </div>
         </el-card>
 
@@ -335,6 +349,39 @@ function copyAdbCmd() {
 const adbKeys = ref<{ fingerprint: string; key: string }[]>([])
 const newPubkey = ref('')
 const keyAdding = ref(false)
+const keyGenerating = ref(false)
+const generatedPrivate = ref('')
+
+async function generateKey() {
+  keyGenerating.value = true
+  generatedPrivate.value = ''
+  try {
+    const res = await deviceApi.generateADBKey(deviceId.value)
+    const data = res.data as unknown as { private: string; public: string }
+    generatedPrivate.value = data.private || ''
+    if (data.public) {
+      try {
+        await deviceApi.addADBKey(deviceId.value, data.public)
+        ElMessage.success('钥匙已生成并自动授权，请复制保存私钥（只显示这一次）')
+      } catch (e: any) {
+        ElMessage.warning('钥匙已生成但自动授权失败，请手动添加公钥')
+      }
+      setTimeout(fetchADBKeys, 12000)
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || '生成失败')
+  } finally {
+    keyGenerating.value = false
+  }
+}
+
+function copyPrivate() {
+  if (!generatedPrivate.value) return
+  navigator.clipboard.writeText(generatedPrivate.value).then(
+    () => ElMessage.success('私钥已复制，请保存为 adbkey 文件'),
+    () => ElMessage.warning('复制失败，请手动复制'),
+  )
+}
 
 async function fetchADBKeys() {
   if (!deviceId.value) return
@@ -941,6 +988,10 @@ watch(deviceId, (newId, oldId) => {
 .adb-fp {
   font-family: monospace;
   font-size: 12px;
+}
+
+.adb-priv {
+  margin-top: 8px;
 }
 
 @media (max-width: 768px) {

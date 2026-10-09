@@ -1025,3 +1025,20 @@ class CommandHandler:
         except Exception as e:
             logger.error(f"adbkeys remove failed: {e}")
             return {"success": False, "error": str(e)}
+
+    async def _handle_adbkeys_generate(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """生成一对 ADB 钥匙（格式保证和 adbd 兼容），私钥只返回这一次，请下载保存好。"""
+        from container.adb_keys import generate_user_keypair
+
+        device_id = data.get("device_id")
+        if not device_id:
+            return {"success": False, "error": "device_id is required"}
+        device = await self.device_manager.get_device(device_id)
+        if device is None:
+            return {"success": False, "error": f"Device not found: {device_id}"}
+        try:
+            private_text, public_text = await generate_user_keypair()
+            return {"success": True, "private": private_text, "public": public_text}
+        except Exception as e:
+            logger.error(f"adbkeys generate failed: {e}")
+            return {"success": False, "error": str(e)}
