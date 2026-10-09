@@ -973,7 +973,7 @@ class CommandHandler:
             return {"success": False, "error": "device_id and pubkey are required"}
         norm = normalize_pubkey(pubkey)
         if norm is None:
-            return {"success": False, "error": "Invalid public key (need ssh-rsa line)"}
+            return {"success": False, "error": "Invalid public key (use Generate, ssh-rsa not accepted by device)"}
         device = await self.device_manager.get_device(device_id)
         if device is None:
             return {"success": False, "error": f"Device not found: {device_id}"}

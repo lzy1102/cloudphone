@@ -84,27 +84,30 @@ def _run_blocking(cmd: List[str]) -> int:
 
 
 def normalize_pubkey(text: str) -> Optional[str]:
-    """校验并归一化用户粘贴的公钥。
+    """校验并归一化用户粘贴的公钥，只收新版 adb 的裸 base64 格式。
 
-    兼容两种格式（redroid 的 adbd 只认裸 base64 那种）：
-    - 新版 adb 生成的裸 base64（QAAA…，无前缀）
-    - OpenSSH ssh-rsa AAAA…（部分 adbd 版本认，存着备用）
+    OpenSSH ssh-rsa 前缀的不要收：实测这版 redroid adbd 解析不了
+    （log 报 Invalid base64 key ssh-rsa），存了也连不上。
+    用户侧一律推荐用页面的「生成一对钥匙」（格式保证兼容）。
     """
     text = (text or "").strip().replace("\r", "").replace("\n", " ")
     text = " ".join(text.split())
     if not text:
         return None
     parts = text.split(" ")
-    if len(parts) == 1:
-        # 裸 base64
-        if len(text) < 100:
-            return None
-        return text
-    algo, data = parts[0], parts[1]
-    if len(data) < 100:
+    # 找出最长的 base64 段当 key data
+    best, best_len = "", 0
+    for p in parts:
+        if len(p) >= 100 and all(ch.isalnum() or ch in "+/=" for ch in p):
+            if len(p) > best_len:
+                best, best_len = p, len(p)
+    if not best:
         return None
-    comment = parts[2] if len(parts) > 2 else "user-key"
-    return f"{algo} {data} {comment}"
+    if best.startswith("AAAAB3Nza"):
+        # OpenSSH armor：这版 adbd 解析不了，拒掉并提示用生成
+        return None
+    # 裸 base64：只存本身（adbd 解析器对多余字段敏感，不带注释）
+    return best
 
 
 async def generate_user_keypair() -> tuple:

@@ -158,7 +158,7 @@
             v-model="newPubkey"
             type="textarea"
             :rows="2"
-            placeholder="粘贴 ADB 公钥（adbkey.pub 内容；老版本 adb 的 ssh-rsa 格式可能不被识别，推荐用下方生成）"
+            placeholder="粘贴 ADB 公钥（新版 adb 生成的格式；ssh-rsa 开头的不认，请用下方生成）"
           />
           <div style="margin-top: 8px; display: flex; gap: 8px;">
             <el-button size="small" type="primary" :loading="keyAdding" @click="addKey">
