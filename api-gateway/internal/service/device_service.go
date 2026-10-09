@@ -154,22 +154,6 @@ func (s *DeviceService) BatchCapture(ctx context.Context, userID primitive.Objec
 	return s.connection.BatchCapture(ctx, userID, ids)
 }
 
-func (s *DeviceService) PickColor(ctx context.Context, id, userID primitive.ObjectID, x, y int) (*agent.PickColorResponse, error) {
-	return s.connection.PickColor(ctx, id, userID, x, y)
-}
-
-func (s *DeviceService) PickColors(ctx context.Context, id, userID primitive.ObjectID, points []map[string]int) (*agent.PickColorsResponse, error) {
-	return s.connection.PickColors(ctx, id, userID, points)
-}
-
-func (s *DeviceService) FindMultiColor(ctx context.Context, id, userID primitive.ObjectID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*agent.FindMultiColorResponse, error) {
-	return s.connection.FindMultiColor(ctx, id, userID, firstColor, offsetColors, region, threshold, colorTolerance)
-}
-
-func (s *DeviceService) CmpColorEx(ctx context.Context, id, userID primitive.ObjectID, colorStr string, region []int, sim float64, colorTolerance int) (*agent.FindMultiColorResponse, error) {
-	return s.connection.CmpColorEx(ctx, id, userID, colorStr, region, sim, colorTolerance)
-}
-
 func (s *DeviceService) Tap(ctx context.Context, id, userID primitive.ObjectID, x, y int) error {
 	return s.connection.Tap(ctx, id, userID, x, y)
 }
@@ -234,19 +218,6 @@ func (s *DeviceService) GetRecordings(ctx context.Context, id, userID primitive.
 	return s.connection.GetRecordings(ctx, id, userID)
 }
 
-func (s *DeviceService) CreateSchedule(ctx context.Context, deviceID, userID primitive.ObjectID, schedule *model.Schedule) error {
-	return s.connection.CreateSchedule(ctx, deviceID, userID, schedule)
-}
-
-func (s *DeviceService) GetSchedule(ctx context.Context, deviceID primitive.ObjectID) (*model.Schedule, error) {
-	return s.connection.GetSchedule(ctx, deviceID)
-}
-
-func (s *DeviceService) DeleteSchedule(ctx context.Context, deviceID primitive.ObjectID) error {
-	return s.connection.DeleteSchedule(ctx, deviceID)
-}
-
-// generateDeviceID 生成设备ID
 func generateDeviceID() string {
 	return fmt.Sprintf("D%s", strings.ToUpper(primitive.NewObjectID().Hex()[:8]))
 }

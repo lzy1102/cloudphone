@@ -103,8 +103,6 @@
 
       <!-- 右侧：设备信息 -->
       <div class="info-section">
-        <div id="color-picker-panel-target" class="color-picker-panel-target"></div>
-
         <el-card class="info-card">
           <template #header>
             <span>设备信息</span>
@@ -129,6 +127,22 @@
             <el-descriptions-item label="节点">{{ device?.agent_id || '未分配' }}</el-descriptions-item>
             <el-descriptions-item label="创建时间">{{ formatDate(device?.created_at) }}</el-descriptions-item>
           </el-descriptions>
+        </el-card>
+
+        <!-- ADB 连接（自动化工具直连：AutoX / 按键精灵 / adb） -->
+        <el-card class="info-card" v-if="device?.adb_port">
+          <template #header>
+            <span>ADB 调试</span>
+          </template>
+          <el-descriptions :column="1" border>
+            <el-descriptions-item label="连接命令">
+              <span class="adb-cmd">{{ adbConnectCmd }}</span>
+              <el-button size="small" link type="primary" @click="copyAdbCmd">复制</el-button>
+            </el-descriptions-item>
+          </el-descriptions>
+          <div class="adb-tip">
+            本机安装 ADB 后执行上述命令即可连接，可用 AutoX、按键精灵等工具做自动化。设备需处于运行中。
+          </div>
         </el-card>
 
         <!-- 备份信息 (仅管理员可见) -->
@@ -280,17 +294,18 @@ const device = ref<Device | null>(null)
 const loading = ref(true)
 const connected = ref(false)
 
-function handleSaveScript(data: { name: string; language: string; content: string }) {
-  // 跳转到脚本页面，带上预填充数据
-  router.push({
-    path: '/scripts',
-    query: {
-      prefill: '1',
-      name: data.name,
-      language: data.language,
-      content: encodeURIComponent(data.content),
-    },
-  })
+// ADB 连接命令：host 取页面地址（内网/公网自适应），端口来自设备记录
+const adbConnectCmd = computed(() => {
+  if (!device.value?.adb_port) return ''
+  return `adb connect ${window.location.hostname}:${device.value.adb_port}`
+})
+
+function copyAdbCmd() {
+  if (!adbConnectCmd.value) return
+  navigator.clipboard.writeText(adbConnectCmd.value).then(
+    () => ElMessage.success('已复制到剪贴板'),
+    () => ElMessage.warning('复制失败，请手动复制'),
+  )
 }
 
 // 备份
@@ -828,8 +843,15 @@ watch(deviceId, (newId, oldId) => {
   }
 }
 
-.color-picker-panel-target {
-  margin-bottom: 16px;
+.adb-cmd {
+  font-family: monospace;
+  margin-right: 8px;
+}
+
+.adb-tip {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #909399;
 }
 
 @media (max-width: 768px) {

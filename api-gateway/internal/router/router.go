@@ -15,7 +15,6 @@ type Handlers struct {
 	Device        *handler.DeviceHandler
 	StreamSession *handler.StreamSessionHandler
 	DeviceGroup   *handler.DeviceGroupHandler
-	Automation    *handler.AutomationHandler
 	Proxy         *handler.ProxyHandler
 	AppMarket     *handler.AppMarketHandler
 	Notification  *handler.NotificationHandler
@@ -113,10 +112,6 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				// 设备监控
 				devices.GET("/:id/metrics", handlers.Device.GetMetrics)
 				devices.GET("/:id/screenshot", handlers.Device.GetScreenshot)
-				devices.POST("/:id/pick-color", handlers.Device.PickColor)
-				devices.POST("/:id/pick-colors", handlers.Device.PickColors)
-				devices.POST("/:id/find-multi-color", handlers.Device.FindMultiColor)
-				devices.POST("/:id/cmp-color-ex", handlers.Device.CmpColorEx)
 				devices.POST("/:id/recording/start", handlers.Device.StartRecording)
 				devices.POST("/:id/recording/stop", handlers.Device.StopRecording)
 				devices.GET("/:id/recordings", handlers.Device.GetRecordings)
@@ -129,10 +124,6 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				devices.POST("/:id/release-session", handlers.StreamSession.ReleaseSession)
 				devices.POST("/:id/refresh-session", handlers.StreamSession.RefreshSession)
 
-				// 设备定时任务
-				devices.POST("/:id/schedule", handlers.Automation.CreateSchedule)
-				devices.GET("/:id/schedule", handlers.Automation.GetSchedule)
-				devices.DELETE("/:id/schedule", handlers.Automation.DeleteScheduleTask)
 
 				// 文件传输
 				devices.POST("/:id/files/upload", handlers.Device.UploadFile)
@@ -199,35 +190,7 @@ func Setup(engine *gin.Engine, handlers *Handlers, jwtService *jwt.JWTService, w
 				billing.POST("/quota/purchase", handlers.Billing.PurchaseQuota)
 			}
 
-			// ==================== 自动化接口 ====================
-			scripts := authGroup.Group("/scripts")
-			{
-				scripts.GET("", handlers.Automation.ListScripts)
-				scripts.POST("", handlers.Automation.CreateScript)
-				scripts.POST("/run", handlers.Automation.CreateTask)
-				scripts.GET("/:id", handlers.Automation.GetScript)
-				scripts.PUT("/:id", handlers.Automation.UpdateScript)
-				scripts.DELETE("/:id", handlers.Automation.DeleteScript)
-			}
 
-			tasks := authGroup.Group("/automation")
-			{
-				tasks.GET("/tasks", handlers.Automation.ListTasks)
-				tasks.POST("/tasks", handlers.Automation.CreateTask)
-				tasks.GET("/tasks/:id", handlers.Automation.GetTask)
-				tasks.POST("/tasks/:id/cancel", handlers.Automation.CancelTask)
-				tasks.POST("/tasks/:id/retry", handlers.Automation.RetryTask)
-
-				// 定时任务计划
-				tasks.GET("/schedules", handlers.Automation.ListSchedules)
-				tasks.POST("/schedules", handlers.Automation.CreateScheduleTask)
-				tasks.GET("/schedules/:id", handlers.Automation.GetSchedule)
-				tasks.PUT("/schedules/:id", handlers.Automation.UpdateSchedule)
-				tasks.DELETE("/schedules/:id", handlers.Automation.DeleteScheduleTask)
-				tasks.POST("/schedules/:id/trigger", handlers.Automation.TriggerSchedule)
-				tasks.POST("/schedules/:id/pause", handlers.Automation.PauseSchedule)
-				tasks.POST("/schedules/:id/resume", handlers.Automation.ResumeSchedule)
-			}
 
 			// ==================== 代理接口 ====================
 			proxies := authGroup.Group("/proxies")

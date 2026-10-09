@@ -106,50 +106,6 @@ type FileInfo struct {
 }
 
 // Script 脚本
-type Script struct {
-	ID          primitive.ObjectID `bson:"_id,omitempty" json:"id"`
-	UserID      primitive.ObjectID `bson:"user_id" json:"user_id"`
-	Name        string             `bson:"name" json:"name"`
-	Description string             `bson:"description" json:"description"`
-	Language    string             `bson:"language" json:"language"`
-	Content     string             `bson:"content" json:"content"`
-	IsSystem    bool               `bson:"is_system" json:"is_system"`   // 是否是系统脚本（管理员创建）
-	CreatedBy   primitive.ObjectID `bson:"created_by" json:"created_by"` // 创建者
-	CreatedAt   time.Time          `bson:"created_at" json:"created_at"`
-	UpdatedAt   time.Time          `bson:"updated_at" json:"updated_at"`
-}
-
-// AutomationTask 自动化任务
-type AutomationTask struct {
-	ID          primitive.ObjectID `bson:"_id,omitempty" json:"id"`
-	UserID      primitive.ObjectID `bson:"user_id" json:"user_id"`
-	DeviceID    primitive.ObjectID `bson:"device_id" json:"device_id"`
-	ScriptID    primitive.ObjectID `bson:"script_id" json:"script_id"`
-	Status      string             `bson:"status" json:"status"`
-	Result      string             `bson:"result,omitempty" json:"result,omitempty"`
-	Error       string             `bson:"error,omitempty" json:"error,omitempty"`
-	StartedAt   time.Time          `bson:"started_at,omitempty" json:"started_at,omitempty"`
-	CompletedAt time.Time          `bson:"completed_at,omitempty" json:"completed_at,omitempty"`
-	CreatedAt   time.Time          `bson:"created_at" json:"created_at"`
-}
-
-// Schedule 定时任务
-type Schedule struct {
-	ID        primitive.ObjectID `bson:"_id,omitempty" json:"id"`
-	UserID    primitive.ObjectID `bson:"user_id" json:"user_id"`
-	DeviceID  primitive.ObjectID `bson:"device_id,omitempty" json:"device_id,omitempty"`
-	Name      string             `bson:"name" json:"name"`
-	Type      string             `bson:"type" json:"type"` // start, stop, script, backup
-	Cron      string             `bson:"cron" json:"cron"`
-	ScriptID  primitive.ObjectID `bson:"script_id,omitempty" json:"script_id,omitempty"`
-	Enabled   bool               `bson:"enabled" json:"enabled"`
-	LastRunAt time.Time          `bson:"last_run_at,omitempty" json:"last_run_at,omitempty"`
-	NextRunAt time.Time          `bson:"next_run_at,omitempty" json:"next_run_at,omitempty"`
-	CreatedAt time.Time          `bson:"created_at" json:"created_at"`
-	UpdatedAt time.Time          `bson:"updated_at" json:"updated_at"`
-}
-
-// Proxy 代理
 type Proxy struct {
 	ID         primitive.ObjectID  `bson:"_id,omitempty" json:"id"`
 	UserID     primitive.ObjectID  `bson:"user_id" json:"user_id"`

@@ -15,7 +15,6 @@ from core.device_manager import DeviceManager
 from core.command_handler import CommandHandler
 from core.context import init_context
 from stream import stream_manager
-from automation.script import create_script_engine
 
 
 def setup_logging(settings: Settings) -> None:
@@ -90,12 +89,11 @@ class AgentService:
         await self._device_manager.initialize()
         logger.info("Device manager initialized")
 
-        script_engine = create_script_engine(self._device_manager)
         command_handler = CommandHandler(
-            self._device_manager, script_engine, message_bus=self._message_bus
+            self._device_manager, message_bus=self._message_bus
         )
         await self._message_bus.subscribe_commands(settings.agent_id, command_handler.handle)
-        logger.info("Command handler started (with automation support)")
+        logger.info("Command handler started")
 
         heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         self._tasks.append(heartbeat_task)

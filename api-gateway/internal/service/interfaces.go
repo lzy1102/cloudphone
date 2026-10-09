@@ -49,9 +49,6 @@ type DeviceConnectionServiceInterface interface {
 	GetMetrics(ctx context.Context, id, userID primitive.ObjectID) (*model.DeviceMetrics, error)
 	GetScreenshot(ctx context.Context, id, userID primitive.ObjectID) ([]byte, error)
 	BatchCapture(ctx context.Context, userID primitive.ObjectID, ids []primitive.ObjectID) (map[string]string, error)
-	PickColor(ctx context.Context, id, userID primitive.ObjectID, x, y int) (*agent.PickColorResponse, error)
-	PickColors(ctx context.Context, id, userID primitive.ObjectID, points []map[string]int) (*agent.PickColorsResponse, error)
-	FindMultiColor(ctx context.Context, id, userID primitive.ObjectID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*agent.FindMultiColorResponse, error)
 	Tap(ctx context.Context, id, userID primitive.ObjectID, x, y int) error
 	Swipe(ctx context.Context, id, userID primitive.ObjectID, x1, y1, x2, y2, duration int) error
 	InputText(ctx context.Context, id, userID primitive.ObjectID, text string) error

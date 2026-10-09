@@ -14,6 +14,7 @@ export interface Device {
   group_id?: string
   tags: string[]
   agent_id: string
+  adb_port?: number
   last_active_at?: string
   created_at: string
   auto_start_error?: string
@@ -103,40 +104,8 @@ export interface BatchStreamSessionsResponse {
   errors: Record<string, string>
 }
 
-export interface PickColorResult {
-  success: boolean
-  color: {
-    hex: string
-    rgb: [number, number, number]
-    bgr: [number, number, number]
-    x: number
-    y: number
-  }
-}
 
-export interface PickColorsResult {
-  success: boolean
-  data: {
-    first_color: string
-    offset_colors: string
-    points: {
-      x: number
-      y: number
-      hex: string
-      rgb: [number, number, number]
-      dx: number
-      dy: number
-    }[]
-  }
-}
 
-export interface FindMultiColorResult {
-  success: boolean
-  found: boolean
-  x?: number
-  y?: number
-  positions?: [number, number][]
-}
 
 export interface CreateDeviceRequest {
   name: string
@@ -321,35 +290,9 @@ export const deviceApi = {
     return request.delete(`/devices/${deviceId}/files`, { params: { path } })
   },
 
-  // 取色 - 获取屏幕指定位置的像素颜色
-  pickColor(deviceId: string, x: number, y: number): Promise<ApiResponse<PickColorResult>> {
-    return request.post(`/devices/${deviceId}/pick-color`, { x, y })
-  },
 
-  // 多点取色 - 获取屏幕多个位置的像素颜色
-  pickColors(deviceId: string, points: { x: number; y: number }[]): Promise<ApiResponse<PickColorsResult>> {
-    return request.post(`/devices/${deviceId}/pick-colors`, { points })
-  },
 
-  // 多点找色 - 在屏幕中查找颜色组合
-  findMultiColor(deviceId: string, data: {
-    first_color: string
-    offset_colors: string
-    region?: number[]
-    threshold?: number
-    color_tolerance?: number
-  }): Promise<ApiResponse<FindMultiColorResult>> {
-    return request.post(`/devices/${deviceId}/find-multi-color`, data)
-  },
 
-  cmpColorEx(deviceId: string, data: {
-    color_str: string
-    sim?: number
-    region?: number[]
-    color_tolerance?: number
-  }): Promise<ApiResponse<FindMultiColorResult>> {
-    return request.post(`/devices/${deviceId}/cmp-color-ex`, data)
-  },
 
   // 设置剪贴板
   setClipboard(deviceId: string, text: string, paste?: boolean): Promise<ApiResponse<null>> {

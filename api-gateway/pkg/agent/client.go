@@ -24,10 +24,6 @@ type AgentClientInterface interface {
 	InputText(ctx context.Context, agentID, deviceID, text string) error
 	KeyEvent(ctx context.Context, agentID, deviceID string, keyCode int) error
 	GetScreenshot(ctx context.Context, agentID, deviceID string) (*ScreenshotResponse, error)
-	PickColor(ctx context.Context, agentID, deviceID string, x, y int) (*PickColorResponse, error)
-	PickColors(ctx context.Context, agentID, deviceID string, points []map[string]int) (*PickColorsResponse, error)
-	FindMultiColor(ctx context.Context, agentID, deviceID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*FindMultiColorResponse, error)
-	CmpColorEx(ctx context.Context, agentID, deviceID, colorStr string, region []int, sim float64, colorTolerance int) (*FindMultiColorResponse, error)
 	GetMetrics(ctx context.Context, agentID, deviceID string) (*MetricsResponse, error)
 	ConnectStream(ctx context.Context, agentID string, req *StreamConnectRequest) error
 	DisconnectStream(ctx context.Context, agentID, deviceID string) error
@@ -167,56 +163,6 @@ type ScreenshotResponse struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// PickColorResponse 取色响应
-type PickColorResponse struct {
-	Success bool           `json:"success"`
-	Color   *ColorInfo     `json:"color,omitempty"`
-	Error   string         `json:"error,omitempty"`
-}
-
-// ColorInfo 颜色信息
-type ColorInfo struct {
-	Hex string `json:"hex"`
-	RGB []int  `json:"rgb"`
-	X   int    `json:"x"`
-	Y   int    `json:"y"`
-}
-
-// PickColorsResponse 多点取色响应
-type PickColorsResponse struct {
-	Success bool              `json:"success"`
-	Data    *PickColorsData   `json:"data,omitempty"`
-	Error   string            `json:"error,omitempty"`
-}
-
-// PickColorsData 多点取色数据
-type PickColorsData struct {
-	FirstColor   string           `json:"first_color"`
-	OffsetColors string           `json:"offset_colors"`
-	Points       []PickColorPoint `json:"points"`
-}
-
-// PickColorPoint 取色点信息
-type PickColorPoint struct {
-	X   int    `json:"x"`
-	Y   int    `json:"y"`
-	Hex string `json:"hex"`
-	RGB []int  `json:"rgb"`
-	DX  int    `json:"dx"`
-	DY  int    `json:"dy"`
-}
-
-// FindMultiColorResponse 多点找色响应
-type FindMultiColorResponse struct {
-	Success   bool     `json:"success"`
-	Found     bool     `json:"found"`
-	X         int      `json:"x,omitempty"`
-	Y         int      `json:"y,omitempty"`
-	Positions [][2]int `json:"positions,omitempty"`
-	Error     string   `json:"error,omitempty"`
-}
-
-// MetricsResponse 指标响应
 type MetricsResponse struct {
 	DeviceID     string  `json:"device_id"`
 	CPUPercent   float64 `json:"cpu_percent"`
@@ -384,73 +330,6 @@ func (c *Client) GetScreenshot(ctx context.Context, agentID, deviceID string) (*
 	return &resp, nil
 }
 
-// PickColor 取色
-func (c *Client) PickColor(ctx context.Context, agentID, deviceID string, x, y int) (*PickColorResponse, error) {
-	var resp PickColorResponse
-	err := c.SendCommand(ctx, agentID, "device.pick_color", map[string]interface{}{
-		"device_id": deviceID,
-		"x":         x,
-		"y":         y,
-	}, &resp)
-	if err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
-
-// PickColors 多点取色
-func (c *Client) PickColors(ctx context.Context, agentID, deviceID string, points []map[string]int) (*PickColorsResponse, error) {
-	var resp PickColorsResponse
-	err := c.SendCommand(ctx, agentID, "device.pick_colors", map[string]interface{}{
-		"device_id": deviceID,
-		"points":    points,
-	}, &resp)
-	if err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
-
-// FindMultiColor 多点找色
-func (c *Client) FindMultiColor(ctx context.Context, agentID, deviceID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*FindMultiColorResponse, error) {
-	payload := map[string]interface{}{
-		"device_id":        deviceID,
-		"first_color":      firstColor,
-		"offset_colors":    offsetColors,
-		"threshold":        threshold,
-		"color_tolerance":  colorTolerance,
-	}
-	if len(region) == 4 {
-		payload["region"] = region
-	}
-	var resp FindMultiColorResponse
-	err := c.SendCommand(ctx, agentID, "device.find_multi_color", payload, &resp)
-	if err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
-
-// CmpColorEx 多点比色 - 懒人精灵 cmpColorEx 兼容接口
-func (c *Client) CmpColorEx(ctx context.Context, agentID, deviceID, colorStr string, region []int, sim float64, colorTolerance int) (*FindMultiColorResponse, error) {
-	payload := map[string]interface{}{
-		"device_id":       deviceID,
-		"color_str":       colorStr,
-		"sim":             sim,
-		"color_tolerance": colorTolerance,
-	}
-	if len(region) == 4 {
-		payload["region"] = region
-	}
-	var resp FindMultiColorResponse
-	err := c.SendCommand(ctx, agentID, "device.cmp_color_ex", payload, &resp)
-	if err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
-
-// GetMetrics 获取指标
 func (c *Client) GetMetrics(ctx context.Context, agentID, deviceID string) (*MetricsResponse, error) {
 	var resp MetricsResponse
 	err := c.SendCommand(ctx, agentID, "device.metrics", map[string]string{"device_id": deviceID}, &resp)

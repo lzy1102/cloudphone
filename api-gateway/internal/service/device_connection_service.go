@@ -169,99 +169,7 @@ func (s *DeviceConnectionService) BatchCapture(ctx context.Context, userID primi
 	return results, nil
 }
 
-// PickColor 取色
-func (s *DeviceConnectionService) PickColor(ctx context.Context, id, userID primitive.ObjectID, x, y int) (*agent.PickColorResponse, error) {
-	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
-	if err != nil {
-		return nil, apperrors.ErrDeviceNotFound
-	}
-
-	if device.Status != model.DeviceStatusRunning {
-		return nil, apperrors.ErrDeviceNotRunning
-	}
-
-	resp, err := s.agentMgr.Client().PickColor(ctx, device.AgentID, device.DeviceID, x, y)
-	if err != nil {
-		return nil, apperrors.ErrAgentUnavailable
-	}
-
-	if !resp.Success {
-		return nil, fmt.Errorf("pick color failed: %s", resp.Error)
-	}
-
-	return resp, nil
-}
-
-// PickColors 多点取色
-func (s *DeviceConnectionService) PickColors(ctx context.Context, id, userID primitive.ObjectID, points []map[string]int) (*agent.PickColorsResponse, error) {
-	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
-	if err != nil {
-		return nil, apperrors.ErrDeviceNotFound
-	}
-
-	if device.Status != model.DeviceStatusRunning {
-		return nil, apperrors.ErrDeviceNotRunning
-	}
-
-	resp, err := s.agentMgr.Client().PickColors(ctx, device.AgentID, device.DeviceID, points)
-	if err != nil {
-		return nil, apperrors.ErrAgentUnavailable
-	}
-
-	if !resp.Success {
-		return nil, fmt.Errorf("pick colors failed: %s", resp.Error)
-	}
-
-	return resp, nil
-}
-
-// FindMultiColor 多点找色
-func (s *DeviceConnectionService) FindMultiColor(ctx context.Context, id, userID primitive.ObjectID, firstColor, offsetColors string, region []int, threshold float64, colorTolerance int) (*agent.FindMultiColorResponse, error) {
-	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
-	if err != nil {
-		return nil, apperrors.ErrDeviceNotFound
-	}
-
-	if device.Status != model.DeviceStatusRunning {
-		return nil, apperrors.ErrDeviceNotRunning
-	}
-
-	resp, err := s.agentMgr.Client().FindMultiColor(ctx, device.AgentID, device.DeviceID, firstColor, offsetColors, region, threshold, colorTolerance)
-	if err != nil {
-		return nil, apperrors.ErrAgentUnavailable
-	}
-
-	if !resp.Success {
-		return nil, fmt.Errorf("find multi color failed: %s", resp.Error)
-	}
-
-	return resp, nil
-}
-
-// CmpColorEx 多点比色 - 懒人精灵 cmpColorEx 兼容接口
-func (s *DeviceConnectionService) CmpColorEx(ctx context.Context, id, userID primitive.ObjectID, colorStr string, region []int, sim float64, colorTolerance int) (*agent.FindMultiColorResponse, error) {
-	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
-	if err != nil {
-		return nil, apperrors.ErrDeviceNotFound
-	}
-
-	if device.Status != model.DeviceStatusRunning {
-		return nil, apperrors.ErrDeviceNotRunning
-	}
-
-	resp, err := s.agentMgr.Client().CmpColorEx(ctx, device.AgentID, device.DeviceID, colorStr, region, sim, colorTolerance)
-	if err != nil {
-		return nil, apperrors.ErrAgentUnavailable
-	}
-
-	if !resp.Success {
-		return nil, fmt.Errorf("cmp color ex failed: %s", resp.Error)
-	}
-
-	return resp, nil
-}
-
-// Tap 点击设备
+// Tap 点击
 func (s *DeviceConnectionService) Tap(ctx context.Context, id, userID primitive.ObjectID, x, y int) error {
 	device, err := s.deviceRepo.FindByIDAndUserID(ctx, id, userID)
 	if err != nil {
@@ -629,14 +537,3 @@ func (s *DeviceConnectionService) GetRecordings(ctx context.Context, id, userID 
 	return nil, apperrors.ErrNotImplemented
 }
 
-func (s *DeviceConnectionService) CreateSchedule(ctx context.Context, deviceID, userID primitive.ObjectID, schedule *model.Schedule) error {
-	return apperrors.ErrNotImplemented
-}
-
-func (s *DeviceConnectionService) GetSchedule(ctx context.Context, deviceID primitive.ObjectID) (*model.Schedule, error) {
-	return nil, apperrors.ErrNotImplemented
-}
-
-func (s *DeviceConnectionService) DeleteSchedule(ctx context.Context, deviceID primitive.ObjectID) error {
-	return apperrors.ErrNotImplemented
-}

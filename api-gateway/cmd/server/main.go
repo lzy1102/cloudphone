@@ -157,7 +157,6 @@ type repositories struct {
 	transactionRepo *repository.TransactionRepository
 	recycleRepo     *repository.RecycleRepository
 	proxyRepo       *repository.ProxyRepository
-	automationRepo  *repository.AutomationRepository
 	fileLibraryRepo repository.FileLibraryRepository
 	appCategoryRepo repository.AppCategoryRepository
 	notificationRepo *repository.NotificationRepository
@@ -174,7 +173,6 @@ func (a *app) initRepositories() *repositories {
 		transactionRepo: repository.NewTransactionRepository(a.db),
 		recycleRepo:     repository.NewRecycleRepository(a.db),
 		proxyRepo:       repository.NewProxyRepository(a.db),
-		automationRepo:  repository.NewAutomationRepository(a.db),
 		fileLibraryRepo: repository.NewFileLibraryRepository(a.db),
 		appCategoryRepo: repository.NewAppCategoryRepository(a.db),
 		notificationRepo: repository.NewNotificationRepository(a.db),
@@ -500,7 +498,6 @@ type services struct {
 	backupService      *service.BackupService
 	recycleService     *service.RecycleService
 	billingService     *service.BillingService
-	automationService  *service.AutomationService
 	fileLibraryService *service.FileLibraryService
 	appMarketService   *service.AppMarketService
 	backgroundTaskMgr  *service.BackgroundTaskManager
@@ -538,7 +535,6 @@ func (a *app) initServices(r *repositories) *services {
 	recycleService := service.NewRecycleService(r.recycleRepo, r.deviceRepo, r.backupRepo, nil)
 	billingService := service.NewBillingService(r.transactionRepo, r.userRepo)
 	billingService.SetDB(a.db.Database)
-	automationService := service.NewAutomationService(r.automationRepo, service.NewAgentCommander(a.agentMgr, r.deviceRepo))
 
 	fileLibraryService := service.NewFileLibraryService(r.fileLibraryRepo, r.deviceRepo, r.userRepo, a.agentMgr)
 	if a.storageAdapter != nil {
@@ -570,7 +566,6 @@ func (a *app) initServices(r *repositories) *services {
 		backupService:      backupService,
 		recycleService:     recycleService,
 		billingService:     billingService,
-		automationService:  automationService,
 		fileLibraryService: fileLibraryService,
 		appMarketService:   appMarketService,
 		backgroundTaskMgr:  backgroundTaskMgr,
@@ -590,7 +585,6 @@ func (a *app) initHandlers(s *services) *router.Handlers {
 		Billing:       handler.NewBillingHandler(s.billingService),
 		Recycle:       handler.NewRecycleHandler(s.recycleService),
 		Proxy:         handler.NewProxyHandler(s.proxyService),
-		Automation:    handler.NewAutomationHandler(s.automationService, s.deviceService),
 		FileLibrary:   handler.NewFileLibraryHandler(s.fileLibraryService, s.backgroundTaskMgr),
 		AppMarket:     handler.NewAppMarketHandler(s.appMarketService, s.fileLibraryService, s.backgroundTaskMgr, a.categoryRepo),
 		Notification:  handler.NewNotificationHandler(s.notificationService),

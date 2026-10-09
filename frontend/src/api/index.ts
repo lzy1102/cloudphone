@@ -13,18 +13,6 @@ export type { Balance, Transaction, UsageStats, BillingOverview } from './billin
 export { backupApi, recycleApi } from './backup'
 export type { Backup, DeviceBackupInfo, RecycleItem, RecycleStats } from './backup'
 
-export { scriptApi, scheduleApi, taskApi } from './script'
-export type {
-  Script,
-  ScriptLanguage,
-  CreateScriptRequest,
-  UpdateScriptRequest,
-  Schedule,
-  CreateScheduleRequest,
-  AutomationTask,
-  TaskStatus,
-} from './script'
-
 export { settingsApi } from './settings'
 export type {
   NotificationSettings,
